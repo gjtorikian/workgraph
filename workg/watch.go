@@ -1,0 +1,840 @@
+package main
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/gjtorikian/workg/client"
+	"os"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+//go:embed fixtures/work.json
+var sample []byte
+
+//go:embed fixtures/events.json
+var sampleEvents []byte
+
+func demo() client.Snapshot {
+	var s client.Snapshot
+	json.Unmarshal(sample, &s)
+	s.Demo = true
+	old := client.Issue{Target: client.Target{ProjectID: "docs", IssueID: "api-42", Version: "v1"}, State: "done", Title: "Old merged escalation", Status: "closed", PR: &client.PR{URL: "https://github.com/example/docs/pull/8", State: "MERGED"}, Actions: []string{}}
+	s.Issues = append(s.Issues, old)
+	return s
+}
+func inbox(s client.Snapshot) string {
+	var l []string
+	prefix := "WORKGRAPH"
+	if s.Demo {
+		prefix += "  ·  SAMPLE DATA"
+	}
+	l = append(l, fmt.Sprintf("%s   %d projects   %d notices", prefix, len(s.Projects), len(s.Notices)))
+	for _, i := range s.Issues {
+		if i.State == "done" && i.Attention == nil && !opt.all {
+			continue
+		}
+		l = append(l, fmt.Sprintf("  %s/%s  ·  %s  %s", s.Name(i.Target.ProjectID), i.Target.IssueID, i.Label(), i.Title))
+		if i.Attention != nil {
+			l = append(l, "    "+flat(i.Attention.Summary))
+		}
+	}
+	for _, n := range s.Notices {
+		l = append(l, "  ! "+s.Name(val(n, "projectId"))+"  "+val(n, "summary"))
+	}
+	return strings.Join(l, "\n")
+}
+
+type refresh struct {
+	s   client.Snapshot
+	err error
+}
+
+func updates(c context.Context, report func(refresh)) {
+	signal := make(chan struct{}, 1)
+	go cli.Changes(c, signal)
+	tick := time.NewTicker(15 * time.Second)
+	defer tick.Stop()
+	for c.Err() == nil {
+		fetch, cancel := context.WithTimeout(c, 5*time.Second)
+		s, e := cli.Work(fetch, opt.all || tty() && !opt.json && !opt.plain)
+		cancel()
+		if c.Err() != nil {
+			return
+		}
+		report(refresh{s, e})
+		select {
+		case <-c.Done():
+			return
+		case <-tick.C:
+		case <-signal:
+			time.Sleep(150 * time.Millisecond)
+			select {
+			case <-signal:
+			default:
+			}
+		}
+	}
+}
+func watch(isDemo bool) error {
+	var s client.Snapshot
+	if isDemo {
+		s = demo()
+	} else {
+		var e error
+		s, e = cli.Work(ctx, opt.all || opt.ref != "" || tty() && !opt.json && !opt.plain)
+		if e != nil {
+			return e
+		}
+	}
+	if opt.plain || opt.json || !tty() {
+		previous := ""
+		print := func(r refresh) {
+			if r.err != nil {
+				fmt.Fprintln(os.Stderr, "Offline · showing last known snapshot")
+				previous = ""
+				if opt.json {
+					emit(obj{"offline": true})
+				}
+				return
+			}
+			z := inbox(r.s)
+			fingerprint := z
+			if opt.json {
+				fingerprint = pretty(r.s.Issues) + pretty(r.s.Projects) + pretty(r.s.Notices)
+			}
+			if fingerprint != previous {
+				printResult(r.s, z)
+				previous = fingerprint
+			}
+		}
+		print(refresh{s, nil})
+		if !isDemo {
+			updates(ctx, print)
+		}
+		return nil
+	}
+	m := model{s: s, w: 80, h: 24, section: "inbox", archive: opt.all, tail: true}
+	if opt.ref != "" {
+		i, e := s.Resolve(opt.ref)
+		if e != nil {
+			return e
+		}
+		m.selected = i.Target.Ref()
+		m.section = "issue"
+		m.archive = true
+	}
+	m.selectFirst()
+	if opt.activity {
+		lock, e := activityLock(s.HostID)
+		if e == nil {
+			defer lock.Close()
+			defer fmt.Print(osc("state=clear:id=workg"))
+			m.publish = true
+			m.badges = badges(s, false)
+			fmt.Print(changes(nil, m.badges))
+		}
+	}
+	c, cancel := context.WithCancel(ctx)
+	defer cancel()
+	program := tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(c))
+	if !isDemo {
+		go updates(c, func(r refresh) { program.Send(r) })
+	}
+	_, err := program.Run()
+	return err
+}
+
+type loaded struct {
+	ref string
+	d   detail
+	err error
+}
+type replay struct {
+	trace string
+	p     page
+	err   error
+}
+type sent struct {
+	r   obj
+	err error
+}
+type model struct {
+	s                                                                          client.Snapshot
+	w, h, index, scroll, attempt, event, choice                                int
+	selected, section, query, draft, notice, returnTo                          string
+	actions                                                                    []string
+	editing                                                                    string
+	bound                                                                      client.Issue
+	detail                                                                     detail
+	history                                                                    []obj
+	after                                                                      int
+	archive, offline, filter, attention, tail, publish, busy, loading, settled bool
+	badges                                                                     records
+}
+
+func (m model) rows() []client.Issue {
+	var rows []client.Issue
+	for _, i := range m.s.Issues {
+		if m.attention && i.Attention == nil || !m.archive && i.State == "done" && i.Attention == nil {
+			continue
+		}
+		if m.query != "" && !strings.Contains(strings.ToLower(i.Title+" "+i.Target.Ref()+" "+m.s.Name(i.Target.ProjectID)+" "+i.Label()), strings.ToLower(m.query)) {
+			continue
+		}
+		rows = append(rows, i)
+	}
+	return rows
+}
+func (m *model) selectFirst() {
+	if m.selected == "" {
+		if r := m.rows(); len(r) > 0 {
+			m.selected = r[0].Target.Ref()
+		}
+	}
+}
+func (m model) current() (client.Issue, bool) {
+	for _, i := range m.s.Issues {
+		if i.Target.Ref() == m.selected {
+			return i, true
+		}
+	}
+	return client.Issue{}, false
+}
+func (m model) load() tea.Cmd {
+	i, ok := m.current()
+	if !ok {
+		return nil
+	}
+	return func() tea.Msg {
+		if m.s.Demo {
+			d := detail{Issue: i, Description: "Sample request. Inspect the failed check or answer the decision.", Executions: []obj{{"runId": "run-1", "executionId": "attempt-1", "role": "implementer", "model": "sample", "state": "interrupted", "coverage": "partial", "traceId": "sample"}}}
+			return loaded{m.selected, d, nil}
+		}
+		d, e := inspect(i.Target)
+		return loaded{m.selected, d, e}
+	}
+}
+func (m model) trace() obj {
+	if m.attempt >= len(m.detail.Executions) {
+		return nil
+	}
+	return m.detail.Executions[m.attempt]
+}
+func (m *model) more() tea.Cmd {
+	r := m.trace()
+	if r == nil || m.loading || m.settled {
+		return nil
+	}
+	after := m.after
+	demo := m.s.Demo
+	m.loading = true
+	return func() tea.Msg {
+		if demo {
+			var p page
+			json.Unmarshal(sampleEvents, &p)
+			p.Settled = true
+			return replay{"sample", p, nil}
+		}
+		p, e := events(r, after)
+		return replay{val(r, "traceId"), p, e}
+	}
+}
+func (m model) Init() tea.Cmd {
+	if m.section == "issue" {
+		return m.load()
+	}
+	return nil
+}
+func (m *model) action(kind string) tea.Cmd {
+	i, ok := m.current()
+	if kind == "back" {
+		m.section = m.returnTo
+		return nil
+	}
+	if !ok || m.offline || m.busy {
+		m.notice = "Refresh before acting"
+		return nil
+	}
+
+	if kind == "inspect" {
+		m.section = "issue"
+		m.scroll = 0
+		return m.load()
+	}
+	if kind == "attempts" {
+		m.section = "attempts"
+		m.attempt = 0
+		return m.load()
+	}
+	if !slices.Contains(i.Actions, kind) {
+		m.notice = "Action unavailable"
+		return nil
+	}
+	m.bound = i
+	m.editing = kind
+	m.draft = ""
+	m.section = "compose"
+	m.scroll = 0
+	return nil
+}
+func (m *model) submit() tea.Cmd {
+	i, ok := m.current()
+	if !ok || m.offline || m.busy || i.Target != m.bound.Target {
+		m.notice = "Target changed · refresh before sending"
+		return nil
+	}
+	k := m.editing
+	a := obj{"kind": k, "target": i.Target}
+	t := strings.TrimSpace(m.draft)
+	if t == "" {
+		m.notice = "Enter text first"
+		return nil
+	}
+	switch k {
+	case "answer":
+		a["decisionId"] = i.Attention.Decision
+		a["instructions"] = t
+	case "follow-up":
+		a["instructions"] = t
+	case "reject-plan":
+		a["planId"] = i.Attention.Plan
+		a["feedback"] = t
+	default:
+		if t != "yes" {
+			m.notice = "Type yes to confirm"
+			return nil
+		}
+		switch k {
+		case "approve-plan":
+			a["planId"] = i.Attention.Plan
+		case "merge":
+			a["confirmed"] = true
+			a["headSha"] = i.PR.Head
+		case "delete":
+			a["confirmed"] = true
+		}
+	}
+	m.busy = true
+	m.notice = "Sending " + k + "…"
+	return func() tea.Msg {
+		if m.s.Demo {
+			return sent{obj{"state": "applied", "summary": "Sample saved"}, nil}
+		}
+		if k == "review" || k == "review-again" {
+			resolved, e := reviewTarget(m.s, i.Target.Ref(), k == "review-again")
+			if e != nil {
+				return sent{nil, e}
+			}
+			a = resolved
+		}
+		r, e := cli.Send(ctx, envelope(a))
+		return sent{r, e}
+	}
+}
+func typed(t string, k tea.KeyMsg) string {
+	if k.Type == tea.KeyBackspace {
+		_, n := utf8.DecodeLastRuneInString(t)
+		return t[:len(t)-n]
+	}
+	if k.Type == tea.KeySpace {
+		return t + " "
+	}
+	if k.Type == tea.KeyRunes && len(t) < 80000 {
+		return t + string(k.Runes)
+	}
+	return t
+}
+func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var cmd tea.Cmd
+	switch v := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.w = v.Width
+		m.h = v.Height
+	case refresh:
+		m.offline = v.err != nil
+		if !m.offline {
+			m.s = v.s
+			if _, ok := m.current(); m.selected != "" && !ok {
+				m.notice = "Selection resolved · choose new work"
+			}
+			m.selectFirst()
+		}
+		if m.publish {
+			next := badges(m.s, m.offline)
+			fmt.Print(changes(m.badges, next))
+			m.badges = next
+		}
+		if m.section == "events" && !m.offline {
+			cmd = m.more()
+		}
+		if m.section == "issue" && !m.offline {
+			if i, ok := m.current(); ok && i.Target != m.detail.Issue.Target {
+				cmd = m.load()
+			}
+		}
+	case loaded:
+		if v.ref != m.selected {
+			return m, nil
+		}
+		if v.err != nil {
+			m.notice = v.err.Error()
+		} else {
+			m.detail = v.d
+		}
+	case replay:
+		if v.trace != val(m.trace(), "traceId") {
+			return m, nil
+		}
+		m.loading = false
+		if v.err != nil {
+			m.notice = v.err.Error()
+			break
+		}
+		m.history = append(m.history, v.p.Events...)
+		m.after = v.p.NextAfter
+		m.settled = v.p.Settled
+		if m.tail {
+			m.event = max(0, len(m.history)-1)
+		}
+	case sent:
+		m.busy = false
+		if v.err != nil {
+			m.notice = v.err.Error()
+			return m, nil
+		}
+		m.notice = val(v.r, "state") + " · " + val(v.r, "summary")
+		if m.s.Demo {
+			for n, i := range m.s.Issues {
+				if i.Target.Ref() == m.selected {
+					m.s.Issues[n].Attention = nil
+					m.s.Issues[n].State = "ready"
+					m.s.Issues[n].Phase = nil
+					m.s.Issues[n].Actions = []string{"follow-up", "halt"}
+				}
+			}
+		}
+		m.section = "inbox"
+		m.draft = ""
+		m.editing = ""
+		m.detail = detail{}
+	case tea.KeyMsg:
+		key := v.String()
+		if key == "ctrl+c" {
+			return m, tea.Quit
+		}
+		if m.busy {
+			return m, nil
+		}
+		if m.filter {
+			if key == "esc" {
+				m.query = ""
+				m.filter = false
+			} else if key == "enter" {
+				m.filter = false
+			} else {
+				m.query = typed(m.query, v)
+			}
+			m.selected = ""
+			m.selectFirst()
+			return m, nil
+		}
+		if m.section == "compose" {
+			switch key {
+			case "esc":
+				m.section = m.returnTo
+				m.draft = ""
+				m.editing = ""
+				m.notice = ""
+			case "enter", "ctrl+s":
+				cmd = m.submit()
+			case "ctrl+j":
+				m.draft += "\n"
+			case "up":
+				m.scroll++
+			case "down":
+				m.scroll = max(0, m.scroll-1)
+			default:
+				m.draft = typed(m.draft, v)
+				m.scroll = 0
+			}
+			return m, cmd
+		}
+		m.notice = ""
+		if key == "q" {
+			return m, tea.Quit
+		}
+		if key == "esc" || key == "left" {
+			m.scroll = 0
+			switch m.section {
+			case "palette":
+				m.section = m.returnTo
+			case "issue":
+				m.section = "inbox"
+			case "attempts":
+				m.section = "issue"
+			case "events":
+				m.section = "attempts"
+			case "tool":
+				m.section = "events"
+			default:
+				m.query = ""
+				m.attention = false
+				m.selected = ""
+				m.selectFirst()
+			}
+			return m, nil
+		}
+		if key == "?" || key == "a" || key == "f" || key == "p" {
+			if m.section == "palette" {
+				m.section = m.returnTo
+				return m, nil
+			}
+			m.returnTo = m.section
+			if key == "a" {
+				returnWith := m.action("answer")
+				return m, returnWith
+			}
+			if key == "f" {
+				returnWith := m.action("follow-up")
+				return m, returnWith
+			}
+			i, _ := m.current()
+			m.bound = i
+			m.actions = []string{"inspect", "attempts", "filter", "needs attention", "toggle archive", "supervisor", "back"}
+			if !m.offline {
+				m.actions = append(m.actions, i.Actions...)
+			}
+			m.choice = 0
+			m.section = "palette"
+			return m, nil
+		}
+		step := 0
+		if key == "j" || key == "down" {
+			step = 1
+		}
+		if key == "k" || key == "up" {
+			step = -1
+		}
+		enter := key == "enter" || key == "right"
+		switch m.section {
+		case "inbox":
+			if key == "h" {
+				m.archive = !m.archive
+				m.selected = ""
+				m.selectFirst()
+				break
+			}
+			if key == "/" {
+				m.filter = true
+				break
+			}
+			if key == "!" {
+				m.attention = !m.attention
+				m.selected = ""
+				m.selectFirst()
+				break
+			}
+			rows := m.rows()
+			if len(rows) == 0 {
+				break
+			}
+			idx := slices.IndexFunc(rows, func(i client.Issue) bool { return i.Target.Ref() == m.selected })
+			if step != 0 {
+				idx = max(0, min(len(rows)-1, idx+step))
+				m.selected = rows[idx].Target.Ref()
+				m.detail = detail{}
+			}
+			if enter && idx >= 0 {
+				m.section = "issue"
+				m.scroll = 0
+				cmd = m.load()
+			}
+		case "issue":
+			m.scroll = max(0, m.scroll+step)
+			if enter && len(m.detail.Executions) > 0 {
+				m.section = "attempts"
+				m.attempt = 0
+				m.scroll = 0
+			}
+		case "attempts":
+			m.attempt = max(0, min(len(m.detail.Executions)-1, m.attempt+step))
+			if enter && m.trace() != nil {
+				m.section = "events"
+				m.history = nil
+				m.loading = false
+				m.settled = false
+				m.after = 0
+				m.event = 0
+				m.tail = true
+				cmd = m.more()
+			}
+		case "events":
+			m.event = max(0, min(len(m.history)-1, m.event+step))
+			if step != 0 {
+				m.tail = m.event == len(m.history)-1
+			}
+			if enter && len(m.history) > 0 {
+				m.section = "tool"
+				m.scroll = 0
+			}
+		case "tool", "notices":
+			m.scroll = max(0, m.scroll+step)
+		case "palette":
+			m.choice = max(0, min(len(m.actions)-1, m.choice+step))
+			if enter {
+				switch k := m.actions[m.choice]; k {
+				case "filter":
+					m.filter = true
+					m.section = "inbox"
+				case "supervisor":
+					m.scroll = 0
+					m.section = "notices"
+				case "toggle archive":
+					m.section = "inbox"
+					m.archive = !m.archive
+					m.selected = ""
+					m.selectFirst()
+				case "needs attention":
+					m.section = "inbox"
+					m.attention = !m.attention
+					m.selected = ""
+					m.selectFirst()
+				default:
+					if i, _ := m.current(); i.Target != m.bound.Target && k != "back" {
+						m.notice = "Target changed · reopen actions"
+						break
+					}
+					cmd = m.action(k)
+				}
+			}
+		}
+	}
+	return m, cmd
+}
+
+var accent = lipgloss.NewStyle().Foreground(lipgloss.Color("79")).Bold(true)
+var dim = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
+var highlight = lipgloss.NewStyle().Foreground(lipgloss.Color("222")).Bold(true)
+
+func clipped(t string, w int) string { return ansi.Truncate(t, max(1, w), "…") }
+func wrap(t string, w int) []string {
+	return strings.Split(ansi.Wrap(safe(t), max(1, w), ""), "\n")
+}
+func window(l []string, pos, h int) []string {
+	start := max(0, min(pos-h/2, len(l)-h))
+	return l[start:min(len(l), start+h)]
+}
+func (m model) list(w, h int) []string {
+	var out []string
+	selected := -1
+	for _, i := range m.rows() {
+		id := m.s.Name(i.Target.ProjectID) + " / " + i.Target.IssueID
+		tag := flat(i.Label())
+		title := i.Title
+		if i.Attention != nil {
+			title = i.Attention.Summary
+		}
+		if i.Target.Ref() == m.selected {
+			selected = len(out)
+			out = append(out, highlight.Render("› "+clipped(flat(id), w-ansi.StringWidth(tag)-4)+"  "+tag))
+			lines := wrap(title, w-3)
+			for _, l := range lines[:min(len(lines), max(2, h/3))] {
+				out = append(out, "  "+l)
+			}
+		} else {
+			out = append(out, "  "+clipped(flat(id), w-ansi.StringWidth(tag)-4)+"  "+dim.Render(tag), "  "+dim.Render(clipped(flat(title), w-2)))
+		}
+	}
+	if len(out) == 0 {
+		out = append(out, "  No matching work", "  h  Toggle archive  ·  ?  Actions")
+	}
+	if len(m.s.Notices) > 0 {
+		out = append(out, "", accent.Render("SUPERVISOR"))
+		for _, n := range m.s.Notices {
+			out = append(out, wrap("! "+m.s.Name(val(n, "projectId"))+" · "+val(n, "summary"), w)...)
+		}
+	}
+	return window(out, selected, h)
+}
+func (m model) pane(w, h int) []string {
+	var l []string
+	idx := -1
+	i, ok := m.current()
+	if !ok && m.section != "palette" && m.section != "notices" && m.section != "compose" {
+		if m.selected == "" {
+			return []string{"No selection", "h  Show archived work", "/  Search", "?  Actions"}
+		}
+		return []string{"Selection resolved.", "Esc to return to inbox"}
+	}
+	switch m.section {
+	case "notices":
+		for _, n := range m.s.Notices {
+			l = append(l, wrap(m.s.Name(val(n, "projectId"))+" · "+val(n, "summary"), w)...)
+		}
+		for _, p := range m.s.Projects {
+			state := p.Coordinator
+			if p.Paused {
+				state = "manually stopped"
+			}
+			if p.Stale {
+				state = "unavailable"
+			}
+			l = append(l, flat(p.Name+"  "+state))
+		}
+	case "palette":
+		idx = m.choice
+		l = m.actions
+	case "attempts":
+		idx = m.attempt
+		for _, e := range m.detail.Executions {
+			l = append(l, val(e, "role")+"  "+val(e, "state")+"  "+val(e, "executionId"))
+		}
+	case "events":
+		idx = m.event
+		for _, e := range m.history {
+			l = append(l, val(e, "kind")+" "+val(e, "tool")+" "+val(e, "outcome")+" "+val(e, "summary"))
+		}
+	case "tool":
+		if m.event < len(m.history) {
+			ev := m.history[m.event]
+			for _, x := range m.history {
+				if x["seq"] == ev["seq"] || x["toolCallId"] != nil && x["toolCallId"] == ev["toolCallId"] {
+					l = append(l, wrap(eventText(x), w)...)
+					l = append(l, "")
+				}
+			}
+		}
+	case "compose":
+		question := "Type yes to confirm " + m.editing
+		switch m.editing {
+		case "answer":
+			question = m.bound.Attention.Summary
+		case "follow-up":
+			question = "Send new instructions"
+		case "reject-plan":
+			question = "What must change?"
+		case "merge":
+			question = "Approve and merge " + m.bound.PR.URL + " " + m.bound.PR.Head + "? Type yes"
+		case "delete":
+			question = "Delete this issue and history? Type yes"
+		}
+		l = append(l, wrap(m.editing+" · "+m.bound.Target.Ref(), w)...)
+		l = append(l, wrap(question, w)...)
+		l = append(l, "")
+		l = append(l, wrap("> "+m.draft+"▏", w)...)
+		start := max(0, len(l)-h-m.scroll)
+		return l[start:min(len(l), start+h)]
+	default:
+		if m.detail.Issue.Target == i.Target {
+			l = wrap(m.detail.text(), w)
+		} else {
+			l = wrap(i.Title+"\n"+i.Label(), w)
+			if i.Attention != nil {
+				l = append(l, "")
+				l = append(l, wrap(i.Attention.Summary, w)...)
+			}
+			if i.Current != nil {
+				l = append(l, wrap(summary(i.Current), w)...)
+			}
+			l = append(l, "")
+			l = append(l, wrap(strings.Join(i.Actions, "  "), w)...)
+		}
+	}
+	if len(l) == 0 {
+		return []string{"No recorded detail yet"}
+	}
+	if idx >= 0 {
+		lines := make([]string, len(l))
+		for n, x := range l {
+			t := clipped(flat(x), w-2)
+			if n == idx {
+				lines[n] = highlight.Render("› " + t)
+			} else {
+				lines[n] = "  " + t
+			}
+		}
+		return window(lines, idx, h)
+	}
+	start := min(m.scroll, max(0, len(l)-h))
+	return l[start:min(len(l), start+h)]
+}
+func (m model) View() string {
+	w, h := max(m.w, 8), max(m.h, 5)
+	body := h - 4
+	count := 0
+	for _, i := range m.s.Issues {
+		if i.Attention != nil {
+			count++
+		}
+	}
+	title := fmt.Sprintf("WORKGRAPH  %d need you · %d notices", count, len(m.s.Notices))
+	if m.s.Demo {
+		title = "SAMPLE DATA  ·  " + m.section
+	}
+	if m.offline {
+		title = "OFFLINE  ·  stale snapshot"
+	}
+	status := m.notice
+	if status == "" {
+		status = strings.ToUpper(m.section) + "  ·  " + fmt.Sprint(len(m.s.Projects)) + " projects"
+		if m.section == "inbox" && m.query != "" {
+			status += "/ " + m.query
+		}
+	}
+	if m.filter {
+		status = "Search / " + m.query + "▏"
+	}
+	hints := "↑↓ move  ↵ open  ? actions  q quit"
+	if m.section != "inbox" {
+		hints = "↵ open  a answer  ? actions  Esc back"
+	}
+	if m.section == "compose" {
+		hints = "↵ send  ↑↓ scroll  Esc cancel"
+	}
+	if m.section == "palette" {
+		hints = "↵ choose  Esc cancel"
+	}
+	if m.section == "inbox" && m.archive {
+		status = "ARCHIVE · " + status
+	}
+	if m.section == "inbox" && !m.s.Demo && cli != nil && len(cli.Meta.Commands) == 0 {
+		status = "READ ONLY  ·  " + status
+	}
+	var lines []string
+	if w >= 100 && h >= 30 {
+		left := min(w*2/5, 52)
+		list, pane := m.list(left, body), m.pane(w-left-3, body)
+		for n := 0; n < body; n++ {
+			a, b := "", ""
+			if n < len(list) {
+				a = clipped(list[n], left)
+			}
+			if n < len(pane) {
+				b = pane[n]
+			}
+			lines = append(lines, a+strings.Repeat(" ", max(0, left-ansi.StringWidth(a)))+dim.Render(" │ ")+b)
+		}
+	} else if m.section == "inbox" {
+		lines = m.list(w, body)
+	} else {
+		lines = m.pane(w, body)
+	}
+	for len(lines) < body {
+		lines = append(lines, "")
+	}
+	out := []string{accent.Render(title), strings.Repeat("─", w)}
+	out = append(out, lines[:body]...)
+	out = append(out, highlight.Render(flat(status)), dim.Render(hints))
+	for n, x := range out {
+		out[n] = clipped(x, w)
+	}
+	return strings.Join(out, "\n")
+}

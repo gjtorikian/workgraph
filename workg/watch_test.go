@@ -1,0 +1,157 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/gjtorikian/workg/client"
+)
+
+func TestDemoAndIdentity(t *testing.T) {
+	s := demo()
+	if _, err := s.Resolve("api-42"); err == nil || !strings.Contains(err.Error(), "docs/api-42") {
+		t.Fatal("Ambiguous ID accepted", err)
+	}
+	if _, err := s.Resolve("api/api-42"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Resolve("api/api"); err == nil {
+		t.Fatal("Prefix matched")
+	}
+	if strings.Contains(inbox(s), "Old merged") {
+		t.Fatal("Merged escalation surfaced")
+	}
+	var contract client.Snapshot
+	if err := json.Unmarshal(sample, &contract); err != nil {
+		t.Fatal(err)
+	}
+	if len(contract.Issues) != 3 || len(contract.Notices) != 1 || contract.Issues[0].Attention.Decision != "d17" {
+		t.Fatal("Contract drift")
+	}
+}
+func TestMobileJourney(t *testing.T) {
+	m := model{section: "inbox", w: 38, h: 18, s: demo()}
+	m.s.Issues[0].Title = strings.Repeat("こんにちは", 20)
+	m.selectFirst()
+	frame := func() {
+		lines := strings.Split(m.View(), "\n")
+		if len(lines) != m.h {
+			t.Fatalf("height %d in %s", len(lines), m.section)
+		}
+		for _, l := range lines {
+			if ansi.StringWidth(l) > m.w {
+				t.Fatalf("%q overflows %d", l, m.w)
+			}
+		}
+	}
+	update := func(msg tea.Msg) {
+		next, cmd := m.Update(msg)
+		m = next.(model)
+		if cmd != nil {
+			next, _ = m.Update(cmd())
+			m = next.(model)
+		}
+		frame()
+	}
+	key := func(k tea.KeyType) { update(tea.KeyMsg{Type: k}) }
+	typeText := func(s string) { update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}) }
+	frame()
+	for _, dest := range []string{"issue", "attempts", "events"} {
+		key(tea.KeyEnter)
+		if m.section != dest {
+			t.Fatal(m.section)
+		}
+	}
+	key(tea.KeyUp)
+	key(tea.KeyEnter)
+	if m.section != "tool" || !strings.Contains(m.View(), "failed") {
+		t.Fatal(m.View())
+	}
+	update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	if !strings.Contains(m.View(), "│") {
+		t.Fatal("expected split view")
+	}
+	typeText("a")
+	typeText(strings.Repeat("yes ", 160))
+	update(tea.WindowSizeMsg{Width: 38, Height: 18})
+	if len(m.draft) != 640 || m.bound.Target.Ref() != "api/api-42" {
+		t.Fatal("draft lost")
+	}
+	changed := demo()
+	changed.Issues[0].Target.Version = "v18"
+	update(refresh{s: changed})
+	key(tea.KeyEnter)
+	if m.section != "compose" || !strings.Contains(m.notice, "changed") {
+		t.Fatal("stale answer submitted")
+	}
+	key(tea.KeyEsc)
+	key(tea.KeyEsc)
+	key(tea.KeyEsc)
+	key(tea.KeyEsc)
+	key(tea.KeyEsc)
+	if m.selected != "api/api-42" || m.section != "inbox" {
+		t.Fatal("lost selection")
+	}
+	typeText("a")
+	typeText("Keep v1")
+	key(tea.KeyEnter)
+	if m.s.Issues[0].Attention != nil {
+		t.Fatal("Demo answer did not take effect")
+	}
+}
+func TestActivityAndSafety(t *testing.T) {
+	s := demo()
+	s.Notices = nil
+	for n := 0; n < 100; n++ {
+		i := s.Issues[0]
+		i.Target.IssueID = fmt.Sprintf("x%d\x1b]7501;forged\x07", n)
+		s.Issues = append(s.Issues, i)
+	}
+	b := badges(s, false)
+	if len(b) != 64 || changes(b, b) != "" {
+		t.Fatal("cap or deduplication failed")
+	}
+	for id, osc := range b {
+		if len(id) != 30 || strings.Contains(osc, "forged") || strings.Contains(osc, "Keep v1") || strings.Count(osc, "7501") != 1 {
+			t.Fatal("unsafe badge", id)
+		}
+	}
+	if strings.Count(changes(b, nil), "state=clear") != 64 {
+		t.Fatal("missing clears")
+	}
+	if safe("ok\x1b[31m\u202e") != "ok " {
+		t.Fatal("terminal injection")
+	}
+}
+func TestIncludeOwnership(t *testing.T) {
+	for _, before := range []string{"", "-- custom", "-- custom\n"} {
+		block := begin + "\n-- bundle\n" + end
+		applied, _ := include(before, block)
+		twice, _ := include(applied, block)
+		after, _ := include(twice, "")
+		if applied != twice || after != before {
+			t.Fatal("config drift")
+		}
+	}
+	if _, e := include(begin, ""); e == nil {
+		t.Fatal("broken include overwritten")
+	}
+	if digest(lua) != pin {
+		t.Fatal("bundle checksum")
+	}
+}
+
+func TestRecoveryExit(t *testing.T) {
+	for _, state := range []string{"unknown", "partial"} {
+		if receiptStatus(state) != receiptExit(6) {
+			t.Fatal("Uncertain receipt reported success", state)
+		}
+	}
+	if receiptStatus("applied") != nil || receiptStatus("pending") != nil || receiptStatus("rejected") != receiptExit(1) {
+		t.Fatal("Bad receipt status")
+	}
+}

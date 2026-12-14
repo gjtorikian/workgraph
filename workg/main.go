@@ -1,0 +1,699 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+	"unicode"
+
+	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/term"
+	"github.com/gjtorikian/workg/client"
+	"github.com/spf13/cobra"
+)
+
+type obj = client.Object
+
+var fail = client.Fail
+var opt struct {
+	profile, run, execution, role, decision, version, feedback, instructions, id, ref string
+	json, plain, follow, all, again, force, yes, activity, dry, interactive           bool
+}
+var cli *client.Client
+var ctx context.Context
+
+const version = "0.1.0"
+
+func safe(v string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' {
+			return r
+		}
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return ' '
+		}
+		return r
+	}, ansi.Strip(v))
+}
+func flat(v string) string { return strings.Join(strings.Fields(safe(v)), " ") }
+func val(o obj, k string) string {
+	if o[k] == nil {
+		return ""
+	}
+	return fmt.Sprint(o[k])
+}
+func emit(o any) error    { return json.NewEncoder(os.Stdout).Encode(o) }
+func pretty(o any) string { b, _ := json.MarshalIndent(o, "", "  "); return safe(string(b)) }
+func printResult(o any, t string) error {
+	if opt.json {
+		return emit(o)
+	}
+	fmt.Println(safe(t))
+	return nil
+}
+func tty() bool { return term.IsTerminal(os.Stdout.Fd()) && term.IsTerminal(os.Stdin.Fd()) }
+func confirm(prompt string) bool {
+	if opt.yes {
+		return true
+	}
+	if !tty() || opt.json {
+		return false
+	}
+	fmt.Fprint(os.Stderr, safe(prompt)+" [y/N] ")
+	s, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	return strings.EqualFold(strings.TrimSpace(s), "y")
+}
+func input(args []string, prompt string) (string, error) {
+	if len(args) > 0 && args[0] != "-" {
+		return strings.Join(args, " "), nil
+	}
+	if term.IsTerminal(os.Stdin.Fd()) {
+		if opt.json {
+			return "", fail(2, "Use stdin or a text argument")
+		}
+		fmt.Fprint(os.Stderr, safe(prompt)+"\n> ")
+		s, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		return strings.TrimSpace(s), err
+	}
+	b, e := io.ReadAll(io.LimitReader(os.Stdin, 80001))
+	if e != nil || len(b) > 80000 {
+		return "", fail(2, "Unreadable or oversized input")
+	}
+	return strings.TrimSpace(string(b)), nil
+}
+func (d detail) text() string {
+	i := d.Issue
+	lines := []string{i.Target.Ref() + "  ·  " + i.Label(), i.Title, "Version " + i.Target.Version}
+	if a := i.Attention; a != nil {
+		lines = append(lines, "", a.Summary)
+		if a.Decision != "" {
+			lines = append(lines, "Decision "+a.Decision)
+		}
+	}
+	if i.PR != nil {
+		lines = append(lines, i.PR.URL+"  "+i.PR.State+" "+i.PR.Head)
+	}
+	for _, part := range []struct{ k, v string }{{"Request", d.Description}, {"Acceptance", d.Acceptance}, {"Plan", d.Plan}, {"Review", d.Review}} {
+		if part.v != "" {
+			lines = append(lines, "", part.k, part.v)
+		}
+	}
+	if len(i.Actions) > 0 {
+		lines = append(lines, "", "Actions  "+strings.Join(i.Actions, " · "))
+	}
+	for _, r := range d.Executions {
+		lines = append(lines, "", summary(r))
+	}
+	for _, a := range d.Artifacts {
+		lines = append(lines, val(a, "label")+"  "+val(a, "artifactId"))
+	}
+	for _, t := range d.Timeline {
+		lines = append(lines, val(t, "at")+"  "+val(t, "summary"))
+	}
+	return safe(strings.Join(lines, "\n"))
+}
+
+type detail struct {
+	Issue       client.Issue `json:"issue"`
+	Description string       `json:"description,omitempty"`
+	Acceptance  string       `json:"acceptanceCriteria,omitempty"`
+	Plan        string       `json:"plan,omitempty"`
+	Review      string       `json:"review,omitempty"`
+	Executions  []obj        `json:"executions"`
+	Artifacts   []obj        `json:"artifacts"`
+	Timeline    []obj        `json:"timeline,omitempty"`
+}
+
+func inspect(t client.Target) (detail, error) {
+	var d detail
+	if e := cli.Get(ctx, t.Path(), &d); e != nil {
+		return d, e
+	}
+	cursor := ""
+	for {
+		var page struct {
+			Entries    []obj
+			NextCursor string
+		}
+		if e := cli.Get(ctx, t.Path()+"/timeline?limit=500"+cursor, &page); e != nil {
+			return d, e
+		}
+		d.Timeline = append(d.Timeline, page.Entries...)
+		if page.NextCursor == "" {
+			break
+		}
+		cursor = "&cursor=" + url.QueryEscape(page.NextCursor)
+	}
+	return d, nil
+}
+func summary(e obj) string {
+	return strings.Join([]string{val(e, "runId"), val(e, "executionId"), val(e, "role"), val(e, "model"), val(e, "state"), val(e, "coverage"), val(e, "coverageReason")}, " ")
+}
+func eventText(e obj) string {
+	return strings.TrimSpace(strings.Join([]string{val(e, "at"), val(e, "kind"), val(e, "tool"), val(e, "outcome"), val(e, "summary")}, " "))
+}
+
+type page struct {
+	Events           []obj
+	NextAfter        int
+	HasMore, Settled bool
+}
+
+func events(r obj, after int) (page, error) {
+	var out page
+	for {
+		var p page
+		err := cli.Get(ctx, fmt.Sprintf("/traces/%s/events?after=%d&limit=500", url.PathEscape(val(r, "traceId")), after), &p)
+		if err != nil {
+			return out, err
+		}
+		out.Events = append(out.Events, p.Events...)
+		out.NextAfter = p.NextAfter
+		out.Settled = p.Settled
+		if !p.HasMore {
+			return out, nil
+		}
+		if p.NextAfter <= after {
+			return out, fail(5, "Invalid next cursor")
+		}
+		after = p.NextAfter
+	}
+}
+func readDetail(name, ref string) error {
+	s, e := cli.Work(ctx, true)
+	if e != nil {
+		return e
+	}
+	i, e := s.Resolve(ref)
+	if e != nil {
+		return e
+	}
+	d, e := inspect(i.Target)
+	if e != nil {
+		return e
+	}
+	switch name {
+	case "show":
+		return printResult(d, d.text())
+	case "why":
+		return interpret("Explain the evidence, linking run IDs and times. Do not propose actions.", &d)
+	case "runs":
+		var lines []string
+		for _, r := range d.Executions {
+			lines = append(lines, summary(r))
+		}
+		if len(lines) == 0 {
+			lines = append(lines, "No recorded executions. See workg show "+i.Target.Ref())
+		}
+		return printResult(d.Executions, strings.Join(lines, "\n"))
+	case "diff", "artifact":
+		for _, a := range d.Artifacts {
+			if name == "diff" && a["kind"] == "patch" || name == "artifact" && a["artifactId"] == opt.id {
+				var out obj
+				if e = cli.Get(ctx, "/artifacts/"+url.PathEscape(val(a, "artifactId")), &out); e != nil {
+					return e
+				}
+				return printResult(out, val(out, "text"))
+			}
+		}
+		return fail(3, "No matching artifact for this issue")
+	}
+	var selected obj
+	for _, r := range d.Executions {
+		if (opt.run == "" || opt.run == r["runId"]) && (opt.execution == "" || opt.execution == r["executionId"]) && (opt.role == "" || opt.role == r["role"]) {
+			selected = r
+			break
+		}
+	}
+	if selected == nil {
+		return fail(3, "No matching execution. See workg show "+i.Target.Ref())
+	}
+	if !opt.json {
+		fmt.Println(safe(summary(selected)))
+	}
+	after := 0
+	for {
+		p, e := events(selected, after)
+		if e != nil {
+			var f *client.Failure
+			if errors.As(e, &f) && f.Problem["code"] == "history_expired" {
+				earliest, _ := f.Problem["earliestSeq"].(float64)
+				if int(earliest) > after+1 {
+					fmt.Fprintln(os.Stderr, "Gap in recorded history. Resuming at", earliest)
+					after = int(earliest) - 1
+					continue
+				}
+			}
+			if !opt.follow || ctx.Err() != nil {
+				return e
+			}
+			fmt.Fprintln(os.Stderr, "Offline · retrying")
+			time.Sleep(2 * time.Second)
+			continue
+		}
+		after = p.NextAfter
+		items := []obj{}
+		for _, ev := range p.Events {
+			if name == "tools" && !strings.HasPrefix(val(ev, "kind"), "tool-") {
+				continue
+			}
+			items = append(items, ev)
+			if opt.json && opt.follow {
+				emit(obj{"traceId": selected["traceId"], "event": ev})
+			} else if !opt.json {
+				fmt.Println(safe(eventText(ev)))
+			}
+		}
+		if opt.json && !opt.follow {
+			return emit(obj{"execution": selected, "events": items, "nextAfter": after, "settled": p.Settled})
+		}
+		if !opt.follow || p.Settled {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(time.Second):
+		}
+	}
+}
+func envelope(a obj) obj {
+	id := opt.id
+	if id == "" {
+		id = client.UUID()
+	}
+	return obj{"hostId": cli.Meta.HostID, "commandId": id, "action": a}
+}
+
+// A lookup always prints the original receipt. Preserve an actionable exit
+// status without emitting a second document in JSON mode.
+type receiptExit int
+
+func (e receiptExit) Error() string { return "Command did not complete successfully" }
+func receiptStatus(state string) error {
+	switch state {
+	case "applied", "pending":
+		return nil
+	case "unknown", "partial":
+		return receiptExit(6)
+	case "rejected":
+		return receiptExit(1)
+	default:
+		return receiptExit(5)
+	}
+}
+func receipt(r obj) error {
+	lines := []string{val(r, "state") + "  " + val(r, "commandId"), val(r, "summary")}
+	if results, ok := r["results"].([]any); ok {
+		for _, item := range results {
+			if row, ok := item.(obj); ok {
+				lines = append(lines, strings.TrimRight(val(row, "projectId")+"/"+val(row, "issueId"), "/")+"  "+val(row, "outcome"))
+			}
+		}
+	}
+	if warnings, ok := r["warnings"].([]any); ok {
+		for _, w := range warnings {
+			lines = append(lines, fmt.Sprint(w))
+		}
+	}
+	if err := printResult(r, strings.Join(lines, "\n")); err != nil {
+		return err
+	}
+	return receiptStatus(val(r, "state"))
+}
+func send(env obj) error {
+	r, e := cli.Send(ctx, env)
+	if e != nil {
+		return e
+	}
+	return receipt(r)
+}
+
+var remote = regexp.MustCompile(`^(?:(?:https?|ssh)://(?:[^/]*@)?github\.com/|git@github\.com:)([\w.-]+/[\w.-]+?)(?:\.git)?$`)
+
+func reviewTarget(s client.Snapshot, ref string, again bool) (obj, error) {
+	q := url.Values{}
+	var bound *client.Issue
+	if ref == "this" && opt.ref != "" {
+		ref = opt.ref
+	}
+	if ref == "this" {
+		branch, e := exec.Command("git", "symbolic-ref", "--quiet", "--short", "HEAD").Output()
+		if e != nil {
+			return nil, fail(3, "Detached or missing branch. Provide a PR URL.")
+		}
+		origin, e := exec.Command("git", "remote", "get-url", "origin").Output()
+		m := remote.FindStringSubmatch(strings.TrimSpace(string(origin)))
+		if e != nil || len(m) < 2 {
+			return nil, fail(3, "Expected a GitHub origin")
+		}
+		q.Set("headRepository", m[1])
+		q.Set("branch", strings.TrimSpace(string(branch)))
+	} else if strings.HasPrefix(ref, "https://") {
+		q.Set("url", ref)
+	} else {
+		i, e := s.Resolve(ref)
+		if e != nil {
+			return nil, e
+		}
+		if i.PR == nil {
+			return nil, fail(3, "Selected issue has no pull request")
+		}
+		bound = &i
+		q.Set("projectId", i.Target.ProjectID)
+		q.Set("url", i.PR.URL)
+	}
+	var rows []obj
+	if e := cli.Get(ctx, "/review-targets?"+q.Encode(), &rows); e != nil {
+		return nil, e
+	}
+	if len(rows) != 1 {
+		return nil, fail(3, "Expected one exact PR. Candidates "+pretty(rows))
+	}
+	a := rows[0]
+	if bound != nil {
+		t, _ := a["target"].(obj)
+		if t["issueId"] != bound.Target.IssueID || t["version"] != bound.Target.Version {
+			return nil, fail(4, "Issue changed while resolving PR")
+		}
+	}
+	if again {
+		if a["target"] == nil {
+			return nil, fail(3, "No previous review")
+		}
+		a["kind"] = "review-again"
+	} else {
+		a["kind"] = "review"
+	}
+	return a, nil
+}
+func write(name string, args []string) error {
+	s, e := cli.Work(ctx, true)
+	if e != nil {
+		return e
+	}
+	ref := args[0]
+	a := obj{}
+	switch name {
+	case "review":
+		a, e = reviewTarget(s, ref, opt.again)
+		if e != nil {
+			return e
+		}
+		if !opt.json {
+			fmt.Println(safe(val(a, "url") + "  " + val(a, "headSha")))
+		}
+	case "add", "import", "start-coordinator", "stop-coordinator":
+		p, e := s.Project(ref)
+		if e != nil {
+			return e
+		}
+		if p.Stale {
+			return fail(4, "Store unavailable")
+		}
+		a = obj{"projectId": p.ID, "kind": name}
+		switch name {
+		case "add":
+			a["kind"] = "create"
+			a["description"], e = input(args[1:], "New work")
+			if e != nil {
+				return e
+			}
+		case "import":
+			a["urls"] = args[1:]
+			if opt.force {
+				if !confirm("Create duplicates in " + p.Name + "?") {
+					return fail(2, "Import cancelled")
+				}
+				a["force"] = true
+			}
+			if opt.instructions != "" {
+				a["instructions"] = opt.instructions
+			}
+		default:
+			a["version"] = p.Version
+		}
+	default:
+		i, e := s.Resolve(ref)
+		if e != nil {
+			return e
+		}
+		k := map[string]string{"retry": "resume", "fix": "follow-up", "follow": "follow-up"}[name]
+		if k == "" {
+			k = name
+		}
+		if !slices.Contains(i.Actions, k) {
+			return fail(4, "Action unavailable. Refresh the issue or check workg doctor.")
+		}
+		a = obj{"kind": k, "target": i.Target}
+		switch name {
+		case "answer":
+			if i.Attention == nil || i.Attention.Decision == "" {
+				return fail(4, "No decision")
+			}
+			if opt.json || !tty() || len(args) > 1 {
+				if opt.version != i.Target.Version || opt.decision != i.Attention.Decision {
+					return fail(4, "Supply the displayed --decision and --version or use submit --json")
+				}
+			}
+			a["decisionId"] = i.Attention.Decision
+			a["instructions"], e = input(args[1:], i.Attention.Summary)
+		case "follow":
+			a["instructions"], e = input(args[1:], "Follow-up for "+ref)
+		case "fix":
+			d, err := inspect(i.Target)
+			if err != nil {
+				return err
+			}
+			if d.Review == "" || d.Issue.Target != i.Target {
+				return fail(4, "No current review findings")
+			}
+			a["instructions"] = "Address each review finding and run checks. Do not merge, approve or post public comments."
+			if !confirm(d.Review + "\n" + val(a, "instructions") + " Proceed?") {
+				return fail(2, "Fix cancelled")
+			}
+		case "retry":
+			if i.Phase == nil || *i.Phase != "escalated" {
+				return fail(4, "Retry requires a failed issue")
+			}
+		case "approve-plan", "reject-plan":
+			if i.Attention == nil || i.Attention.Plan == "" {
+				return fail(4, "No plan")
+			}
+			a["planId"] = i.Attention.Plan
+			if name == "reject-plan" {
+				a["feedback"] = opt.feedback
+			}
+			if opt.version != i.Target.Version {
+				if !tty() || opt.json {
+					return fail(4, "Supply the displayed --version")
+				}
+				d, err := inspect(i.Target)
+				if err != nil {
+					return err
+				}
+				if d.Issue.Target != i.Target || !confirm(d.Plan+"\n"+name+"?") {
+					return fail(4, "Plan decision cancelled")
+				}
+			}
+		case "delete", "merge":
+			preview := "Delete " + i.Target.Ref() + " and its issue history?"
+			if name == "merge" {
+				if i.PR == nil || i.PR.Head == "" {
+					return fail(4, "Review a current head first")
+				}
+				a["headSha"] = i.PR.Head
+				preview = "Approve if needed and merge " + i.PR.URL + " at " + i.PR.Head + "?"
+			}
+			if !confirm(preview) {
+				return fail(2, "Confirmation required")
+			}
+			a["confirmed"] = true
+		}
+		if e != nil {
+			return e
+		}
+	}
+	return send(envelope(a))
+}
+func rootCommand() *cobra.Command {
+	root := &cobra.Command{Use: "workg", Version: version, Short: "Manage your workgraph from a terminal or Rex", SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+		if !tty() {
+			return c.Help()
+		}
+		return watch(false)
+	}}
+	root.PersistentPreRunE = func(c *cobra.Command, _ []string) error {
+		if c.Name() == "demo" || c.Parent() != nil && c.Parent().Name() == "completion" || c.Name() == "workg" && !tty() || c.Name() == "install" || c.Name() == "uninstall" || c.Name() == "doctor" && c.Parent().Name() == "rex" {
+			return nil
+		}
+		var e error
+		cli, e = client.Connect(ctx, opt.profile)
+		return e
+	}
+	f := root.PersistentFlags()
+	f.StringVar(&opt.profile, "profile", client.ProfilePath(), "owner-only host profile")
+	f.BoolVar(&opt.json, "json", false, "machine output, no prompts")
+	f.BoolVar(&opt.plain, "plain", false, "no screen controls")
+	f.BoolVar(&opt.all, "all", false, "include archived work")
+	f.BoolVarP(&opt.yes, "yes", "y", false, "confirm the selected operation")
+	f.StringVar(&opt.id, "id", "", "command UUID or artifact ID")
+	add := func(parent *cobra.Command, use, desc string, n, m int, run func([]string) error) *cobra.Command {
+		c := &cobra.Command{Use: use, Short: desc, Args: cobra.RangeArgs(n, m), RunE: func(_ *cobra.Command, args []string) error { return run(args) }}
+		parent.AddCommand(c)
+		return c
+	}
+	add(root, "demo", "Try sample data offline", 0, 0, func([]string) error { return watch(true) })
+	add(root, "doctor", "Verify profile and daemon", 0, 0, func([]string) error {
+		return printResult(cli.Meta, "workg "+version+" · workgraphd "+cli.Meta.ServerVersion+" · "+cli.Meta.HostID+"\n"+strings.Join(cli.Meta.Capabilities, " · "))
+	})
+	add(root, "projects", "List registered projects", 0, 0, func([]string) error {
+		s, e := cli.Work(ctx, false)
+		if e != nil {
+			return e
+		}
+		var lines []string
+		for _, p := range s.Projects {
+			state := p.Coordinator
+			if p.Paused {
+				state = "manually stopped"
+			}
+			if p.Stale {
+				state = "unavailable"
+			}
+			lines = append(lines, p.Name+"  "+state+"  "+p.Group+"  "+p.ID)
+		}
+		return printResult(s.Projects, strings.Join(lines, "\n"))
+	})
+	add(root, "inbox", "Show work and notices", 0, 0, func([]string) error {
+		s, e := cli.Work(ctx, opt.all)
+		if e != nil {
+			return e
+		}
+		return printResult(s, inbox(s))
+	})
+	w := add(root, "watch", "Follow changes or open a selected issue", 0, 1, func(a []string) error {
+		if len(a) > 0 {
+			opt.ref = a[0]
+		}
+		return watch(false)
+	})
+	w.Flags().BoolVar(&opt.activity, "activity", false, "publish Rex Activity on this terminal")
+	for _, name := range []string{"show", "runs", "tools", "logs", "diff", "artifact", "why"} {
+		c := add(root, name+" REF", "Inspect issue "+name, 1, 1, func(a []string) error { return readDetail(name, a[0]) })
+		if name == "tools" || name == "logs" {
+			f := c.Flags()
+			f.StringVar(&opt.run, "run", "", "workflow run ID")
+			f.StringVar(&opt.execution, "execution", "", "execution ID")
+			f.StringVar(&opt.role, "role", "", "worker role")
+			f.BoolVar(&opt.follow, "follow", false, "follow until settled")
+		}
+	}
+	for _, spec := range []struct {
+		use, desc string
+		max       int
+	}{{"add PROJECT [TEXT]", "Start work", 999}, {"import PROJECT URL...", "Import issues or pull requests", 101}, {"review URL|REF|this", "Resolve and queue an exact PR", 1}, {"answer REF [TEXT]", "Answer a pending decision", 999}, {"follow REF [TEXT]", "Send a follow-up", 999}, {"fix REF", "Start work from review findings", 1}, {"halt REF", "Fence and stop one issue", 1}, {"resume REF", "Resume eligible work", 1}, {"retry REF", "Retry failed work", 1}, {"close REF", "Close accepted work", 1}, {"merge REF", "Approve if needed and merge a reviewed PR", 1}, {"delete REF", "Cancel and remove an issue", 1}} {
+		name := strings.Fields(spec.use)[0]
+		n := 1
+		if name == "import" {
+			n = 2
+		}
+		c := add(root, spec.use, spec.desc, n, spec.max, func(a []string) error { return write(name, a) })
+		switch name {
+		case "review":
+			c.Flags().BoolVar(&opt.again, "again", false, "explicitly repeat")
+			c.Flags().StringVar(&opt.ref, "issue", "", "bind this to an issue")
+		case "import":
+			c.Flags().BoolVar(&opt.force, "force", false, "allow duplicate creation")
+			c.Flags().StringVar(&opt.instructions, "instructions", "", "instructions for new PRs")
+		case "answer":
+			c.Flags().StringVar(&opt.version, "version", "", "observed issue version")
+			c.Flags().StringVar(&opt.decision, "decision", "", "observed decision ID")
+		}
+	}
+	for _, group := range []string{"plan", "coordinator"} {
+		g := &cobra.Command{Use: group}
+		root.AddCommand(g)
+		names := []string{"start", "stop"}
+		arg := " PROJECT"
+		if group == "plan" {
+			names = []string{"approve", "reject"}
+			arg = " REF"
+		}
+		for _, name := range names {
+			c := add(g, name+arg, name+" "+group, 1, 1, func(a []string) error { return write(name+"-"+group, a) })
+			if group == "plan" {
+				c.Flags().StringVar(&opt.version, "version", "", "observed issue version")
+				if name == "reject" {
+					c.Flags().StringVar(&opt.feedback, "feedback", "", "required feedback")
+				}
+			}
+		}
+	}
+	add(root, "command UUID", "Recover a submission", 1, 1, func(a []string) error {
+		var r obj
+		if e := cli.Get(ctx, "/commands/"+url.PathEscape(a[0]), &r); e != nil {
+			return e
+		}
+		if r["hostId"] != cli.Meta.HostID || r["commandId"] != a[0] {
+			return fail(5, "Wrong receipt")
+		}
+		if r["state"] == "applied" && len(a[0]) == 36 && !strings.ContainsAny(a[0], "/.") {
+			os.Remove(filepath.Join(client.State(), "pending", a[0]))
+		}
+		return receipt(r)
+	})
+	add(root, "submit", "Submit one v1 envelope from stdin", 0, 0, func([]string) error {
+		var in obj
+		b, e := io.ReadAll(io.LimitReader(os.Stdin, 2<<20))
+		if e != nil || json.Unmarshal(b, &in) != nil {
+			return fail(2, "Expected one JSON command")
+		}
+		return send(in)
+	})
+	add(root, "ask [TEXT]", "Ask Pi for an explanation or proposed operation", 0, 999, func(a []string) error {
+		s, e := input(a, "Ask Pi")
+		if e != nil {
+			return e
+		}
+		return interpret(s, nil)
+	})
+	rexCommands(root)
+	return root
+}
+func main() {
+	var stop context.CancelFunc
+	ctx, stop = signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := rootCommand().Execute(); err != nil && ctx.Err() == nil {
+		if code, ok := err.(receiptExit); ok {
+			os.Exit(int(code))
+		}
+		var f *client.Failure
+		if !errors.As(err, &f) {
+			f = fail(2, err.Error())
+		}
+		if opt.json {
+			emit(f.Problem)
+		} else {
+			fmt.Fprintln(os.Stderr, safe(f.Error()))
+			if r, ok := f.Problem["receipt"].(obj); ok {
+				receipt(r)
+			}
+		}
+		os.Exit(f.Exit)
+	}
+}
