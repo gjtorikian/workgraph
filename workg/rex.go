@@ -290,6 +290,9 @@ func rexOpen(ref string) error {
 	monitor := []string{"--shell=none", "--", bin, "--profile", profile, "watch", "--activity"}
 	if b.Session == "" {
 		label := "Workgraph"
+		if os.Getenv("WORKG_REX_REHEARSAL") == "1" {
+			label = "Workgraph rehearsal " + digest(cli.Meta.HostID)[:6]
+		}
 		sessions, e := rex("session", "ls", "--json")
 		if e != nil {
 			return e
@@ -334,8 +337,12 @@ func rexOpen(ref string) error {
 	if e = ensure("inbox", "Inbox", monitor...); e != nil {
 		return e
 	}
-	if e = ensure("command", "Command"); e != nil {
-		return e
+	// A disposable test should never open a login shell bound to the
+	// operator's real profile. The rehearsal owns just its monitor.
+	if os.Getenv("WORKG_REX_REHEARSAL") != "1" {
+		if e = ensure("command", "Command"); e != nil {
+			return e
+		}
 	}
 	key := "inbox"
 	if ref != "" {

@@ -155,3 +155,69 @@ func TestRecoveryExit(t *testing.T) {
 		t.Fatal("Bad receipt status")
 	}
 }
+
+func TestReconnectWithPhoneMenuOpen(t *testing.T) {
+	m := model{s: demo(), w: 38, h: 18, section: "inbox", retry: make(chan struct{}, 1)}
+	m.selectFirst()
+	update := func(msg tea.Msg) {
+		next, cmd := m.Update(msg)
+		if cmd != nil {
+			t.Fatal("unexpected command queued", msg)
+		}
+		m = next.(model)
+	}
+	key := func(k string) { update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}) }
+	key("?")
+	update(refresh{err: fmt.Errorf("unreachable")})
+	if m.section != "inbox" || !strings.Contains(m.View(), "retrying") {
+		t.Fatal(m.View())
+	}
+	key("?")
+	if len(m.actions) == 0 || m.actions[0] != "retry connection" {
+		t.Fatal(m.actions)
+	}
+	update(tea.KeyMsg{Type: tea.KeyEnter})
+	if len(m.retry) != 1 || !m.refreshing {
+		t.Fatal("retry not requested")
+	}
+	<-m.retry
+	update(refresh{s: demo()})
+	if m.offline || m.refreshing || m.section != "inbox" || m.notice != "" || m.selected != "api/api-42" {
+		t.Fatal(m.View())
+	}
+	key("a")
+	key("r")
+	if m.draft != "r" || len(m.retry) > 0 {
+		t.Fatal("retry consumed draft")
+	}
+	update(refresh{err: fmt.Errorf("connection dropped")})
+	update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.busy || len(m.retry) != 1 || m.draft != "r" {
+		t.Fatal(m.View())
+	}
+	<-m.retry
+	update(refresh{s: demo()})
+	if m.section != "compose" || m.draft != "r" || !strings.Contains(m.View(), "review your draft") {
+		t.Fatal(m.View())
+	}
+	update(refresh{err: fmt.Errorf("connection dropped")})
+	changed := demo()
+	changed.Issues[0].Target.Version = "new"
+	update(refresh{s: changed})
+	update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.busy || !strings.Contains(m.notice, "changed") {
+		t.Fatal(m.View())
+	}
+}
+
+func TestEmptyInboxDoesNotAskForRefresh(t *testing.T) {
+	m := model{s: client.Snapshot{}, w: 38, h: 18, section: "inbox"}
+	m.action("answer")
+	if !strings.Contains(m.notice, "Select an issue") {
+		t.Fatal(m.notice)
+	}
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("?")})
+	if next.(model).actions[0] == "inspect" {
+		t.Fatal("offered inspection without a selection")
+	}
+}

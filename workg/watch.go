@@ -57,10 +57,10 @@ type refresh struct {
 	err error
 }
 
-func updates(c context.Context, report func(refresh)) {
+func updates(c context.Context, retry <-chan struct{}, report func(refresh)) {
 	signal := make(chan struct{}, 1)
 	go cli.Changes(c, signal)
-	tick := time.NewTicker(15 * time.Second)
+	tick := time.NewTimer(15 * time.Second)
 	defer tick.Stop()
 	for c.Err() == nil {
 		fetch, cancel := context.WithTimeout(c, 5*time.Second)
@@ -70,10 +70,16 @@ func updates(c context.Context, report func(refresh)) {
 			return
 		}
 		report(refresh{s, e})
+		if e != nil {
+			tick.Reset(2 * time.Second)
+		} else {
+			tick.Reset(15 * time.Second)
+		}
 		select {
 		case <-c.Done():
 			return
 		case <-tick.C:
+		case <-retry:
 		case <-signal:
 			time.Sleep(150 * time.Millisecond)
 			select {
@@ -117,7 +123,7 @@ func watch(isDemo bool) error {
 		}
 		print(refresh{s, nil})
 		if !isDemo {
-			updates(ctx, print)
+			updates(ctx, nil, print)
 		}
 		return nil
 	}
@@ -144,9 +150,12 @@ func watch(isDemo bool) error {
 	}
 	c, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if !isDemo {
+		m.retry = make(chan struct{}, 1)
+	}
 	program := tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(c))
 	if !isDemo {
-		go updates(c, func(r refresh) { program.Send(r) })
+		go updates(c, m.retry, func(r refresh) { program.Send(r) })
 	}
 	_, err := program.Run()
 	return err
@@ -167,6 +176,8 @@ type sent struct {
 	err error
 }
 type model struct {
+	retry                                                                      chan struct{}
+	refreshing                                                                 bool
 	s                                                                          client.Snapshot
 	w, h, index, scroll, attempt, event, choice                                int
 	selected, section, query, draft, notice, returnTo                          string
@@ -253,14 +264,34 @@ func (m model) Init() tea.Cmd {
 	}
 	return nil
 }
+
+// Refreshes go through the same reader as websocket invalidations. Never
+// queue the user's action for later execution after a disconnection.
+func (m *model) refreshNow() {
+	if m.retry == nil {
+		return
+	}
+	select {
+	case m.retry <- struct{}{}:
+		m.refreshing = true
+	default:
+	}
+}
 func (m *model) action(kind string) tea.Cmd {
 	i, ok := m.current()
 	if kind == "back" {
 		m.section = m.returnTo
 		return nil
 	}
-	if !ok || m.offline || m.busy {
-		m.notice = "Refresh before acting"
+	if m.busy {
+		return nil
+	}
+	if m.offline {
+		m.refreshNow()
+		return nil
+	}
+	if !ok {
+		m.notice = "Select an issue first · h for archive"
 		return nil
 	}
 
@@ -275,7 +306,14 @@ func (m *model) action(kind string) tea.Cmd {
 		return m.load()
 	}
 	if !slices.Contains(i.Actions, kind) {
-		m.notice = "Action unavailable"
+		switch {
+		case !m.s.Demo && cli != nil && len(cli.Meta.Commands) == 0:
+			m.notice = "Read only · writes disabled"
+		case kind == "answer":
+			m.notice = "Select a pending decision to answer"
+		default:
+			m.notice = "Action unavailable for this issue"
+		}
 		return nil
 	}
 	m.bound = i
@@ -287,8 +325,15 @@ func (m *model) action(kind string) tea.Cmd {
 }
 func (m *model) submit() tea.Cmd {
 	i, ok := m.current()
-	if !ok || m.offline || m.busy || i.Target != m.bound.Target {
-		m.notice = "Target changed · refresh before sending"
+	if m.busy {
+		return nil
+	}
+	if m.offline {
+		m.refreshNow()
+		return nil
+	}
+	if !ok || i.Target != m.bound.Target || !slices.Contains(i.Actions, m.editing) {
+		m.notice = "Target changed · Esc to review again"
 		return nil
 	}
 	k := m.editing
@@ -359,9 +404,27 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.w = v.Width
 		m.h = v.Height
 	case refresh:
+		wasOffline := m.offline
+		m.refreshing = false
 		m.offline = v.err != nil
+		if wasOffline != m.offline && m.section == "palette" {
+			// A changed list must never move an action under the cursor.
+			m.section = m.returnTo
+			m.actions = nil
+		}
 		if !m.offline {
 			m.s = v.s
+			if wasOffline && !m.busy {
+				m.notice = ""
+				if m.section == "compose" {
+					i, ok := m.current()
+					if !ok || i.Target != m.bound.Target || !slices.Contains(i.Actions, m.editing) {
+						m.notice = "Target changed · Esc to review again"
+					} else {
+						m.notice = "Reconnected · review your draft"
+					}
+				}
+			}
 			if _, ok := m.current(); m.selected != "" && !ok {
 				m.notice = "Selection resolved · choose new work"
 			}
@@ -431,6 +494,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 		if m.busy {
+			return m, nil
+		}
+		if key == "ctrl+r" || (key == "r" && !m.filter && m.section != "compose") {
+			m.refreshNow()
 			return m, nil
 		}
 		if m.filter {
@@ -506,10 +573,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				returnWith := m.action("follow-up")
 				return m, returnWith
 			}
-			i, _ := m.current()
+			i, ok := m.current()
 			m.bound = i
-			m.actions = []string{"inspect", "attempts", "filter", "needs attention", "toggle archive", "supervisor", "back"}
-			if !m.offline {
+			m.actions = nil
+			if m.offline {
+				m.actions = []string{"retry connection"}
+			} else if ok {
+				m.actions = []string{"inspect", "attempts"}
+			}
+			m.actions = append(m.actions, "filter", "needs attention", "toggle archive", "supervisor", "back")
+			if ok && !m.offline {
 				m.actions = append(m.actions, i.Actions...)
 			}
 			m.choice = 0
@@ -553,6 +626,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.detail = detail{}
 			}
 			if enter && idx >= 0 {
+				if m.offline {
+					m.refreshNow()
+					break
+				}
 				m.section = "issue"
 				m.scroll = 0
 				cmd = m.load()
@@ -591,6 +668,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.choice = max(0, min(len(m.actions)-1, m.choice+step))
 			if enter {
 				switch k := m.actions[m.choice]; k {
+				case "retry connection":
+					m.refreshNow()
 				case "filter":
 					m.filter = true
 					m.section = "inbox"
@@ -780,7 +859,7 @@ func (m model) View() string {
 		title = "SAMPLE DATA  ·  " + m.section
 	}
 	if m.offline {
-		title = "OFFLINE  ·  stale snapshot"
+		title = "OFFLINE  ·  retrying automatically"
 	}
 	status := m.notice
 	if status == "" {
@@ -807,6 +886,19 @@ func (m model) View() string {
 	}
 	if m.section == "inbox" && !m.s.Demo && cli != nil && len(cli.Meta.Commands) == 0 {
 		status = "READ ONLY  ·  " + status
+	}
+	if m.offline {
+		status = "Cannot reach workgraphd"
+		hints = "r retry  ·  Esc back  ·  q quit"
+		if m.section == "compose" {
+			status = "Offline · draft kept"
+			hints = "↵ retry connection  ·  Esc discard"
+		} else if m.filter {
+			hints = "Ctrl-R retry  ·  Esc back"
+		}
+	}
+	if m.refreshing {
+		status = "Checking connection…"
 	}
 	var lines []string
 	if w >= 100 && h >= 30 {
