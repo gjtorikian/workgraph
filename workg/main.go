@@ -537,7 +537,13 @@ func rootCommand() *cobra.Command {
 		return watch(false)
 	}}
 	root.PersistentPreRunE = func(c *cobra.Command, _ []string) error {
-		if c.Name() == "demo" || c.Parent() != nil && c.Parent().Name() == "completion" || c.Name() == "workg" && !tty() || c.Name() == "install" || c.Name() == "uninstall" || c.Name() == "doctor" && c.Parent().Name() == "rex" {
+		if c.Parent() != nil && c.Parent().Name() == "rex" {
+			switch c.Name() {
+			case "install", "uninstall", "doctor", "rehearsal":
+				return nil
+			}
+		}
+		if c.Name() == "demo" || c.Parent() != nil && c.Parent().Name() == "completion" || c.Name() == "workg" && !tty() {
 			return nil
 		}
 		var e error

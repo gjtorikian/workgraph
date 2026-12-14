@@ -19,7 +19,7 @@ import (
 //go:embed assets/workgraph.lua
 var lua string
 
-const pin = "61c977e4b5d6733ba9e4681791804ff1ee0e45d811b8104cede31cef7291c332"
+const pin = "b8f8bd4cb68c07258a91eab7508d373dcee42711d86021dc90bc80a76b1b83ab"
 const begin = "-- >>> workg managed >>>"
 const end = "-- <<< workg managed <<<"
 
@@ -203,8 +203,67 @@ func setupRex(remove bool) error {
 }
 
 type binding struct {
-	Session string
-	Blocks  map[string]string
+	Session          string
+	Blocks           map[string]string
+	RehearsalProfile string `json:",omitempty"`
+}
+
+// Only the launcher can mark a disposable Inbox. The palette supplies the
+// current session, never a profile path or an executable.
+func rehearsalProfile(session string) (string, error) {
+	files, e := filepath.Glob(filepath.Join(client.State(), "rex-*.json"))
+	if e != nil {
+		return "", e
+	}
+	var profile string
+	for _, file := range files {
+		var b binding
+		data, err := os.ReadFile(file)
+		if err != nil || json.Unmarshal(data, &b) != nil || b.Session != session || b.RehearsalProfile == "" {
+			continue
+		}
+		if profile != "" || session == "" || !filepath.IsAbs(b.RehearsalProfile) || b.Blocks["inbox"] == "" {
+			return "", fail(5, "Invalid or ambiguous rehearsal session")
+		}
+		profile = b.RehearsalProfile
+	}
+	if profile == "" {
+		return "", fail(3, "Join the temporary Workgraph rehearsal first")
+	}
+	return profile, nil
+}
+
+func checkRehearsal() error {
+	s, e := cli.Work(ctx, true)
+	if e != nil {
+		return e
+	}
+	if len(s.Projects) != 1 || s.Projects[0].ID != "demo" || s.Projects[0].Name != "Rehearsal" || !s.Projects[0].Paused {
+		return fail(4, "Expected a paused, single-project rehearsal host")
+	}
+	return nil
+}
+
+func rexRehearsal(session string) error {
+	profile, e := rehearsalProfile(session)
+	if e != nil {
+		return e
+	}
+	cli, e = client.Connect(ctx, profile)
+	if e != nil {
+		return e
+	}
+	b, _, e := rexBinding()
+	if e != nil {
+		return e
+	}
+	if b.Session != session || b.RehearsalProfile != profile || b.Blocks["inbox"] == "" {
+		return fail(4, "Rehearsal Inbox changed or closed")
+	}
+	if e = checkRehearsal(); e != nil {
+		return e
+	}
+	return emit(obj{"hostId": cli.Meta.HostID, "profile": profile, "session": session})
 }
 
 func rexBinding() (binding, string, error) {
@@ -287,10 +346,19 @@ func rexOpen(ref string) error {
 	save := func() error { content, _ := json.Marshal(b); return client.Private(file, content) }
 	bin, _ := os.Executable()
 	profile, _ := filepath.Abs(opt.profile)
+	if os.Getenv("WORKG_REX_REHEARSAL") == "1" {
+		if e = checkRehearsal(); e != nil {
+			return e
+		}
+		if b.Session != "" && b.RehearsalProfile != profile {
+			return fail(4, "Session already bound outside this rehearsal")
+		}
+		b.RehearsalProfile = profile
+	}
 	monitor := []string{"--shell=none", "--", bin, "--profile", profile, "watch", "--activity"}
 	if b.Session == "" {
 		label := "Workgraph"
-		if os.Getenv("WORKG_REX_REHEARSAL") == "1" {
+		if b.RehearsalProfile != "" {
 			label = "Workgraph rehearsal " + digest(cli.Meta.HostID)[:6]
 		}
 		sessions, e := rex("session", "ls", "--json")
@@ -339,7 +407,7 @@ func rexOpen(ref string) error {
 	}
 	// A disposable test should never open a login shell bound to the
 	// operator's real profile. The rehearsal owns just its monitor.
-	if os.Getenv("WORKG_REX_REHEARSAL") != "1" {
+	if b.RehearsalProfile == "" {
 		if e = ensure("command", "Command"); e != nil {
 			return e
 		}
@@ -403,7 +471,7 @@ func rexDoctor() error {
 	path := val(cfg, "path")
 	asset, _ := os.ReadFile(bundlePath(path))
 	init, _ := os.ReadFile(path)
-	installed := digest(string(asset)) == pin && strings.Contains(string(init), begin)
+	installed := digest(string(asset)) == pin && strings.Contains(string(init), begin) && strings.Contains(string(init), "dofile("+strconv.Quote(bundlePath(path))+")")
 	info := obj{"workg": version, "rex": val(h, "rex_version"), "rexHost": val(h, "host_id"), "rexCLI": rexPath(), "config": path, "diagnostics": cfg["diagnostics"], "installed": installed, "activity": "OSC 7501 · requires a connected client for visual verification", "bundle": pin}
 	c, e := client.Connect(ctx, opt.profile)
 	if e != nil {
@@ -449,6 +517,8 @@ func rexDoctor() error {
 func rexCommands(root *cobra.Command) {
 	r := &cobra.Command{Use: "rex", Short: "Install, verify and open the native Rex integration"}
 	root.AddCommand(r)
+	r.AddCommand(&cobra.Command{Use: "rehearsal SESSION", Hidden: true, Args: cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, a []string) error { return rexRehearsal(a[0]) }})
 	for _, name := range []string{"install", "uninstall", "doctor", "open", "choices", "resolve", "details"} {
 		c := &cobra.Command{Use: name, Args: cobra.NoArgs, RunE: func(_ *cobra.Command, a []string) error {
 			switch name {
