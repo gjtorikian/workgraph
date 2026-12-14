@@ -1,0 +1,143 @@
+-- Workgraph for Rex 0.1.0. Loaded by a managed include in init.lua.
+return function(binary, profile, host)
+  local function cli(args, input)
+    local argv = {binary, "--profile", profile, "--json"}
+    for _, arg in ipairs(args) do table.insert(argv, arg) end
+    local opts = {timeout = 40}
+    if input then opts.stdin = assert(rex.json.encode(input)) end
+    local result, err = rex.exec(argv, opts)
+    if not result then error(err) end
+    local data = rex.json.decode(result.stdout)
+    if not result.ok then
+      error(data and data.message or "Workgraph unavailable. Run workg rex doctor.")
+    end
+    if not data or data.hostId ~= host then error("Workgraph host changed") end
+    return data
+  end
+  local function enabled(values, action)
+    for _, name in ipairs(values or {}) do if name == action then return true end end
+    return false
+  end
+  local function pick(title, options)
+    if #options == 0 then return nil, "No eligible targets" end
+    return rex.ui.pick{title=title, items=options}
+  end
+  local function skip(reason) return {skipped=reason or "cancelled"} end
+  local function input(title)
+    local t, reason = rex.ui.input{title=title, placeholder="Enter text", confirm="Preview"}
+    if not t or not t:match("%S") then return nil, reason or "empty" end
+    return t
+  end
+  local function open(ref)
+    local args = {"rex", "open"}
+    if ref then table.insert(args, ref) end
+    return cli(args)
+  end
+  local perform
+  perform = function(ctx, kind, selected_ref)
+    if kind == "inbox" then return open() end
+    if kind == "sample" then
+      local x, why = pick("Sample only", {{id="demo",title="Demo · test prompts"}})
+      if not x then return skip(why) end
+      local t, reason = input("Sample only · enter example text")
+      if not t then return skip(reason) end
+      return {sample=true, sent=false}
+    end
+    local data = cli({"rex","choices"})
+    local inspect = kind == "inspect"
+    if not inspect then
+      if not data.session or data.session=="" or ctx.session_id ~= data.session then return skip("Open the Workgraph session first") end
+      if not enabled(data.commands,kind) then return skip("Read-only host or unavailable command") end
+    end
+    local choices, by_id = {}, {}
+    local project = kind=="create" or kind=="import"
+    for _, v in ipairs(project and data.projects or data.issues) do
+      if (project and not v.stale) or (not project and (inspect or enabled(v.actions,kind))) then
+        local id = tostring(#choices + 1)
+        by_id[id]=v
+        local label = project and v.name or v.title
+        local detail = project and v.projectId or v.ref
+        local subtitle = v.attention and v.attention.summary or v.displayState
+        table.insert(choices,{id=id,title=label,detail=detail,subtitle=subtitle})
+      end
+    end
+    local selected, reason
+    if selected_ref then
+      for id, v in pairs(by_id) do if v.ref==selected_ref.ref and v.target.version==selected_ref.target.version then selected=id end end
+      if not selected then return skip("Issue changed. Refresh your selection.") end
+    elseif kind=="review" and data.focused and ctx.block_id == data.focused.block then
+      for id, v in pairs(by_id) do if v.ref == data.focused.ref then selected=id end end
+      if not selected then return skip("No reviewable PR for this issue") end
+    else
+      selected, reason = pick(project and "Choose a project" or "Choose work",choices)
+    end
+    local v=by_id[selected]
+    if not v then return skip(reason) end
+    if inspect then
+      local report=cli({"rex","details"},{hostId=host,target=v.target})
+      local runs={{id="open",title="Open terminal",subtitle=v.ref}}
+      local can_answer=enabled(v.actions,"answer")
+      if can_answer then table.insert(runs,{id="answer",title="Answer decision",subtitle=v.attention.summary}) end
+      for _, run in ipairs(report.runs or {}) do
+        table.insert(runs,{id=run.traceId,title=run.role.." · "..run.state,subtitle=run.executionId,detail=run.coverage})
+      end
+      local chosen, why=pick(v.title,runs)
+      if not chosen then return skip(why) end
+      if chosen=="open" then return open(v.ref) end
+      if chosen=="answer" then return perform(ctx,"answer",v) end
+      local log=cli({"rex","details"},{hostId=host,target=v.target,trace=chosen})
+      local events={{id="open",title="Open terminal",subtitle=v.ref}}
+      for j, event in ipairs(log.events or {}) do
+        table.insert(events,{id=tostring(j),title=event.kind.." · "..(event.tool or event.at),subtitle=event.summary,detail=event.outcome})
+      end
+      local n, cancelled=pick("Execution history",events)
+      if not n then return skip(cancelled) end
+      if n=="open" then return open(v.ref) end
+      local event=log.events[tonumber(n)]
+      local next_items={{id="open",title="Open terminal",subtitle=event.summary}}
+      if can_answer then table.insert(next_items,{id="answer",title="Answer decision",subtitle=v.attention.summary}) end
+      local next_action, stop=pick(event.tool or event.kind,next_items)
+      if next_action=="answer" then return perform(ctx,"answer",v) end
+      if next_action=="open" then return open(v.ref) end
+      return skip(stop)
+    end
+    local action = {kind=kind}
+    local label = project and v.name or v.ref
+    if project then action.projectId=v.projectId else action.target=v.target end
+    local preview
+    if kind=="review" then
+      local match=cli({"rex","resolve"}, {hostId=host,target=v.target})
+      action=match.action
+      preview=action.url.." · "..action.headSha
+    else
+      local question=kind=="answer" and v.attention.summary or kind=="import" and "Import HTTPS links" or kind=="create" and "What needs doing?" or "Follow-up instructions"
+      local value, why=input(question)
+      if not value then return skip(why) end
+      preview=value
+      if kind=="create" then action.description=value
+      elseif kind=="import" then
+        action.urls={}
+        for link in value:gmatch("%S+") do table.insert(action.urls,link) end
+      else
+        action.instructions=value
+        if kind=="answer" then action.decisionId=v.attention.decisionId end
+      end
+    end
+    local confirm, why=pick(kind.." · "..label, {
+      {id="cancel",title="Cancel"},
+      {id="send",title="Send "..kind,subtitle=preview},
+    })
+    if confirm~="send" then return skip(why) end
+    return cli({"submit"},{hostId=host,commandId=data.commandId,action=action})
+  end
+  for _, row in ipairs({
+    {"inbox","Inbox"}, {"create","New work"}, {"import","Import"},
+    {"review","Review this"}, {"inspect","Inspect run"},
+    {"answer","Answer decision"}, {"follow-up","Follow up"},
+    {"sample","Test prompts with sample data"}
+  }) do
+    local kind=row[1]
+    rex.action{name="workgraph_"..kind:gsub("-","_"),title="Workgraph · "..row[2],
+      run=function(ctx) return perform(ctx,kind) end}
+  end
+end

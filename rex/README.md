@@ -1,0 +1,30 @@
+# Workgraph for Rex
+
+The native operator actions for workg. Run the terminal and daemon on the work host. Use the same Workgraph session from your Mac and iPhone. Only the host needs Pi, workg and the service profile.
+
+## Install on the host
+
+```sh
+workg doctor
+workg rex install --dry-run
+workg rex install
+workg rex doctor
+workg rex open
+```
+
+Join **Workgraph** in Rex. On the Mac open the palette with ⇧⌘P and enter Workgraph. On the iPhone open the palette in the same session. Try **Test prompts with sample data** to exercise the picker and text field without sending an answer. Escape may clear the field first. Cancel again to dismiss it.
+
+- **Inbox** reuses the bound inbox. Press h in the terminal for completed work.
+- **Inspect run** lets you pick an issue, an attempt and a recorded event. Choose **Open terminal** to follow the issue live.
+- **New work**, **Import**, **Review this**, **Answer decision** and **Follow up** require a writable host and the matching session. Review uses the focused issue when available. Otherwise choose the issue. Review is bound to the observed PR revision.
+- Read the preview and choose **Send** to submit. Cancel is the default. A stale selection requires a fresh pick. After a lost response look up the command ID before resubmitting.
+
+The Lua module calls the installed binary with an argument array and passes private input as JSON over stdin. The CLI owns the authenticated connection, resolves targets and publishes Activity from one inbox. The optional Slack consumer owns away notifications. Run `workg rex uninstall` to remove the managed include. The Workgraph session and the daemon have independent lifetimes.
+
+## Development
+
+Run `lua test.lua` for the in-memory action suite. The release pair is workgraph-rex 0.1.0 and workg 0.1.0. Copy workgraph.lua into the client's assets directory and update the SHA-256 pin in rex.go when preparing a new bundle. The installer checks the checksum, backs up an existing init.lua, validates the candidate and reloads Rex. Reinstall if the binary or host profile moves.
+
+Mac verification used Rex 1.0.2-preview.2 and control API 37. Before public release use a disposable project on both devices to verify selection, Activity, input, cancellation, a single committed answer, reconnection and handoff. The workgraphd checkout includes scripts/rehearse.mjs for that exercise.
+
+The implementation uses the [Rex Lua API](https://www.superlogical.com/rex/docs/reference/lua) for dispatch, [Custom UI](https://www.superlogical.com/rex/docs/customize/custom-ui) for prompts and [Program Status](https://www.superlogical.com/rex/docs/build/program-status) for Activity.
