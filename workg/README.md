@@ -17,6 +17,8 @@ Demo is local, disposable and independent of Pi, GitHub and the daemon. Try Ente
 
 While your usual daemon is an observer, test one real PR with `workgraphd review-pr "$pr" --check` and then `workgraphd review-pr "$pr" --rex` where `pr` is the full GitHub PR URL. The second command runs `workg review` against a temporary host with your Pi credentials. Read the findings in the new Rex session or the launching terminal. The review stays off GitHub.
 
+In a single-PR session, type directly below the findings. **Enter** asks Pi for a revised review at the same commit. Each submission uses your model provider. **Esc** clears your draft. **↑↓** scroll the findings. **Tab** shows reviewer runs and takes you back to the findings without losing your draft. From a run, press **Enter** to inspect tool calls.
+
 ## Navigate
 
 Run `workg` or `workg watch` in a terminal. Use ↑ and ↓ or j and k, Enter to drill down and Esc to go back. The wide layout splits the inbox and detail. Use / to search, ! for attention, h for the archive, ? for the action menu and q to exit. From the menu choose Supervisor to see every project and diagnostic. Press a to answer. Lowercase f starts follow-up. Press Ctrl-J for a new line and Enter to submit. The original target stays bound while typing. If the host goes offline, the monitor retries automatically. Press r to check now, or Ctrl-R while typing. Enter while offline only retries the connection. Review the draft after reconnecting and press Enter again to submit.

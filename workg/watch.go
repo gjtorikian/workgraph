@@ -128,6 +128,11 @@ func watch(isDemo bool) error {
 		return nil
 	}
 	m := model{s: s, w: 80, h: 24, section: "inbox", archive: opt.all, tail: true}
+	if !isDemo && slices.Contains(cli.Meta.Capabilities, "review-session") {
+		m.review = true
+		m.section = "issue"
+		m.archive = true
+	}
 	if opt.ref != "" {
 		i, e := s.Resolve(opt.ref)
 		if e != nil {
@@ -176,6 +181,8 @@ type sent struct {
 	err error
 }
 type model struct {
+	review                                                                     bool
+	editor                                                                     reviewEditor
 	retry                                                                      chan struct{}
 	refreshing                                                                 bool
 	s                                                                          client.Snapshot
@@ -259,7 +266,7 @@ func (m *model) more() tea.Cmd {
 	}
 }
 func (m model) Init() tea.Cmd {
-	if m.section == "issue" {
+	if m.section == "issue" && m.selected != "" {
 		return m.load()
 	}
 	return nil
@@ -450,6 +457,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if v.err != nil {
 			m.notice = v.err.Error()
 		} else {
+			if m.review {
+				if i, ok := m.current(); !ok || i.Target != v.d.Issue.Target {
+					return m, nil
+				}
+				if v.d.Review != m.detail.Review {
+					m.scroll = 0
+				}
+			}
 			m.detail = v.d
 		}
 	case replay:
@@ -471,6 +486,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.busy = false
 		if v.err != nil {
 			m.notice = v.err.Error()
+			return m, nil
+		}
+		if m.review {
+			m.editor = reviewEditor{}
+			m.notice = ""
+			m.refreshNow()
 			return m, nil
 		}
 		m.notice = val(v.r, "state") + " · " + val(v.r, "summary")
@@ -495,6 +516,20 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.busy {
 			return m, nil
+		}
+		if m.review && m.section == "issue" {
+			cmd = m.reviewKey(v)
+			return m, cmd
+		}
+		if m.review {
+			switch key {
+			case "tab":
+				m.section = "issue"
+				m.scroll = 0
+				return m, m.load()
+			case "?", "p", "a", "f", "q":
+				return m, nil
+			}
 		}
 		if key == "ctrl+r" || (key == "r" && !m.filter && m.section != "compose") {
 			m.refreshNow()
@@ -773,8 +808,12 @@ func (m model) pane(w, h int) []string {
 		l = m.actions
 	case "attempts":
 		idx = m.attempt
-		for _, e := range m.detail.Executions {
-			l = append(l, val(e, "role")+"  "+val(e, "state")+"  "+val(e, "executionId"))
+		for n, e := range m.detail.Executions {
+			if m.review {
+				l = append(l, fmt.Sprintf("Review %d  ·  %s", len(m.detail.Executions)-n, val(e, "state")))
+			} else {
+				l = append(l, val(e, "role")+"  "+val(e, "state")+"  "+val(e, "executionId"))
+			}
 		}
 	case "events":
 		idx = m.event
@@ -847,6 +886,9 @@ func (m model) pane(w, h int) []string {
 }
 func (m model) View() string {
 	w, h := max(m.w, 8), max(m.h, 5)
+	if m.review && m.section == "issue" {
+		return m.reviewView(w, h)
+	}
 	body := h - 4
 	count := 0
 	for _, i := range m.s.Issues {
@@ -881,6 +923,14 @@ func (m model) View() string {
 	if m.section == "palette" {
 		hints = "↵ choose  Esc cancel"
 	}
+	if m.review {
+		title = "REVIEW  ·  " + map[string]string{"attempts": "Reviewer runs", "events": "Run history", "tool": "Event details"}[m.section]
+		status = "Tab  Return to findings"
+		hints = "↑↓ move  ↵ open  Esc back"
+		if m.section == "tool" {
+			hints = "↑↓ scroll  Esc back"
+		}
+	}
 	if m.section == "inbox" && m.archive {
 		status = "ARCHIVE · " + status
 	}
@@ -901,7 +951,7 @@ func (m model) View() string {
 		status = "Checking connection…"
 	}
 	var lines []string
-	if w >= 100 && h >= 30 {
+	if !m.review && w >= 100 && h >= 30 {
 		left := min(w*2/5, 52)
 		list, pane := m.list(left, body), m.pane(w-left-3, body)
 		for n := 0; n < body; n++ {
