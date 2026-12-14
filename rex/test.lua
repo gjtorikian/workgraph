@@ -41,4 +41,45 @@ picks={"1","send"};actions.workgraph_review(ctx)
 assert(sent[3].action.headSha=="abc")
 view.hostId="different"
 assert(not pcall(actions.workgraph_answer,ctx) and #sent==3)
-print("Rex prompts, cancellation, host checks, drill-down, answers, imports and review passed.")
+
+local rehearsal=actions.workgraph_rehearsal
+local binding={session=ctx.session_id,profile="/temporary",hostId="sample"}
+local answers=0
+local original=rex.exec
+rex.exec=function(argv,opts)
+  if argv[4]=="rehearsal" then
+    assert(argv[5]==ctx.session_id and #argv==5)
+    return {ok=true,stdout=binding}
+  end
+  assert(argv[3]==binding.profile and argv[3]~="/profile")
+  local result=original(argv,opts)
+  result.stdout.hostId="sample"
+  if argv[5]=="submit" then
+    assert(opts.stdin.hostId=="sample" and opts.stdin.action.decisionId=="d1")
+    answers=answers+1
+  end
+  return result
+end
+assert(rehearsal({}).skipped)
+binding.hostId="h"
+assert(rehearsal(ctx).skipped)
+binding.hostId="sample"
+binding.session="another"
+assert(rehearsal(ctx).skipped)
+binding.session=ctx.session_id
+view.session="another"
+assert(rehearsal(ctx).skipped)
+view.session=ctx.session_id
+table.insert(view.issues,1,{title="Unrelated PR",ref="demo/pr",actions={"review"}})
+local pick=rex.ui.pick
+rex.ui.pick=function(opts)
+  if opts.title=="Choose work" then assert(#opts.items==1 and opts.items[1].title=="Example") end
+  return pick(opts)
+end
+picks={"1","t","1","answer","cancel"};prompts={"private"}
+assert(rehearsal(ctx).skipped and answers==0)
+picks={"1","t","1","answer","send"};prompts={"private"}
+assert(rehearsal(ctx).state=="applied" and answers==1)
+view.issues[2].attention=nil
+assert(rehearsal(ctx).skipped and answers==1)
+print("Rex prompts, cancellation, host checks, drill-down, answers, imports, review and rehearsal isolation passed.")

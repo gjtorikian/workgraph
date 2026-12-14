@@ -1,5 +1,5 @@
 -- Workgraph for Rex 0.1.0. Loaded by a managed include in init.lua.
-return function(binary, profile, host)
+local function forHost(binary, profile, host, rehearsal)
   local function cli(args, input)
     local argv = {binary, "--profile", profile, "--json"}
     for _, arg in ipairs(args) do table.insert(argv, arg) end
@@ -45,6 +45,7 @@ return function(binary, profile, host)
     end
     local data = cli({"rex","choices"})
     local inspect = kind == "inspect"
+    if rehearsal and ctx.session_id ~= data.session then return skip("Rehearsal session changed") end
     if not inspect then
       if not data.session or data.session=="" or ctx.session_id ~= data.session then return skip("Open the Workgraph session first") end
       if not enabled(data.commands,kind) then return skip("Read-only host or unavailable command") end
@@ -52,7 +53,8 @@ return function(binary, profile, host)
     local choices, by_id = {}, {}
     local project = kind=="create" or kind=="import"
     for _, v in ipairs(project and data.projects or data.issues) do
-      if (project and not v.stale) or (not project and (inspect or enabled(v.actions,kind))) then
+      local eligible = (project and not v.stale) or (not project and (inspect or enabled(v.actions,kind)))
+      if eligible and (not rehearsal or (v.attention and v.attention.decisionId and enabled(v.actions,"answer"))) then
         local id = tostring(#choices + 1)
         by_id[id]=v
         local label = project and v.name or v.title
@@ -75,9 +77,9 @@ return function(binary, profile, host)
     if not v then return skip(reason) end
     if inspect then
       local report=cli({"rex","details"},{hostId=host,target=v.target})
-      local runs={{id="open",title="Open terminal",subtitle=v.ref}}
+      local runs=rehearsal and {} or {{id="open",title="Open terminal",subtitle=v.ref}}
       local can_answer=enabled(v.actions,"answer")
-      if can_answer then table.insert(runs,{id="answer",title="Answer decision",subtitle=v.attention.summary}) end
+      if can_answer and not rehearsal then table.insert(runs,{id="answer",title="Answer decision",subtitle=v.attention.summary}) end
       for _, run in ipairs(report.runs or {}) do
         table.insert(runs,{id=run.traceId,title=run.role.." · "..run.state,subtitle=run.executionId,detail=run.coverage})
       end
@@ -86,7 +88,7 @@ return function(binary, profile, host)
       if chosen=="open" then return open(v.ref) end
       if chosen=="answer" then return perform(ctx,"answer",v) end
       local log=cli({"rex","details"},{hostId=host,target=v.target,trace=chosen})
-      local events={{id="open",title="Open terminal",subtitle=v.ref}}
+      local events=rehearsal and {} or {{id="open",title="Open terminal",subtitle=v.ref}}
       for j, event in ipairs(log.events or {}) do
         table.insert(events,{id=tostring(j),title=event.kind.." · "..(event.tool or event.at),subtitle=event.summary,detail=event.outcome})
       end
@@ -94,7 +96,7 @@ return function(binary, profile, host)
       if not n then return skip(cancelled) end
       if n=="open" then return open(v.ref) end
       local event=log.events[tonumber(n)]
-      local next_items={{id="open",title="Open terminal",subtitle=event.summary}}
+      local next_items=rehearsal and {} or {{id="open",title="Open terminal",subtitle=event.summary}}
       if can_answer then table.insert(next_items,{id="answer",title="Answer decision",subtitle=v.attention.summary}) end
       local next_action, stop=pick(event.tool or event.kind,next_items)
       if next_action=="answer" then return perform(ctx,"answer",v) end
@@ -130,6 +132,11 @@ return function(binary, profile, host)
     if confirm~="send" then return skip(why) end
     return cli({"submit"},{hostId=host,commandId=data.commandId,action=action})
   end
+  return perform
+end
+
+return function(binary, profile, host)
+  local perform=forHost(binary,profile,host)
   for _, row in ipairs({
     {"inbox","Inbox"}, {"create","New work"}, {"import","Import"},
     {"review","Review this"}, {"inspect","Inspect run"},
@@ -140,4 +147,15 @@ return function(binary, profile, host)
     rex.action{name="workgraph_"..kind:gsub("-","_"),title="Workgraph · "..row[2],
       run=function(ctx) return perform(ctx,kind) end}
   end
+  rex.action{name="workgraph_rehearsal",title="Workgraph · Inspect rehearsal",run=function(ctx)
+    local session=ctx.session_id
+    if not session or session=="" then return {skipped="Join the temporary Workgraph rehearsal first"} end
+    local result,err=rex.exec({binary,"--json","rex","rehearsal",session},{timeout=40})
+    if not result then error(err) end
+    local data=rex.json.decode(result.stdout)
+    if not result.ok then return {skipped=data and data.message or "Rehearsal unavailable"} end
+    if not data or data.session~=session or not data.profile or data.profile==profile
+        or not data.hostId or data.hostId==host then return {skipped="Invalid rehearsal binding"} end
+    return forHost(binary,data.profile,data.hostId,true)(ctx,"inspect")
+  end}
 end

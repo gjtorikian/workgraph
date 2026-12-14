@@ -16,6 +16,7 @@ Join **Workgraph** in Rex. On the Mac open the palette with ⇧⌘P and enter Wo
 
 - **Inbox** reuses the bound inbox. Press h in the terminal for completed work.
 - **Inspect run** lets you pick an issue, an attempt and a recorded event. Choose **Open terminal** to follow the issue live.
+- **Inspect rehearsal** works only in a temporary session launched by `scripts/rehearse.mjs` in workgraphd. It shows the pending sample decision and its simulated failed check. All other actions keep using your installed profile.
 - **New work**, **Import**, **Review this**, **Answer decision** and **Follow up** require a writable host and the matching session. Review uses the focused issue when available. Otherwise choose the issue. Review is bound to the observed PR revision.
 - Read the preview and choose **Send** to submit. Cancel is the default. A stale selection requires a fresh pick. After a lost response look up the command ID before resubmitting.
 
