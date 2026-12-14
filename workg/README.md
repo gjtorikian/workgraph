@@ -15,6 +15,8 @@ go build -trimpath -o workg .
 
 Demo is local, disposable and independent of Pi, GitHub and the daemon. Try Enter three times on the sample decision, select the failed tool with ↑ and press Enter. Press a to answer or Esc to return. Real work requires a workgraphd v1 profile. On the work host the default is `$XDG_CONFIG_HOME/workgraphd/profile.json`, falling back to `~/.config/workgraphd/profile.json`. Set `WORKG_PROFILE` or pass `--profile FILE` to select another owner-only file. The CLI verifies the host and reads its owner-only token locally. Keep the phone on the Rex side of that connection.
 
+While your usual daemon is an observer, test one real PR with `workgraphd review-pr "$pr" --check` and then `workgraphd review-pr "$pr" --rex` where `pr` is the full GitHub PR URL. The second command runs `workg review` against a temporary host with your Pi credentials. Read the findings in the new Rex session or the launching terminal. The review stays off GitHub.
+
 ## Navigate
 
 Run `workg` or `workg watch` in a terminal. Use ↑ and ↓ or j and k, Enter to drill down and Esc to go back. The wide layout splits the inbox and detail. Use / to search, ! for attention, h for the archive, ? for the action menu and q to exit. From the menu choose Supervisor to see every project and diagnostic. Press a to answer. Lowercase f starts follow-up. Press Ctrl-J for a new line and Enter to submit. The original target stays bound while typing. If the host goes offline, the monitor retries automatically. Press r to check now, or Ctrl-R while typing. Enter while offline only retries the connection. Review the draft after reconnecting and press Enter again to submit.

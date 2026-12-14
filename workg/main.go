@@ -106,7 +106,7 @@ func (d detail) text() string {
 	if i.PR != nil {
 		lines = append(lines, i.PR.URL+"  "+i.PR.State+" "+i.PR.Head)
 	}
-	for _, part := range []struct{ k, v string }{{"Request", d.Description}, {"Acceptance", d.Acceptance}, {"Plan", d.Plan}, {"Review", d.Review}} {
+	for _, part := range []struct{ k, v string }{{"Review", d.Review}, {"Request", d.Description}, {"Acceptance", d.Acceptance}, {"Plan", d.Plan}} {
 		if part.v != "" {
 			lines = append(lines, "", part.k, part.v)
 		}

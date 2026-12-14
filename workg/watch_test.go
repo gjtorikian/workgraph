@@ -33,6 +33,13 @@ func TestDemoAndIdentity(t *testing.T) {
 		t.Fatal("Contract drift")
 	}
 }
+func TestReviewPrecedesImportedBody(t *testing.T) {
+	d := detail{Issue: demo().Issues[0], Review: "Check the migration", Description: strings.Repeat("Long PR body ", 100)}
+	output := d.text()
+	if !strings.Contains(output, d.Review) || strings.Index(output, d.Review) > strings.Index(output, "Long PR body") {
+		t.Fatal("review buried below the PR description")
+	}
+}
 func TestMobileJourney(t *testing.T) {
 	m := model{section: "inbox", w: 38, h: 18, s: demo()}
 	m.s.Issues[0].Title = strings.Repeat("こんにちは", 20)
