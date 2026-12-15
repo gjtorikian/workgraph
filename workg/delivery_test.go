@@ -22,6 +22,28 @@ func TestRequestPRIsAnExplicitInstruction(t *testing.T) {
 	}
 }
 
+func TestRequestPRDuringReviewKeepsRunAndDraft(t *testing.T) {
+	old := cli
+	defer func() { cli = old }()
+	cli = &client.Client{Meta: client.Meta{Commands: []string{"follow-up", "deliver"}}}
+	issue := client.Issue{
+		Target: client.Target{ProjectID: "demo", IssueID: "demo-1", Version: "one"},
+		Status: "in_progress", State: "reviewing", Actions: []string{"follow-up", "halt"},
+		Current: client.Object{"state": "succeeded", "role": "implementer", "traceId": "run"},
+	}
+	m := model{
+		section: "compose", editing: "follow-up", draft: "open the PR",
+		bound: issue, s: client.Snapshot{Issues: []client.Issue{issue}},
+	}
+	m.selectFirst()
+	if issue.Label() != "reviewing" || humanState(issue) == "succeeded" || len(badges(m.s, false)) != 1 {
+		t.Fatalf("completed worker hid the ongoing review: %s", issue.Label())
+	}
+	if cmd := m.submit(); cmd != nil || m.busy || m.draft != "open the PR" || !strings.Contains(m.notice, "verified") {
+		t.Fatalf("unexpected delivery while reviewing: %q, %q", m.draft, m.notice)
+	}
+}
+
 func TestWorktreeAfterMerge(t *testing.T) {
 	issue := client.Issue{Target: client.Target{ProjectID: "p", IssueID: "merged"}}
 	d := detail{Issue: issue, WorktreeCleanup: &worktreeCleanup{State: "removed", Reason: "Removed after merge. Kept branch workgraph/merged."}}

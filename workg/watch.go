@@ -375,6 +375,12 @@ func (m *model) action(kind string) tea.Cmd {
 			m.notice = "Read only · writes disabled"
 		case kind == "answer":
 			m.notice = "Select a pending decision to answer"
+		case kind == "deliver" && (i.State == "working" || i.State == "reviewing"):
+			m.notice = "Press d once verified"
+		case kind == "deliver" && i.PR != nil:
+			m.notice = "This task already has a PR"
+		case kind == "deliver":
+			m.notice = "No verified change for a new PR"
 		default:
 			m.notice = "Action unavailable for this issue"
 		}
@@ -595,7 +601,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.section == "events" && !m.offline {
 			cmd = m.more()
 		}
-		if m.section == "issue" && !m.offline {
+		if (m.section == "issue" || m.background()) && !m.offline {
 			if i, ok := m.current(); ok && i.Target != m.detail.Issue.Target {
 				cmd = m.load()
 			}
@@ -812,6 +818,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.notice = ""
 		if key == "q" {
 			return m, tea.Quit
+		}
+		if !v.Paste && m.backgroundKey(key) {
+			return m, nil
 		}
 		if key == "esc" || key == "left" {
 			m.scroll = 0
@@ -1155,15 +1164,7 @@ func (m model) pane(w, h int) []string {
 			l = append(l, val(e, "kind")+" "+val(e, "tool")+" "+val(e, "outcome")+" "+val(e, "summary"))
 		}
 	case "tool":
-		if m.event < len(m.history) {
-			ev := m.history[m.event]
-			for _, x := range m.history {
-				if x["seq"] == ev["seq"] || x["toolCallId"] != nil && x["toolCallId"] == ev["toolCallId"] {
-					l = append(l, wrap(eventText(x), w)...)
-					l = append(l, "")
-				}
-			}
-		}
+		l = m.eventLines(w)
 	case "compose":
 		if m.editing == "run" {
 			if len(m.taskChoices) == 0 {
@@ -1266,6 +1267,18 @@ func (m model) View() string {
 			title = refLabel(m.s, i) + " · " + humanState(i)
 		}
 	}
+	if m.background() {
+		if i, ok := m.current(); ok {
+			title = refLabel(m.s, i) + " · Full context"
+			if m.section == "plan" {
+				var plan savedPlan
+				if m.detail.Issue.Target == i.Target {
+					plan, _ = parsePlan(m.detail.Plan)
+				}
+				title = refLabel(m.s, i) + " · " + plan.label()
+			}
+		}
+	}
 	if m.section == "report" {
 		title = map[string]string{"brief": "Brief", "stats": "Quality and cost", "prs": "Linked PRs"}[m.report.Kind]
 	}
@@ -1306,18 +1319,24 @@ func (m model) View() string {
 	}
 	if m.section == "issue" && m.notice == "" {
 		status = "PgUp/PgDn page  ·  Home/End jump"
+		if w < 80 {
+			status = "Space page · G end · g top"
+		}
 		if len(m.detail.Executions) == 0 {
 			hints = "↑↓ scroll  ? actions  Esc back"
 		}
 		if i, ok := m.current(); ok && supports(i, "answer") {
-			status = "Tab answer  ·  PgUp/PgDn page"
+			status = "Tab answer · Space page · G end"
 		}
 	}
 	if m.section == "attempts" || m.section == "events" {
 		hints = "↑↓ move  ↵ inspect  Esc back"
 	}
-	if m.section == "tool" || m.section == "notices" {
+	if m.section == "tool" || m.section == "notices" || m.background() {
 		hints = "↑↓ scroll  Esc back"
+	}
+	if m.background() && m.notice == "" {
+		status = "Space page · G end · g top"
 	}
 	if m.section == "report" {
 		hints = "↑↓ scroll  Esc back"

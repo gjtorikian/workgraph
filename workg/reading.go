@@ -13,7 +13,38 @@ func (m model) splitView() bool {
 }
 
 func (m model) reading() bool {
-	return !m.review && (m.section == "issue" || m.inline() && m.editing != "run")
+	return !m.review && (m.section == "issue" || m.section == "tool" || m.background() || m.inline() && m.editing != "run")
+}
+
+func (m model) eventLines(w int) []string {
+	if m.event >= len(m.history) {
+		return []string{"No recorded detail yet"}
+	}
+	ev := m.history[m.event]
+	var lines []string
+	for _, x := range m.history {
+		if x["seq"] != ev["seq"] && (x["toolCallId"] == nil || x["toolCallId"] != ev["toolCallId"]) {
+			continue
+		}
+		s := val(x, "summary")
+		// Keep actual tool payloads literal. A saved answer also replaces an
+		// abbreviated final message when it starts with the same public text.
+		if m.detail.hasReport(m.trace()) &&
+			(x["kind"] == "lifecycle" && completionSummary(s) ||
+				x["kind"] == "message" && x["truncated"] == true && strings.HasPrefix(s, m.detail.Result)) {
+			lines = append(lines, wrap(val(x, "at")+" · Implementation report", w)...)
+			lines = append(lines, markdownLines(m.detail.Result, w)...)
+		} else {
+			if clippedCompletion(s) {
+				lines = append(lines, wrap("Activity preview · full report unavailable", w)...)
+			} else if x["truncated"] == true {
+				lines = append(lines, wrap("Recorded preview · text truncated", w)...)
+			}
+			lines = append(lines, wrap(eventText(x), w)...)
+		}
+		lines = append(lines, "")
+	}
+	return lines
 }
 
 // Keep the action for this task and the visible range on screen while
@@ -43,6 +74,10 @@ func (m model) readingPage(i client.Issue, w, h int) readingPage {
 		p.lines = wrap("The item changed. Your draft is kept. Esc to inspect.", w)
 	} else if i.Target.Ref() != m.selected || m.selected == "" {
 		p.lines = wrap("Selection resolved. Esc to return to Inbox.", w)
+	} else if m.section == "tool" {
+		p.lines = m.eventLines(w)
+	} else if m.background() {
+		p.lines = m.backgroundLines(i, w)
 	} else {
 		p.lines = m.contextLines(i, w)
 	}
@@ -65,6 +100,8 @@ func (m model) readingPage(i client.Issue, w, h int) readingPage {
 		keys = []string{"Offline", "Ctrl-R retry"}
 	case m.inline():
 		keys = []string{"↵ Send", "Esc cancel", "Ctrl-J new line"}
+	case m.section == "tool" || m.background():
+		keys = []string{"Esc back", "Space page", "G end"}
 	case m.section == "inbox":
 		if supports(i, "answer") {
 			keys = append(keys, "a Answer")

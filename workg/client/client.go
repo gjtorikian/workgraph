@@ -126,6 +126,14 @@ func (i Issue) Label() string {
 		return i.State
 	}
 	if s, ok := i.Current["state"].(string); ok {
+		// The implementer can finish before the coordinator checks its
+		// result or starts the reviewer. Only the whole task can be verified.
+		if i.State == "reviewing" && (s == "succeeded" || s == "finished" || s == "working") {
+			if i.Phase != nil && *i.Phase == "verifying" {
+				return "verifying"
+			}
+			return "reviewing"
+		}
 		return s
 	}
 	if i.Phase != nil {

@@ -58,7 +58,7 @@ workg follow REF "make a PR"
 
 Run `workg` or `workg watch`. **Needs you** comes first, then **Working**. Use the arrows to move, **Enter** to open a task and **Esc** to go back. Press **Tab** to start typing. On an open item the field is for its question, review or follow-up. **?** shows relevant actions. **More options** has filters, host status and administrative commands. Use **/** to search, **!** for attention, **h** for the archive and **q** to exit.
 
-The detail pane renders Markdown. Search with **/** and a PR reference such as `example/demo#91` from a Slack alert. Use `workg show REF --json` for source text.
+The detail pane renders Markdown. Search with **/** and a PR reference such as `example/demo#91` from a Slack alert. Press **Enter** once to read the task and its saved implementation report, **Space** for the next page, **G** for the end or **g** for the top. Use `workg show REF --json` for source text.
 
 Press **Ctrl-J** for a new line. The original target stays bound while typing. If the host goes offline, the monitor retries automatically. Press **r** to check now, or **Ctrl-R** while typing. Enter while offline only retries the connection. Review the draft after reconnecting and press Enter again to submit.
 

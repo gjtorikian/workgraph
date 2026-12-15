@@ -59,7 +59,7 @@ func refLabel(s client.Snapshot, i client.Issue) string {
 
 // A pasted GitHub link can fill the whole title on a phone. Use the same
 // short reference as Slack here, keeping the original in show and JSON.
-var githubItem = regexp.MustCompile(`(?i)https://github\.com/([\w.-]+/[\w.-]+)/(?:pull|issues)/([1-9]\d*)\b`)
+var githubItem = regexp.MustCompile(`(?i)https://github\.com/([\w.-]+/[\w.-]+)/(?:pull|issues)/([1-9]\d*)\b(?:#(?:discussion_r|issuecomment-|pullrequestreview-)\d+)?`)
 
 func inboxTitle(title string) string {
 	return githubItem.ReplaceAllString(flat(title), "$1#$2")
@@ -272,7 +272,8 @@ func (m model) field(w, h int) []string {
 // Detail keeps the current question, output and findings above the original
 // request. Full identifiers and evidence stay available through workg show.
 func (m model) contextLines(i client.Issue, w int) []string {
-	lines := wrap(inboxTitle(i.Title), w)
+	links := taskLinks(i, m.detail)
+	lines := wrap(linkedTitle(i.Title, links), w)
 	plain := func(value string) { lines = append(lines, wrap(value, w)...) }
 	section := func(label, content string) {
 		if content == "" {
@@ -289,6 +290,7 @@ func (m model) contextLines(i client.Issue, w int) []string {
 	}
 	d := m.detail
 	loaded := d.Issue.Target == i.Target
+	lines = append(lines, linkLines(links, w)...)
 	if i.PR != nil {
 		if i.Task != nil && i.Task.Mode == "inspect" && i.PR.Head != "" {
 			head := i.PR.Head[:min(8, len(i.PR.Head))]
@@ -308,24 +310,73 @@ func (m model) contextLines(i client.Issue, w int) []string {
 		plain(prFacts(i.PR))
 	}
 	reason := ""
+	question := i.Task == nil && i.Attention != nil && i.Attention.Kind == "decision" && strings.TrimSpace(i.Attention.Summary) != ""
 	if loaded {
 		reason = escalationReason(i, d)
 	}
 	if reason != "" {
 		section("Why it stopped", reason)
-	} else if a := i.Attention; a != nil && a.Summary != "" && (!loaded || d.Result == "" && !strings.HasPrefix(a.Summary, "GitHub · ")) {
+	} else if question {
+		section("", i.Attention.Summary)
+	} else if a := i.Attention; a != nil && a.Summary != "" && (!loaded ||
+		(d.Result == "" || i.Task == nil && a.Kind != "verified") && !strings.HasPrefix(a.Summary, "GitHub · ")) {
 		section("", a.Summary)
 	}
+	if reason == "" {
+		lines = append(lines, activityLines(i, d, loaded, w)...)
+	}
 	if loaded {
-		section("", d.Planning)
-		section("", d.Result)
+		request := summarizeRequest(d)
+		planReview := i.Attention != nil && i.Attention.Kind == "plan"
+		if planReview {
+			section("Plan for approval", planText(d.Plan))
+		}
+		active := i.Status == "in_progress" && i.Attention == nil
+		var shortcuts []string
+		if d.Plan != "" && !planReview {
+			plan, _ := parsePlan(d.Plan)
+			shortcuts = append(shortcuts, "p "+plan.label())
+		}
+		if request.more || (active || question) && d.hasContext() || d.Planning != "" && d.Plan == "" {
+			shortcuts = append(shortcuts, "o Full context")
+		}
+		if len(shortcuts) > 0 && m.section == "issue" {
+			lines = append(lines, "")
+			for _, line := range wrap(strings.Join(shortcuts, "    "), w) {
+				lines = append(lines, accent.Render(line))
+			}
+		}
+		if request.local && i.State != "done" {
+			lines = append(lines, wrap("Local work only · Push and merge separately", w)...)
+		}
+		if d.FailedCheckOutput != "" {
+			lines = append(lines, "", accent.Render("Failed check · saved output"))
+			plain(d.FailedCheckOutput)
+		}
+		// Show the complete decision once. Earlier reports and the original
+		// instructions are available in Full context while awaiting an answer.
+		if question {
+			return lines
+		}
+		// Keep the request and the live worker in view during a run. A prior
+		// report on the same task can be many pages long.
+		if active && i.Task == nil {
+			section("Request", request.text)
+			if d.Result != "" {
+				first, _, _ := strings.Cut(d.Result, "\n\n")
+				section("Implementation report · preview", clipped(flat(first), 220))
+			}
+			return lines
+		}
+		if i.Task == nil {
+			section("Implementation report", d.Result)
+		} else {
+			section("", d.Result)
+		}
 		if d.Review != d.Result {
 			section("Review", d.Review)
 		}
-		section("Plan", d.Plan)
-		if !strings.EqualFold(flat(d.Description), flat(i.Title)) {
-			section("Request", d.Description)
-		}
+		section("Request", request.text)
 		section("Acceptance", d.Acceptance)
 		for n := len(d.Turns) - 1; n >= 0; n-- {
 			if n < len(d.Turns)-1 {
@@ -343,11 +394,6 @@ func (m model) contextLines(i client.Issue, w int) []string {
 			lines = append(lines, "", accent.Render("Worktree"))
 			plain(d.WorktreeCleanup.text())
 		}
-	}
-	if i.Current != nil && reason == "" && !repeatedActivity(i, d, loaded) {
-		lines = append(lines, "")
-		plain(val(i.Current, "role") + " · " + val(i.Current, "state"))
-		lines = append(lines, markdownLines(val(i.Current, "summary"), w)...)
 	}
 	return lines
 }
@@ -376,9 +422,24 @@ func escalationReason(i client.Issue, d detail) string {
 	return ""
 }
 
-// Activity is a short preview. A decision can be far longer than this
-// preview, so prefer the full question and retain the event in Runs.
+func (d detail) hasReport(r obj) bool {
+	return d.Result != "" && d.ResultTraceID != "" && d.ResultTraceID == val(r, "traceId")
+}
+
+func completionSummary(s string) bool {
+	return strings.HasPrefix(s, "Implementation worker finished: success — ") ||
+		strings.HasPrefix(s, "Revision worker finished: success — ") || strings.HasPrefix(s, "run-completed ")
+}
+
+func clippedCompletion(s string) bool {
+	return completionSummary(s) && strings.HasSuffix(strings.TrimSpace(s), "…")
+}
+
+// Keep an activity preview in Runs when the issue already has the full text.
 func repeatedActivity(i client.Issue, d detail, loaded bool) bool {
+	if loaded && d.hasReport(i.Current) && completionSummary(val(i.Current, "summary")) {
+		return true
+	}
 	preview := flat(val(i.Current, "summary"))
 	preview = strings.TrimSuffix(strings.TrimPrefix(preview, "Needs your decision: "), "…")
 	if preview == "" {

@@ -88,7 +88,15 @@ For a one-off checkout without a detected check, the Inbox asks for one before s
 
 Use **Workgraph · New task** and type **make a PR** to choose among eligible results. Pressing **d** in the terminal opens the same preview. Check the repo, base, branch and title. Only **Push branch and open PR** or the terminal confirmation publishes. Cancel keeps the result local. Scripts can confirm with `--yes`.
 
+Wait for **verified locally** before asking for a PR. Use `make a PR` by itself. A combined request like `open the PR, babysit` leaves the current run alone. After publication, Workgraph tracks checks and reviews for the linked PR. Fixes, replies and merges need a separate request.
+
 Delivery creates a new branch with the exact reviewed tree. Later edits in the worktree stay out of it. An existing PR, an empty change, mismatched GitHub origins, a missing proof or a changed base prevent publication. A new review invalidates old previews. Approval and merge are separate operations. If a push or PR response is uncertain, check GitHub and `workg command UUID` before doing anything else.
+
+**If delivery needs your signature**, unlock the signer on the work host. Workgraph follows `commit.gpgSign` in the original checkout. If it reports that signing failed and nothing was pushed, the verified result is still available. Retry delivery after unlocking. Previewing the change requires no signature.
+
+**To update an existing PR**, inspect the reviewed changes and push to that branch separately. Follow-ups like `make the commit and push` and `ok push that change` leave the result in place.
+
+**To merge from Rex**, run `workgraphd review-pr "PR_URL" --rex` on the host and join the dedicated **Review** session. Read the review, then type `/merge` to see the GitHub confirmation. Confirming can publish your approval and squash-merge the PR. Typing `merge it` on an implementation card leaves the task unchanged.
 
 ## Follow a task
 
@@ -110,6 +118,16 @@ Use `--after` with a standalone task ID to wait for its result. Repeat the flag 
 
 ### Ask about a specific item
 
+Open a task with **Enter** to see what the worker is doing and the latest request. **p** opens a numbered plan with the details, files, and risks below the outline. **o** opens the full context, including the original request and any saved reports. **Space** pages down, **g** jumps to the top, **G** jumps to the end, and **Esc** returns to your place. A plan waiting for your approval stays on the main screen. Pi may have shortened individual steps when saving the plan.
+
+**Local work only** means the worker can prepare changes and run checks. Updating an existing branch or merging still requires a separate action, even when the request mentions both.
+
+**Quiet** means the host has received no worker update for at least 90 seconds. A build, test suite or model request may still be running. Check the last update time and press **Enter** on the open task to see recorded activity.
+
+The detail pane shows **PR** for the linked pull request and **Source** for the original link when it differs. A task can start at a review comment on one PR and deliver a fix on another. The source link keeps the comment anchor. On a phone, press **Enter** on the task to see the links.
+
+In Rex, choose **Workgraph · Inspect run**, pick the task, then choose **Open pull request** or **Open original link**. The link opens on the device you’re using. If the client can’t open it, copy the URL from the field. In a shell, `workg show REF` prints the PR URL near the top.
+
 Press **Enter** on an item. **Tab** focuses the field below the details. Its label shows whether you're answering a decision, asking Pi about review findings, suggesting a plan change or requesting follow-up work. Use **Ctrl-J** for a newline and **Esc** to discard. Press **?** for actions available on that item. **More options** includes filters, host status and administrative actions.
 
 On a reviewed PR, **Ask Pi about this review** requests another private review of that revision with your feedback. **Start local edits** asks the implementation workflow to make changes. From the phone's palette, **Workgraph · Inspect run** offers those actions after you pick the PR. A changed head needs a fresh review. The host checks the commit before it accepts feedback.
@@ -130,12 +148,13 @@ Open the archived item in Rex or run `workg show REF` for the cleanup result. Th
 
 ## Answer a question in Rex
 
-Select the task in **Inbox** with **↑↓**. Press **a** to answer it directly, or **Enter** to read the whole task first. The detail pane shows the question and the available keys at the top.
+Select the task in **Inbox** with **↑↓**. Press **a** to answer it directly, or **Enter** to read the whole question first. For a project decision, **o** shows the original request and earlier reviews. Press **Esc** to return to the question and **Tab** to answer.
 
 | To do this | Press |
 | --- | --- |
-| Read a long answer, question or review | **↑↓** for a line, **Page Up** or **Page Down** for a page, **Home** or **End** to jump |
+| Read a long answer, question or review | **↑↓** or **j/k** for a line, **Space** for the next page, **g** for the top, **G** for the end. **Page Up**, **Page Down**, **Home** and **End** also work. |
 | Type an answer in the open task | **Tab** or **a** |
+| Read the numbered plan or full context | **p** for the plan, **o** for the request and saved reports. Press **Esc** to return to your place. |
 | Send the typed answer | **Enter**. Use **Ctrl-J** for a new line or **Esc** to cancel. |
 | Inspect recorded tool calls | **Enter** on the open task, then **Enter** on a run and again on an event |
 | Go back one level | **Esc** |
@@ -144,7 +163,9 @@ The number at the top of a long task, for example `1–17/44`, means you're seei
 
 ## Reading on a phone
 
-The Inbox detail pane renders Markdown in results, questions, plans and reviews. Press **Enter** to open the selected item, then **↑↓** to scroll. Code blocks keep their indentation. File paths, diffs, tool output and text you type stay literal. Use `workg show REF --json` for the original text.
+The Inbox detail pane renders Markdown in results, questions, plans and reviews. Press **Enter** once on a task to read it. The range at the top shows your position. Press **Space** to page through the saved **Implementation report**. A second **Enter** opens the list of runs. **Esc** takes you back to your place in the report.
+
+The Inbox keeps activity summaries short. If Pi no longer has a matching public report, the task labels the remaining text as a preview. Code blocks keep their indentation. File paths, diffs, tool output and text you type stay literal. Use `workg show REF` to read the report outside the Inbox or `workg show REF --json` for the original Markdown in `result`.
 
 Long lists open a page at a time. Press **Return** or **Space** for more, **b** to go back, **j** or **k** for one line and **q** to quit. Return at the end closes the list. Short results stay in terminal history. Use `--plain` for scrollback or `--json` for scripts. Piped output never opens a pager.
 

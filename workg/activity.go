@@ -57,6 +57,10 @@ func badges(s client.Snapshot, offline bool) records {
 			state = "done"
 		case "review-failed", "interrupted", "escalated", "halt unconfirmed", "failed":
 			state = "error"
+		case "reviewing", "verifying":
+			if i.Status == "in_progress" || i.Current["state"] == "working" {
+				state = "working"
+			}
 		case "working":
 			if i.Current["state"] == "working" {
 				state = "working"

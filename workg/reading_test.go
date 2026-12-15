@@ -111,6 +111,77 @@ func TestReadToEndAndReturnFromRun(t *testing.T) {
 	}
 }
 
+func TestReadImplementationReportOnPhone(t *testing.T) {
+	m := decisionReader(t, "Local result ready.")
+	i := &m.s.Issues[0]
+	i.Attention.Kind, i.Attention.Decision = "verified", ""
+	i.Actions = []string{"follow-up", "deliver"}
+	body := "**Changes**\n\n" + strings.Repeat("- Updated a file with new logic.\n", 30) + "\n**Checks run**\n\nAll passed.\n\n**Risks**\n\nNone known.\n\n**Next step**\n\nInspect the diff."
+	preview := body[:500] + "…"
+	i.Current = obj{"traceId": "trace", "runId": "run", "executionId": "exec", "role": "implementer", "state": "succeeded", "summary": "Implementation worker finished: success — " + preview}
+	m.detail = detail{Issue: *i, Result: body, ResultTraceID: "trace", Executions: []obj{i.Current}, Timeline: []obj{{"runId": "run", "executionId": "exec", "summary": "run-completed " + preview}}}
+	press(m, "enter")
+	if first := ansi.Strip(m.View()); !strings.Contains(first, "Implementation report") || !strings.Contains(first, "Space page · G end") {
+		t.Fatal(first)
+	}
+	fits(t, *m)
+	press(m, " ")
+	if m.scroll == 0 {
+		t.Fatal("Space did not advance")
+	}
+	press(m, "G")
+	if !strings.Contains(ansi.Strip(m.View()), "Inspect the diff.") {
+		t.Fatal(m.View())
+	}
+	all := ansi.Strip(strings.Join(m.contextLines(*i, m.w), "\n"))
+	for _, text := range []string{all, m.detail.text()} {
+		if strings.Count(text, "Updated a file") != 30 || !strings.Contains(text, "Next step") || strings.Contains(text, "…") {
+			t.Fatal(text)
+		}
+	}
+	press(m, "g")
+	if m.scroll != 0 {
+		t.Fatal(m.scroll)
+	}
+	press(m, "enter")
+	press(m, "enter")
+	m.history = []obj{{"kind": "lifecycle", "summary": i.Current["summary"], "seq": 1}}
+	press(m, "enter")
+	press(m, "G")
+	if m.section != "tool" || !strings.Contains(ansi.Strip(m.View()), "Inspect the diff.") {
+		t.Fatal(m.View())
+	}
+	fits(t, *m)
+	m.history[0] = obj{"seq": 1, "kind": "message", "summary": body + "extra data", "truncated": true}
+	if end := ansi.Strip(m.View()); strings.Contains(end, "extra data") || !strings.Contains(end, "Inspect the diff.") {
+		t.Fatal(end)
+	}
+	m.detail.Executions = []obj{{"traceId": "older"}}
+	m.history[0] = obj{"seq": 1, "kind": "lifecycle", "summary": i.Current["summary"]}
+	press(m, "g")
+	if old := ansi.Strip(m.View()); !strings.Contains(old, "Activity preview") || strings.Contains(old, "Implementation report") {
+		t.Fatal(old)
+	}
+	m.detail.Result = ""
+	if s := strings.Join(m.contextLines(*i, 80), "\n"); !strings.Contains(s, "full report unavailable") {
+		t.Fatal(s)
+	}
+}
+
+func TestFailedCheckOutputStaysLiteralAboveWorkerReport(t *testing.T) {
+	m := decisionReader(t, "Verification failed")
+	i := &m.s.Issues[0]
+	i.Attention.Kind = "escalated"
+	m.detail.Result = "Worker completed"
+	m.detail.FailedCheckOutput = "build\n**Missing SDK**"
+	for _, s := range []string{ansi.Strip(strings.Join(m.contextLines(*i, 38), "\n")), m.detail.text()} {
+		if !strings.Contains(s, "**Missing SDK**") || strings.Index(s, "Missing SDK") > strings.Index(s, "Worker completed") {
+			t.Fatal(s)
+		}
+	}
+	fits(t, *m)
+}
+
 func TestShowFailureForCurrentEscalatedRunOnly(t *testing.T) {
 	m := decisionReader(t, "Escalated")
 	i := &m.s.Issues[0]

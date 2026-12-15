@@ -23,6 +23,20 @@ tail -n 30 "${XDG_STATE_HOME:-$HOME/.local/state}/workgraphd/service.err"
 
 For a loaded but stopped job, use `launchctl kickstart "gui/$(id -u)/com.workgraph.workgraphd"`. For a missing job with an existing plist, use the `launchctl bootstrap` command below. Check `workg doctor` again. Keep a single active owner of the stores. Leave the old dashboard server stopped.
 
+## After a Pi upgrade
+
+If a worker fails immediately with `Cannot read properties of undefined (reading 'create')` after a Homebrew upgrade, an old coordinator may still be looking for the version of Pi that Homebrew removed. Check `pi --version` and `node --version` on the host. Let any running jobs in the affected project finish before stopping its coordinator.
+
+Use `workg projects` to find the project and `workg show REF` to check what the failed task requested. For a coding task that still needs work, replace `PROJECT` and `REF` below with the project name and issue ID.
+
+```sh
+workg coordinator stop PROJECT
+workg coordinator start PROJECT
+workg resume REF
+```
+
+If the request was to push or merge, check the PR in GitHub first. Resuming an implementation starts another worker. See `workg guide` for delivery and PR review.
+
 ## Fresh Mac host
 
 These steps create an **empty** host under your login. Run the blocks in order in one shell. Stop if a command fails. Existing settings, subscriptions and history need the transfer steps below.
@@ -72,6 +86,10 @@ Keep these directories in place. Pi loads the local extension, and this installa
 
 For GitHub work, configure your Git name, email and push access. Run `gh auth login` and `gh auth status`. In Pi, sign in with `/login`, choose a default model and check `pi --list-models`. Use credentials available at login. A LaunchAgent does not run your interactive shell startup files.
 
+**Signing from Rex** uses the Mac running the work. In the original checkout, check `git config --get --bool commit.gpgSign`. When enabled, delivery requires a signature. An SSH remote may need its own approval even if the GitHub CLI is signed in.
+
+For fewer 1Password prompts, open **Settings → Developer** and expand the SSH agent's advanced settings. Choose approval per application and a duration that fits your workday. [Remembering approval](https://www.1password.dev/ssh/agent/authorization) for 4, 12 or 24 hours still requires an unlock when the vault locks. [Auto-lock](https://support.1password.com/unlock-auto-lock/) is a separate setting under **Security**. Keep the Mac protected when you step away. Workgraph can hold a verified result until you're ready to sign.
+
 ### 3. Configure planning and independent review
 
 Use your Pi settings directory, normally `~/.pi/agent`. Preserve your existing agent profiles and model choices.
@@ -113,6 +131,8 @@ System One is optional. If Pi has access to Clef, a low-priority score of at lea
 ### 4. Create the empty registry and start at login
 
 This registry enables the Pi subagents executor for the headless coordinator. Run this once on a fresh host. The file creation steps refuse to overwrite an existing registry or plist.
+
+**For .NET projects**, check `"$HOME/.dotnet/dotnet" --list-sdks` first. If it lists the SDK you need, include `--dotnet-root "$HOME/.dotnet"` in the `launch-agent.py` command below. Use your SDK's directory if you installed it elsewhere. The service checks for an SDK at setup and uses that installation for all projects. This avoids a runtime-only `dotnet` earlier on the Mac's default search path.
 
 ```sh
 cfg="${XDG_CONFIG_HOME:-$HOME/.config}/workgraphd"

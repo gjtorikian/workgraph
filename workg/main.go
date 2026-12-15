@@ -99,6 +99,12 @@ func (d detail) text() string {
 	if i.Task != nil {
 		lines = lines[:1]
 	}
+	if i.PR != nil {
+		lines = append(lines, i.PR.URL+"  "+i.PR.State+" "+i.PR.Head)
+		if i.PR.CheckedAt != "" {
+			lines = append(lines, prFacts(i.PR))
+		}
+	}
 	if d.Planning != "" {
 		lines = append(lines, d.Planning)
 	}
@@ -113,6 +119,9 @@ func (d detail) text() string {
 	}
 	if d.WorktreeCleanup != nil {
 		lines = append(lines, "Worktree  "+d.WorktreeCleanup.text())
+	}
+	if d.FailedCheckOutput != "" {
+		lines = append(lines, "", "Failed check · saved output", d.FailedCheckOutput)
 	}
 	if i.Task != nil {
 		if c := i.Task.ReviewContext; c != nil {
@@ -132,22 +141,20 @@ func (d detail) text() string {
 		}
 		d.Description = ""
 		d.Timeline = nil
+	} else if d.Result != "" {
+		lines = append(lines, "", "Implementation report", d.Result)
+	} else if clippedCompletion(val(i.Current, "summary")) {
+		lines = append(lines, "", "Activity preview · full report unavailable")
 	}
 	if a := i.Attention; a != nil {
-		if d.Result == "" {
+		if d.Result == "" || i.Task == nil && a.Kind != "verified" {
 			lines = append(lines, "", a.Summary)
 		}
 		if a.Decision != "" {
 			lines = append(lines, "Decision "+a.Decision)
 		}
 	}
-	if i.PR != nil {
-		lines = append(lines, i.PR.URL+"  "+i.PR.State+" "+i.PR.Head)
-		if i.PR.CheckedAt != "" {
-			lines = append(lines, prFacts(i.PR))
-		}
-	}
-	for _, part := range []struct{ k, v string }{{"Review", d.Review}, {"Request", d.Description}, {"Acceptance", d.Acceptance}, {"Plan", d.Plan}} {
+	for _, part := range []struct{ k, v string }{{"Review", d.Review}, {"Request", d.Description}, {"Acceptance", d.Acceptance}, {"Plan", planText(d.Plan)}} {
 		if part.v != "" {
 			lines = append(lines, "", part.k, part.v)
 		}
@@ -162,7 +169,21 @@ func (d detail) text() string {
 		lines = append(lines, val(a, "label")+"  "+val(a, "artifactId"))
 	}
 	for _, t := range d.Timeline {
-		lines = append(lines, val(t, "at")+"  "+val(t, "summary"))
+		s := val(t, "summary")
+		if d.hasReport(i.Current) && val(t, "runId") == val(i.Current, "runId") &&
+			val(t, "executionId") == val(i.Current, "executionId") && strings.HasPrefix(s, "run-completed ") {
+			s = "run-completed · see implementation report above"
+		} else if d.Plan != "" && strings.HasPrefix(s, "run-completed {") && val(t, "executionId") != "" {
+			// The timeline only has a clipped preview. Match the execution
+			// before hiding it so JSON from unrelated runs stays readable.
+			for _, r := range d.Executions {
+				if val(r, "role") == "planner" && val(r, "runId") == val(t, "runId") && val(r, "executionId") == val(t, "executionId") {
+					s = "run-completed · planning finished"
+					break
+				}
+			}
+		}
+		lines = append(lines, val(t, "at")+"  "+s)
 	}
 	return safe(strings.Join(lines, "\n"))
 }
@@ -180,19 +201,21 @@ func (c worktreeCleanup) text() string {
 }
 
 type detail struct {
-	Result          string           `json:"result,omitempty"`
-	Workspace       string           `json:"workspace,omitempty"`
-	WorktreeCleanup *worktreeCleanup `json:"worktreeCleanup,omitempty"`
-	Turns           []obj            `json:"turns,omitempty"`
-	Issue           client.Issue     `json:"issue"`
-	Description     string           `json:"description,omitempty"`
-	Acceptance      string           `json:"acceptanceCriteria,omitempty"`
-	Plan            string           `json:"plan,omitempty"`
-	Planning        string           `json:"planning,omitempty"`
-	Review          string           `json:"review,omitempty"`
-	Executions      []obj            `json:"executions"`
-	Artifacts       []obj            `json:"artifacts"`
-	Timeline        []obj            `json:"timeline,omitempty"`
+	Result            string           `json:"result,omitempty"`
+	ResultTraceID     string           `json:"resultTraceId,omitempty"`
+	FailedCheckOutput string           `json:"failedCheckOutput,omitempty"`
+	Workspace         string           `json:"workspace,omitempty"`
+	WorktreeCleanup   *worktreeCleanup `json:"worktreeCleanup,omitempty"`
+	Turns             []obj            `json:"turns,omitempty"`
+	Issue             client.Issue     `json:"issue"`
+	Description       string           `json:"description,omitempty"`
+	Acceptance        string           `json:"acceptanceCriteria,omitempty"`
+	Plan              string           `json:"plan,omitempty"`
+	Planning          string           `json:"planning,omitempty"`
+	Review            string           `json:"review,omitempty"`
+	Executions        []obj            `json:"executions"`
+	Artifacts         []obj            `json:"artifacts"`
+	Timeline          []obj            `json:"timeline,omitempty"`
 }
 
 func inspect(t client.Target) (detail, error) {
@@ -586,7 +609,7 @@ func write(name string, args []string) error {
 				if err != nil {
 					return err
 				}
-				if d.Issue.Target != i.Target || !confirm(d.Plan+"\n"+name+"?") {
+				if d.Issue.Target != i.Target || !confirm(planText(d.Plan)+"\n"+name+"?") {
 					return fail(4, "Plan decision cancelled")
 				}
 			}

@@ -197,7 +197,7 @@ func prFacts(pr *client.PR) string {
 		return "GitHub status pending"
 	}
 	facts := []string{strings.ToLower(pr.State)}
-	if pr.Draft {
+	if pr.State == "OPEN" && pr.Draft {
 		facts = append(facts, "draft")
 	}
 	if pr.Changed && pr.State == "OPEN" {
@@ -208,20 +208,30 @@ func prFacts(pr *client.PR) string {
 	} else if pr.Checks != "" {
 		facts = append(facts, "checks "+pr.Checks)
 	}
-	if pr.ReviewDecision != "" {
-		facts = append(facts, strings.ToLower(strings.ReplaceAll(pr.ReviewDecision, "_", " ")))
+	// GitHub may still report REVIEW_REQUIRED after the PR has merged.
+	if pr.State == "OPEN" {
+		if pr.ReviewDecision != "" {
+			facts = append(facts, strings.ToLower(strings.ReplaceAll(pr.ReviewDecision, "_", " ")))
+		}
+		switch pr.MergeState {
+		case "DIRTY":
+			facts = append(facts, "conflicts")
+		case "BEHIND":
+			facts = append(facts, "behind base")
+		case "BLOCKED":
+			facts = append(facts, "merge blocked")
+		}
 	}
-	switch pr.MergeState {
-	case "DIRTY":
-		facts = append(facts, "conflicts")
-	case "BEHIND":
-		facts = append(facts, "behind base")
-	case "BLOCKED":
-		facts = append(facts, "merge blocked")
+	addCount := func(n int, noun string) {
+		if n > 0 {
+			if n != 1 {
+				noun += "s"
+			}
+			facts = append(facts, fmt.Sprintf("%d %s", n, noun))
+		}
 	}
-	if pr.Comments+pr.Reviews > 0 {
-		facts = append(facts, fmt.Sprintf("%d comments · %d reviews", pr.Comments, pr.Reviews))
-	}
+	addCount(pr.Comments, "comment")
+	addCount(pr.Reviews, "review")
 	if pr.CheckedAt != "" {
 		facts = append(facts, "checked "+shortTime(pr.CheckedAt))
 	} else {
