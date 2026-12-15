@@ -29,7 +29,7 @@ type obj = client.Object
 var fail = client.Fail
 var opt struct {
 	profile, run, execution, role, decision, version, feedback, instructions, id, ref string
-	json, plain, follow, all, again, force, yes, activity, dry, interactive           bool
+	json, plain, follow, all, again, force, yes, activity, dry, interactive, preview  bool
 }
 var cli *client.Client
 var ctx context.Context
@@ -433,7 +433,11 @@ func receipt(r obj) error {
 				if row["outcome"] == "registered" || row["outcome"] == "unregistered" {
 					continue
 				}
-				lines = append(lines, strings.TrimRight(val(row, "projectId")+"/"+val(row, "issueId"), "/")+"  "+val(row, "outcome"))
+				line := strings.TrimRight(val(row, "projectId")+"/"+val(row, "issueId"), "/") + "  " + val(row, "outcome")
+				if src := val(row, "sourceRef"); row["outcome"] == "queued" && reviewURL.MatchString(src) {
+					line += "  " + inboxTitle(src)
+				}
+				lines = append(lines, line)
 			}
 		}
 	}
@@ -468,7 +472,11 @@ func reviewTarget(s client.Snapshot, ref string, again bool) (obj, error) {
 		if err != nil {
 			return nil, err
 		}
-		return reviewAction(plans.Choices[0].Action, again)
+		choice := plans.Choices[0]
+		if choice.Action["kind"] == "review-batch" {
+			return nil, fail(2, "This message has several PRs. Preview them together with workg review LINK --preview.")
+		}
+		return reviewAction(choice.Action, again)
 	}
 	if ref == "this" {
 		branch, e := exec.Command("git", "symbolic-ref", "--quiet", "--short", "HEAD").Output()
@@ -493,7 +501,11 @@ func reviewTarget(s client.Snapshot, ref string, again bool) (obj, error) {
 			return nil, fail(3, "Selected issue has no pull request")
 		}
 		bound = &i
-		q.Set("projectId", i.Target.ProjectID)
+		if i.Task == nil {
+			q.Set("projectId", i.Target.ProjectID)
+		} else if !supports(i, "review-again") {
+			return nil, fail(4, "This task cannot be re-reviewed yet. Check the current run and PR state.")
+		}
 		q.Set("url", i.PR.URL)
 	}
 	var rows []obj
@@ -504,6 +516,12 @@ func reviewTarget(s client.Snapshot, ref string, again bool) (obj, error) {
 		return nil, fail(3, "Expected one exact PR. Candidates "+pretty(rows))
 	}
 	a := rows[0]
+	if bound != nil && bound.Task != nil {
+		if !strings.EqualFold(val(a, "url"), bound.PR.URL) || !reviewHead.MatchString(val(a, "headSha")) {
+			return nil, fail(4, "Review target changed.")
+		}
+		return obj{"kind": "review-again", "projectId": bound.Target.ProjectID, "target": bound.Target, "url": bound.PR.URL, "headSha": a["headSha"]}, nil
+	}
 	if bound != nil {
 		t, _ := a["target"].(obj)
 		if t["issueId"] != bound.Target.IssueID || t["version"] != bound.Target.Version {
@@ -524,7 +542,17 @@ func reviewAction(a obj, again bool) (obj, error) {
 	}
 	return a, nil
 }
+func unavailableAction(i client.Issue, kind string) error {
+	if kind == "resume" && i.Task != nil && supports(i, "review-again") {
+		return fail(4, "To review the latest commit on this card, run workg review "+i.Target.Ref()+" --again")
+	}
+	return fail(4, "Action unavailable. Refresh the issue or check workg doctor.")
+}
+
 func write(name string, args []string) error {
+	if name == "review" && len(args) > 1 {
+		return reviewLinks(args)
+	}
 	s, e := cli.Work(ctx, true)
 	if e != nil {
 		return e
@@ -533,9 +561,27 @@ func write(name string, args []string) error {
 	a := obj{}
 	switch name {
 	case "review":
-		a, e = reviewTarget(s, ref, opt.again)
+		if slackReviewText.MatchString(strings.TrimSpace(ref)) {
+			plans, err := resolveTask(obj{"hostId": cli.Meta.HostID, "description": strings.TrimSpace(ref)})
+			if err != nil {
+				return err
+			}
+			c := plans.Choices[0]
+			if c.Action["kind"] == "review-batch" {
+				if opt.again || opt.ref != "" {
+					return fail(2, "Use a single task reference to re-review.")
+				}
+				return reviewBatch(c)
+			}
+			a, e = reviewAction(c.Action, opt.again)
+		} else {
+			a, e = reviewTarget(s, ref, opt.again)
+		}
 		if e != nil {
 			return e
+		}
+		if opt.preview {
+			return listResult(a, safe(val(a, "url")+"  "+val(a, "headSha")))
 		}
 		if !opt.json {
 			fmt.Println(safe(val(a, "url") + "  " + val(a, "headSha")))
@@ -585,7 +631,7 @@ func write(name string, args []string) error {
 			k = name
 		}
 		if !slices.Contains(i.Actions, k) {
-			return fail(4, "Action unavailable. Refresh the issue or check workg doctor.")
+			return unavailableAction(i, k)
 		}
 		a = obj{"kind": k, "target": i.Target}
 		switch name {
@@ -732,7 +778,7 @@ func rootCommand() *cobra.Command {
 	for _, spec := range []struct {
 		use, desc string
 		max       int
-	}{{"add PROJECT [TEXT]", "Start work", 999}, {"import PROJECT URL...", "Import issues or pull requests", 101}, {"review URL|REF|this", "Resolve and queue an exact PR", 1}, {"answer REF [TEXT]", "Answer a pending decision", 999}, {"follow REF [TEXT]", "Send a follow-up", 999}, {"push REF", "Push the verified change to its existing PR after checks and review", 1}, {"fix REF", "Start work from review findings", 1}, {"halt REF", "Fence and stop one issue", 1}, {"resume REF", "Resume eligible work", 1}, {"retry REF", "Retry failed work", 1}, {"close REF", "Close accepted work", 1}, {"merge REF", "Approve if needed and merge a reviewed PR", 1}, {"delete REF", "Cancel and remove an issue", 1}} {
+	}{{"add PROJECT [TEXT]", "Start work", 999}, {"import PROJECT URL...", "Import issues or pull requests", 101}, {"review URL|REF|this [URL...]", "Resolve and queue exact PRs", 20}, {"answer REF [TEXT]", "Answer a pending decision", 999}, {"follow REF [TEXT]", "Send a follow-up", 999}, {"push REF", "Push the verified change to its existing PR after checks and review", 1}, {"fix REF", "Start work from review findings", 1}, {"halt REF", "Fence and stop one issue", 1}, {"resume REF", "Resume eligible work", 1}, {"retry REF", "Retry failed work", 1}, {"close REF", "Close accepted work", 1}, {"merge REF", "Approve if needed and merge a reviewed PR", 1}, {"delete REF", "Cancel and remove an issue", 1}} {
 		name := strings.Fields(spec.use)[0]
 		n := 1
 		if name == "import" {
@@ -741,7 +787,8 @@ func rootCommand() *cobra.Command {
 		c := add(root, spec.use, spec.desc, n, spec.max, func(a []string) error { return write(name, a) })
 		switch name {
 		case "review":
-			c.Short = "Queue a private PR review from GitHub, a Slack message link or an issue"
+			c.Short = "Queue private reviews from GitHub, a Slack message link or an issue"
+			c.Flags().BoolVar(&opt.preview, "preview", false, "check heads and dependencies without starting reviews")
 			c.Flags().BoolVar(&opt.again, "again", false, "explicitly repeat")
 			c.Flags().StringVar(&opt.ref, "issue", "", "bind this to an issue")
 		case "import":

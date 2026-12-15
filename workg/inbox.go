@@ -85,7 +85,7 @@ func inboxTitle(title string) string {
 
 func supports(i client.Issue, action string) bool { return slices.Contains(i.Actions, action) }
 func canSuggest(i client.Issue) bool {
-	return supports(i, "review-again") && i.PR != nil && i.PR.Head != "" && !i.PR.Changed
+	return i.Task == nil && supports(i, "review-again") && i.PR != nil && i.PR.Head != "" && !i.PR.Changed
 }
 func (m model) prompt() (kind, placeholder string) {
 	if m.offline || m.review || m.filter {
@@ -104,6 +104,8 @@ func (m model) prompt() (kind, placeholder string) {
 		switch {
 		case supports(i, "answer"):
 			return "answer", "Answer this question…"
+		case i.Task != nil && supports(i, "review-again") && supports(i, "follow-up"):
+			return "follow-up", "Ask about this review or type re-review now…"
 		case canSuggest(i):
 			return "suggest", "Ask Pi about this review…"
 		case supports(i, "reject-plan"):
@@ -188,6 +190,9 @@ func (m model) menuName(k string) string {
 	if k == "needs attention" && m.attention {
 		return "Show all active work"
 	}
+	if k == "follow-up" && m.bound.Task != nil && supports(m.bound, "review-again") {
+		return "Ask about this review…"
+	}
 	if k == "follow-up" && (supports(m.bound, "review") || supports(m.bound, "review-again")) {
 		return "Start local edits…"
 	}
@@ -232,6 +237,8 @@ func (m model) inputTitle() string {
 		return "Plan reply"
 	case m.editing == "run":
 		return "New task"
+	case m.bound.Task != nil && supports(m.bound, "review-again"):
+		return "Private review"
 	case supports(m.bound, "review") || supports(m.bound, "review-again"):
 		return "Start local edits"
 	default:

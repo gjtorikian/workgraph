@@ -76,6 +76,10 @@ func taskCommand() *cobra.Command {
 		}
 		var lines []string
 		for j, c := range plans.Choices {
+			if c.Action["kind"] == "review-batch" {
+				lines = append(lines, batchText(c))
+				continue
+			}
 			lines = append(lines, fmt.Sprintf("%d. %s\n   %s", j+1, flat(c.Label), flat(c.Location)))
 		}
 		if preview {
@@ -126,6 +130,12 @@ func resolveTask(req obj) (taskPlans, error) {
 	}
 	if plans.HostID != cli.Meta.HostID || len(plans.Choices) == 0 {
 		return plans, fail(4, "No matching task plan on this host.")
+	}
+	if len(plans.Choices) == 1 && plans.Choices[0].Action["kind"] == "review-batch" {
+		if req["scratch"] == true || req["paths"] != nil || req["after"] != nil || !slices.Contains(cli.Meta.Capabilities, "review-batches") {
+			return plans, fail(4, "Unexpected review batch.")
+		}
+		return plans, validateBatch(plans, val(req, "description"), slack)
 	}
 	if slack {
 		if plans.Via != "slack" || len(plans.Choices) != 1 {

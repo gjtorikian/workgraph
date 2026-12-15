@@ -69,9 +69,19 @@ workg run --read-only --cwd . "Explain the build"
 - **One subscribed checkout** sends changes through the usual Pi Workgraph workflow, with its planning, review and check rules.
 - **Multiple workspaces** or `--read-only` give Pi only file inspection tools. To change code in several repositories, submit a task for each.
 - **A PR URL** pasted into New task or passed to `workg review` starts a private review. Workgraph fetches the diff and verifies the PR commit. A subscribed project or a unique [named checkout](#name-a-checkout-without-subscribing) gives Pi read-only tools. Other reviews use the patch alone. GitHub checks and approvals refresh separately, so **GitHub status pending** can appear after the review is ready.
-- **A Slack message link** with one GitHub PR opens the same private review. Use the link alone or type `review` before it. See [Status and Slack](#status-and-slack).
+- **A Slack message link** can identify one or several GitHub PRs. Use the link alone or type `review` before it. See [Status and Slack](#status-and-slack).
 
 Writable standalone runs have the work host's permissions, including shell access. A working directory does not sandbox the agent. Review inferred destinations before confirming them. In scripts, `--yes` confirms a single inference. Multiple matches always require selection.
+
+### Why a task is queued
+
+Open the card or use `workg show REF` to see its position, prerequisites or reason for waiting. A worker is one running task. A standalone task can run alongside private reviews and other tasks in their own directories. Work using named workspaces shares a single worker to avoid overlapping edits. A task with `--after` waits for its prerequisite. Follow-ups join the queue at the time you send them.
+
+**Quiet** means the worker has gone at least 90 seconds without reporting activity. A build or model call could still be running. **No worker report** (`unknown` in JSON) means the host has no report for this attempt. Neither state confirms a failure. Use **Enter** to inspect runs before deciding to retry.
+
+`workg status` shows running and queued host tasks and recent CPU and memory use across the machine. The host starts at most one task per half second. It stops starting tasks when either reading reaches 80%. Each busy resource must fall to 70% before starts resume. Existing builds keep running and can exceed that threshold. The worker count also scales with the available CPUs. A host with 14 logical CPUs allows 11 host tasks. Subscribed projects run their own coordinators, so the Inbox working count can differ from the host task count.
+
+The clock starts when a worker starts. Queue time doesn’t count against it. A single-agent host task has 30 minutes. Project implementation and revision attempts default to 90 minutes each. In Pi, use `/workgraph implementation-timeout` inside a project to check its limit, append a number of minutes to change it, or append `default` to reset it. This applies to future attempts. Private Git workflows also have a two-hour overall limit.
 
 ## From a local change to a PR
 
@@ -293,9 +303,15 @@ workg run --preview "review $link"
 workg review "$link"
 ```
 
-Only the last command queues work. Pi's Slack MCP on the host reads the linked message under your Slack account. Workgraph looks for exactly one distinct GitHub PR URL, checks the current head on GitHub and uses the usual checkout rules. The review receives no Slack text or Slack tools. The lookup runs without a model. Explicit `--scratch`, `--cwd` and `--after` requests skip it.
+Pi’s Slack MCP reads the linked message under your Slack account. The host resolves the GitHub links and pins each PR to its current commit. The lookup uses no model. Reviewers receive the PRs without the Slack conversation or Slack tools. Explicit `--scratch`, `--cwd` and `--after` requests skip the lookup.
 
-If Slack access fails, check [Pi on the work host](setup.md#optional-slack). For several PRs, a missing URL or an unverifiable reply, paste the exact GitHub PR URL instead. A failed lookup leaves the task unsubmitted. To replace an older scratch request, start a new review.
+**Review several PRs.** Paste up to 20 distinct PR URLs into **New task** or use `workg review "$first" "$second" --preview`. Check the list and any dependencies, then run the same command with `--yes` to queue it. Each PR gets a separate private review. If one PR targets another PR’s branch, its review waits for the parent. A preview spends no model credits. A review can use credits for every PR.
+
+A “PR changed before review” message means the patch moved before Pi started. Retrying the old request would fetch the same outdated commit, so the card hides **Resume**. Your earlier results remain in the history.
+
+When the PR changes, choose **Review latest commit** or run `workg review tasks/t-123 --again` with the card’s reference. You can also type `review again` in the follow-up field. An ordinary question still refers to the earlier findings. To require a specific commit, type a follow-up like `please re-review commit 0123456`. The host checks the prefix against the latest commit on GitHub before starting.
+
+If Slack access fails, check [Pi on the work host](setup.md#optional-slack) or use exact GitHub PR URLs. A failed lookup leaves the task unsubmitted.
 
 **Import a thread for implementation.** In **Workgraph · Import**, choose a subscribed project and paste either the parent link or a reply link. Check that you want the entire conversation stored in the project and shared with its agents before confirming. Running `workg import PROJECT "$link"` starts work immediately. The host uses Pi to fetch the thread text and authors, including later pages. It stops if it cannot verify the complete thread. Attachments stay in Slack.
 
@@ -313,15 +329,19 @@ The full bot's board watcher sends a short private alert such as `The board need
 
 | Your reaction | Message | Result |
 | --- | --- | --- |
-| Review | One GitHub PR link | Private review of the current commit. A subscribed project or unique named checkout provides local context. |
+| Review | One or more GitHub PR links | Immediately queue a private review per distinct PR, up to 20. A subscription or unique named checkout supplies read-only context. |
 | Work | One issue link in a subscribed repo | Start the issue through the project's normal workflow. A repeat import keeps existing work. |
 | Work | One PR link in a subscribed repo | Work locally on the PR, carrying existing review findings forward when available. |
 | Work | Your own `demo: fix the flaky test` | Start work in the matching subscribed project. An exact `owner/repo: request` works too. |
 | Work | Plain text | Start a private scratch task. Another author's plain text gets a tool-free answer. Your own scratch task can run tools on the host. |
 
-Choose a message with one clear target. Work on a busy or changed review waits for you to inspect it. A live reaction can incur model charges. No reaction authorizes publication. Removing an emoji leaves existing work alone. Use the Inbox to stop it.
+Use one target for the work reaction. Work on a busy or changed review waits for you to inspect it. A live reaction can incur model charges. No reaction authorizes publication. Removing an emoji leaves existing work alone. Use the Inbox to stop it.
 
 If something looks wrong, run `workg doctor` to check the service and `workg rex doctor` to check the palette. If a submission loses its response, use `workg command UUID` with the printed command ID before trying again.
+
+### If the outcome of a merge is unclear
+
+Read the host notice and use `workg command UUID` for the original receipt. Press **R** in the Inbox, choose **Reconcile merge** in Rex’s **Status** view, or run `workg reconcile UUID`. If only one merge notice is eligible, `workg reconcile` is enough. The host checks the recorded PR and commit against GitHub and records a confirmed merge or a confirmed refusal locally. If the evidence is incomplete, it keeps the notice. Reconciliation never sends another approval or merge request.
 
 ## Where to make changes
 

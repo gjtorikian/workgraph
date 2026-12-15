@@ -202,7 +202,7 @@ link='https://example.slack.com/archives/C0123/p1700000000000001'
 workg run --preview "review $link"
 ```
 
-Use the login command only when needed. Replace `link` with a message permalink with a single open GitHub PR. A successful preview shows that PR and its current commit without queuing work. Reserve `workg import` for a discussion you want copied to a project and acted on. Workgraph uses the MCP modules shipped with Pi, tested with Pi 1.6.0 on macOS. If Pi changes its package layout, use a GitHub PR URL while updating the host.
+Use the login command only when needed. Replace `link` with a Slack message permalink containing one or several open GitHub PRs. A successful preview shows the targets and current commits without queuing work. Reserve `workg import` for a discussion you want copied to a project and acted on. Workgraph uses the MCP modules shipped with Pi, tested with Pi 1.6.0 on macOS. If Pi changes its package layout, use GitHub PR URLs while updating the host.
 
 **Reactions and notifications** use the optional Slack bot. Skip this part if you only paste links.
 

@@ -694,6 +694,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.scroll = 0
 		m.taskChoices = v.plans.Choices
 		m.notice = "Check workspace before starting"
+		if len(m.taskChoices) == 1 && m.taskChoices[0].Action["kind"] == "review-batch" {
+			m.notice = "Check the PRs before starting private reviews"
+		}
 		if len(m.taskChoices) == 1 && m.taskChoices[0].Action["kind"] == "review" {
 			m.notice = "Check PR before starting"
 		}
@@ -1226,6 +1229,10 @@ func (m model) pane(w, h int) []string {
 				return l[start:min(len(l), start+h)]
 			}
 			choice := m.taskChoices[m.choice]
+			if choice.Action["kind"] == "review-batch" {
+				l = wrap(batchText(choice), w)
+				break
+			}
 			if choice.Action["kind"] == "review" {
 				l = wrap(choice.Label+"\n"+choice.Location, w)
 				break
@@ -1423,6 +1430,9 @@ func (m model) View() string {
 			hints = "↵ preview  Esc cancel"
 			if len(m.taskChoices) > 0 {
 				hints = "↵ start  ↑↓ scroll  Esc edit"
+			}
+			if len(m.taskChoices) == 1 && m.taskChoices[0].Action["kind"] == "review-batch" {
+				hints = "↵ start reviews  ↑↓ scroll  Esc edit"
 			}
 			if len(m.taskChoices) > 1 {
 				hints = "←→ choose  ↵ start  Esc edit"
