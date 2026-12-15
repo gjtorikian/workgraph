@@ -83,6 +83,12 @@ Open the card or use `workg show REF` to see its position, prerequisites or reas
 
 The clock starts when a worker starts. Queue time doesn’t count against it. A single-agent host task has 30 minutes. Project implementation and revision attempts default to 90 minutes each. In Pi, use `/workgraph implementation-timeout` inside a project to check its limit, append a number of minutes to change it, or append `default` to reset it. This applies to future attempts. Private Git workflows also have a two-hour overall limit.
 
+## Archive a card
+
+Run `workg archive REF` (also called `workg close REF`) to remove a finished result or a stopped task from the Inbox. This keeps the history and checkout, even for a failed run. It leaves the PR open on GitHub. In the Inbox, press **?** and choose the archive action when available.
+
+Use `workg halt REF` first if you intend to stop a running task. Wait for confirmation before archiving. `workg delete` removes history. To read an archived card, press **h**, or run `workg inbox --all` and `workg show REF`.
+
 ## From a local change to a PR
 
 A Git implementation starts from a committed revision. The planner usually runs first. If System One (Clef) gives low priority a probability of at least 60%, Workgraph skips the written plan. No score means plan first. Either way, the implementation needs checks and an independent review. `workg show REF` shows the planning path and any recorded score.

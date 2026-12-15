@@ -778,7 +778,7 @@ func rootCommand() *cobra.Command {
 	for _, spec := range []struct {
 		use, desc string
 		max       int
-	}{{"add PROJECT [TEXT]", "Start work", 999}, {"import PROJECT URL...", "Import issues or pull requests", 101}, {"review URL|REF|this [URL...]", "Resolve and queue exact PRs", 20}, {"answer REF [TEXT]", "Answer a pending decision", 999}, {"follow REF [TEXT]", "Send a follow-up", 999}, {"push REF", "Push the verified change to its existing PR after checks and review", 1}, {"fix REF", "Start work from review findings", 1}, {"halt REF", "Fence and stop one issue", 1}, {"resume REF", "Resume eligible work", 1}, {"retry REF", "Retry failed work", 1}, {"close REF", "Close accepted work", 1}, {"merge REF", "Approve if needed and merge a reviewed PR", 1}, {"delete REF", "Cancel and remove an issue", 1}} {
+	}{{"add PROJECT [TEXT]", "Start work", 999}, {"import PROJECT URL...", "Import issues or pull requests", 101}, {"review URL|REF|this [URL...]", "Resolve and queue exact PRs", 20}, {"answer REF [TEXT]", "Answer a pending decision", 999}, {"follow REF [TEXT]", "Send a follow-up", 999}, {"push REF", "Push the verified change to its existing PR after checks and review", 1}, {"fix REF", "Start work from review findings", 1}, {"halt REF", "Fence and stop one issue", 1}, {"resume REF", "Resume eligible work", 1}, {"retry REF", "Retry failed work", 1}, {"close REF", "Archive a result or stopped task locally", 1}, {"merge REF", "Approve if needed and merge a reviewed PR", 1}, {"delete REF", "Cancel and remove an issue", 1}} {
 		name := strings.Fields(spec.use)[0]
 		n := 1
 		if name == "import" {
@@ -786,6 +786,8 @@ func rootCommand() *cobra.Command {
 		}
 		c := add(root, spec.use, spec.desc, n, spec.max, func(a []string) error { return write(name, a) })
 		switch name {
+		case "close":
+			c.Aliases = []string{"archive"}
 		case "review":
 			c.Short = "Queue private reviews from GitHub, a Slack message link or an issue"
 			c.Flags().BoolVar(&opt.preview, "preview", false, "check heads and dependencies without starting reviews")
