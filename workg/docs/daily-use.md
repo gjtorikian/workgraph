@@ -69,6 +69,7 @@ workg run --read-only --cwd . "Explain the build"
 - **One subscribed checkout** sends changes through the usual Pi Workgraph workflow, with its planning, review and check rules.
 - **Multiple workspaces** or `--read-only` give Pi only file inspection tools. To change code in several repositories, submit a task for each.
 - **A PR URL** pasted into New task or passed to `workg review` starts a private review. Workgraph fetches the diff and verifies the PR commit. A subscribed project or a unique [named checkout](#name-a-checkout-without-subscribing) gives Pi read-only tools. Other reviews use the patch alone. GitHub checks and approvals refresh separately, so **GitHub status pending** can appear after the review is ready.
+- **A Slack message link** with one GitHub PR opens the same private review. Use the link alone or type `review` before it. See [Status and Slack](#status-and-slack).
 
 Writable standalone runs have the work host's permissions, including shell access. A working directory does not sandbox the agent. Review inferred destinations before confirming them. In scripts, `--yes` confirms a single inference. Multiple matches always require selection.
 
@@ -243,12 +244,13 @@ Replace the quoted placeholders with actual URLs. These commands can start work 
 
 ```sh
 workg review "PR_URL"
+workg review "SLACK_MESSAGE_LINK"
 workg review this
 workg import demo "ISSUE_URL"
 workg add demo "Add a regression test"
 ```
 
-`review this` resolves the checkout's current branch and origin. **Review this** in Rex uses a focused Workgraph issue or a picker. Use **New task** for a free-form request or **New project issue** to choose a subscribed project yourself. For links use **Import**.
+`review this` resolves the checkout's current branch and origin. **Review this** in Rex uses a focused Workgraph issue or a picker. Use **New task** to review a pasted link or describe work. Use **New project issue** or **Import** to create work in a subscribed project.
 
 ```sh
 workg watch
@@ -271,7 +273,29 @@ On the host, run `workg status` to check active workers. If a response to a subm
 
 ## Status and Slack
 
-`workg status` and **Workgraph · Status** show projects, Inbox counts, Rex session state and the Slack adapter's last contact since the daemon started. An open session can have zero connected devices. The Slack timestamp records a successful Inbox read. It can't verify delivery to Slack.
+| Goal | In Rex | In the terminal | What enters Workgraph |
+| --- | --- | --- | --- |
+| Check which PR a message links to | **New task** → **Preview** → **Cancel** | `workg run --preview "review $link"` | No new task |
+| Review that PR privately | **New task** → **Queue private review** | `workg review "$link"` | A review of the GitHub PR at the displayed commit |
+| Start project work from a conversation | **Import** → choose the project → **Copy full thread and start work** | `workg import demo "$link"` | One issue with the parent and all replies, even from a reply link |
+
+**Paste a link from Slack.** Copy the link to the exact message or reply with the PR. In **Rex → Workgraph · New task**, paste it and tap **Preview**. Check the repository, PR number and commit. **Queue private review** starts work. **Cancel** leaves the Inbox unchanged. You can do this even in a channel the bot hasn't joined.
+
+```sh
+link='https://example.slack.com/archives/C0123/p1700000000000001'
+workg run --preview "review $link"
+workg review "$link"
+```
+
+Only the last command queues work. Pi's Slack MCP on the host reads the linked message under your Slack account. Workgraph looks for exactly one distinct GitHub PR URL, checks the current head on GitHub and uses the usual checkout rules. The review receives no Slack text or Slack tools. The lookup runs without a model. Explicit `--scratch`, `--cwd` and `--after` requests skip it.
+
+If Slack access fails, check [Pi on the work host](setup.md#optional-slack). For several PRs, a missing URL or an unverifiable reply, paste the exact GitHub PR URL instead. A failed lookup leaves the task unsubmitted. To replace an older scratch request, start a new review.
+
+**Import a thread for implementation.** In **Workgraph · Import**, choose a subscribed project and paste either the parent link or a reply link. Check that you want the entire conversation stored in the project and shared with its agents before confirming. Running `workg import PROJECT "$link"` starts work immediately. The host uses Pi to fetch the thread text and authors, including later pages. It stops if it cannot verify the complete thread. Attachments stay in Slack.
+
+The project keeps a snapshot. Later Slack replies won't update it. Importing a link to the same thread in that project returns the existing issue. Use a follow-up for new instructions. `--force` explicitly creates a duplicate.
+
+**Check the bot separately.** `workg status` and **Workgraph · Status** show projects, Inbox counts, Rex session state and the Slack bot's last contact since the daemon started. The bot timestamp records an Inbox read or heartbeat. **Slack links · Pi MCP on demand** means the host supports the lookup. Try a PR preview to check your personal Pi login.
 
 **React right in the channel.** Find an existing post or thread reply with one open GitHub PR link in a channel the app has joined. Add your review reaction to that exact message, even if a teammate or the GitHub app wrote it. You don't need to copy the link, DM the bot or @mention it. Check **Rex → Workgraph → Inbox** or `workg inbox`. The reaction handler stays silent in Slack.
 
@@ -296,10 +320,10 @@ If something looks wrong, run `workg doctor` to check the service and `workg rex
 ## Where to make changes
 
 - **pi-workgraph** owns how agents claim, plan, implement, verify and close work.
-- **workgraphd** owns host tasks, workspace selection, subscriptions, auto-start, imports, discovery, standalone PR reviews, merge rules, PR delivery, API and receipts.
+- **workgraphd** owns host tasks, workspace selection, subscriptions, auto-start, imports, discovery, Pi's Slack message lookup, standalone PR reviews, merge rules, PR delivery, API and receipts.
 - **workg** owns CLI commands, terminal layout, key bindings and the review input field.
 - **workgraph-rex** owns native palette actions, prompts and pickers.
-- **gjt-bot-ian** owns Slack messages, emoji, deduplication and schedules.
+- **gjt-bot-ian** owns Slack reactions, bot messages, notifications, deduplication and schedules.
 - **pi-workgraph-ui** is the former dashboard. Keep it stopped when the daemon owns the stores.
 
 For example, edit the merge prompt in `workg/review.go`. Change the required GitHub checks in `workgraphd/server/github.ts`. Put rules shared across clients in the service or the core extension.

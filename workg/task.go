@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,8 +20,16 @@ type taskChoice struct {
 }
 type taskPlans struct {
 	HostID  string       `json:"hostId"`
+	Via     string       `json:"via,omitempty"`
 	Choices []taskChoice `json:"choices"`
 }
+
+// Only a pasted Slack permalink can resolve to a different URL. Keep this
+// intent check in sync with workgraphd's slackReviewRequest. The host parses
+// the permalink, reads the exact message and verifies the PR through GitHub.
+var slackReviewText = regexp.MustCompile(`(?i)^(?:review(?:\s+this)?(?:\s+pr)?\s+)?https?://(?:[^\s/]*\.)?slack\.com(?:[/:?#]|$)`)
+var reviewURL = regexp.MustCompile(`^https://github\.com/[\w-]+/[\w.-]+/pull/[1-9]\d*$`)
+var reviewHead = regexp.MustCompile(`^[a-f0-9]{40}([a-f0-9]{24})?$`)
 
 func taskCommand() *cobra.Command {
 	var paths, after []string
@@ -107,22 +116,42 @@ func taskCommand() *cobra.Command {
 
 func resolveTask(req obj) (taskPlans, error) {
 	var plans taskPlans
+	description := strings.TrimSpace(val(req, "description"))
+	slack := req["scratch"] != true && req["paths"] == nil && req["after"] == nil && slackReviewText.MatchString(description)
+	if slack && !slices.Contains(cli.Meta.Capabilities, "slack-review-links") {
+		return plans, fail(4, "Update workgraphd for Slack links or paste the GitHub PR URL.")
+	}
 	if err := cli.Post(ctx, "/task-plans", req, &plans); err != nil {
 		return plans, err
 	}
 	if plans.HostID != cli.Meta.HostID || len(plans.Choices) == 0 {
 		return plans, fail(4, "No matching task plan on this host.")
 	}
-	description := val(req, "description")
+	if slack {
+		if plans.Via != "slack" || len(plans.Choices) != 1 {
+			return plans, fail(4, "Expected one private review from the linked Slack message.")
+		}
+		choice := &plans.Choices[0]
+		a := choice.Action
+		url, head := val(a, "url"), val(a, "headSha")
+		if a["kind"] != "review" || !reviewURL.MatchString(url) || !reviewHead.MatchString(head) || val(a, "projectId") == "" || a["instructions"] != nil {
+			return plans, fail(4, "Invalid Slack review target.")
+		}
+		choice.Location = inboxTitle(url) + " · " + head[:8] + " · via Slack"
+		return plans, nil
+	}
+	if plans.Via != "" {
+		return plans, fail(4, "Unexpected review source.")
+	}
 	for _, c := range plans.Choices {
 		switch c.Action["kind"] {
 		case "review":
 			url := val(c.Action, "url")
-			if url == "" || !strings.HasSuffix(strings.ToLower(strings.TrimSpace(description)), strings.ToLower(url)) || val(c.Action, "headSha") == "" {
+			if url == "" || !strings.HasSuffix(strings.ToLower(description), strings.ToLower(url)) || val(c.Action, "headSha") == "" {
 				return plans, fail(4, "Review target changed.")
 			}
 		case "run":
-			if c.Action["description"] != description {
+			if c.Action["description"] != req["description"] {
 				return plans, fail(4, "Task changed while resolving the workspace.")
 			}
 		default:

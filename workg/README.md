@@ -8,6 +8,10 @@ Manage work from a terminal or the Workgraph palette in Rex. Go 1.26 builds one 
 
 In Rex choose **Workgraph · New task** or press **n** in the Inbox. Describe the work, check the workspace and confirm. One-off tasks share the Inbox with project workflows.
 
+For a PR someone shared in Slack, paste `review` followed by the Slack message link into **New task**. Check the GitHub repository, PR number and commit, then choose **Queue private review**. The work host uses your [Pi Slack connection](docs/setup.md#optional-slack). The bot can be offline. In a shell, use `workg run --preview "review $link"` to check the target or `workg review "$link"` to queue it directly.
+
+To have Pi work on a whole Slack discussion, use **Import** or `workg import PROJECT "$link"`. This copies the parent and replies into a project issue and starts work. A private PR review only uses the PR URL from the linked message.
+
 For a frequently used checkout, run `workg workspaces add ~/Developer/platform --name "acme monorepo"`. Use `workg workspaces` to list names. A private PR review can read local source when a single named checkout matches the exact GitHub owner and repository. Naming a checkout adds no subscription or repository polling. See the [daily guide](docs/daily-use.md#name-a-checkout-without-subscribing).
 
 ```sh

@@ -451,6 +451,13 @@ func reviewTarget(s client.Snapshot, ref string, again bool) (obj, error) {
 	if ref == "this" && opt.ref != "" {
 		ref = opt.ref
 	}
+	if slackReviewText.MatchString(strings.TrimSpace(ref)) {
+		plans, err := resolveTask(obj{"hostId": cli.Meta.HostID, "description": strings.TrimSpace(ref)})
+		if err != nil {
+			return nil, err
+		}
+		return reviewAction(plans.Choices[0].Action, again)
+	}
 	if ref == "this" {
 		branch, e := exec.Command("git", "symbolic-ref", "--quiet", "--short", "HEAD").Output()
 		if e != nil {
@@ -491,6 +498,10 @@ func reviewTarget(s client.Snapshot, ref string, again bool) (obj, error) {
 			return nil, fail(4, "Issue changed while resolving PR")
 		}
 	}
+	return reviewAction(a, again)
+}
+
+func reviewAction(a obj, again bool) (obj, error) {
 	if again {
 		if a["target"] == nil {
 			return nil, fail(3, "No previous review")
@@ -534,6 +545,11 @@ func write(name string, args []string) error {
 				return e
 			}
 		case "import":
+			for _, link := range args[1:] {
+				if slackReviewText.MatchString(link) && !slices.Contains(cli.Meta.Capabilities, "slack-thread-imports") {
+					return fail(4, "Update workgraphd to import Slack threads through Pi.")
+				}
+			}
 			a["urls"] = args[1:]
 			if opt.force {
 				if !confirm("Create duplicates in " + p.Name + "?") {
@@ -708,9 +724,11 @@ func rootCommand() *cobra.Command {
 		c := add(root, spec.use, spec.desc, n, spec.max, func(a []string) error { return write(name, a) })
 		switch name {
 		case "review":
+			c.Short = "Queue a private PR review from GitHub, a Slack message link or an issue"
 			c.Flags().BoolVar(&opt.again, "again", false, "explicitly repeat")
 			c.Flags().StringVar(&opt.ref, "issue", "", "bind this to an issue")
 		case "import":
+			c.Short = "Import an issue, PR or full Slack thread. Slack imports start project work."
 			c.Flags().BoolVar(&opt.force, "force", false, "allow duplicate creation")
 			c.Flags().StringVar(&opt.instructions, "instructions", "", "instructions for new PRs")
 		case "answer":

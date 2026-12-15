@@ -189,6 +189,19 @@ The daemon keeps names and optional search roots in `workspaces.json` beside `pr
 
 ### Optional Slack
 
+**Pasted links in Rex or the CLI** use the work host's existing Pi login. This covers both private PR reviews and full thread imports. The Slack bot is independent. Configure Pi's global `slack` MCP server at `https://mcp.slack.com/mcp`, enable `slack_read_thread` and sign in as the account that can read the message. Use the same Pi agent directory and Pi installation as the daemon. No Slack token belongs in the Workgraph profile.
+
+```sh
+pi mcp list
+pi mcp login slack
+link='https://example.slack.com/archives/C0123/p1700000000000001'
+workg run --preview "review $link"
+```
+
+Use the login command only when needed. Replace `link` with a message permalink with a single open GitHub PR. A successful preview shows that PR and its current commit without queuing work. Reserve `workg import` for a discussion you want copied to a project and acted on. Workgraph uses the MCP modules shipped with Pi, tested with Pi 1.6.0 on macOS. If Pi changes its package layout, use a GitHub PR URL while updating the host.
+
+**Reactions and notifications** use the optional Slack bot. Skip this part if you only paste links.
+
 On the work host, follow the bot's [connection instructions](https://github.com/gjtorikian/gjt-bot-ian#connect-to-workgraphd). Run `npm ci` in that checkout. Configure the Slack app from its manifest, enable Socket Mode, subscribe to `reaction_added` and invite the bot to channels you want to use. Keep Slack tokens in a private `.env` (mode 600). Set `SLACK_ALLOWED_USERS` to your own member ID and `WORKG_PROFILE` to the absolute path to the host's `profile.json`. Set at least one trigger in that file. Use a Slack emoji name with or without colons.
 
 | Variable | Trigger |

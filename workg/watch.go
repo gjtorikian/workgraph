@@ -436,6 +436,9 @@ func (m *model) submit() tea.Cmd {
 		m.busy = true
 		if len(m.taskChoices) == 0 {
 			m.notice = "Finding workspace…"
+			if slackReviewText.MatchString(description) {
+				m.notice = "Finding PR in Slack…"
+			}
 			return func() tea.Msg {
 				p, err := resolveTask(obj{"hostId": cli.Meta.HostID, "description": description})
 				return planned{p, err}
@@ -679,6 +682,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.scroll = 0
 		m.taskChoices = v.plans.Choices
 		m.notice = "Check workspace before starting"
+		if len(m.taskChoices) == 1 && m.taskChoices[0].Action["kind"] == "review" {
+			m.notice = "Check PR before starting"
+		}
 	case sent:
 		if m.editing == "run" {
 			m.taskChoices = nil
@@ -1173,6 +1179,10 @@ func (m model) pane(w, h int) []string {
 				return l[start:min(len(l), start+h)]
 			}
 			choice := m.taskChoices[m.choice]
+			if choice.Action["kind"] == "review" {
+				l = wrap(choice.Label+"\n"+choice.Location, w)
+				break
+			}
 			l = wrap(fmt.Sprintf("Workspace %d/%d\n%s\n%s\n\n%s", m.choice+1, len(m.taskChoices), choice.Label, choice.Location, m.draft), w)
 			break
 		}

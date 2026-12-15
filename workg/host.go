@@ -282,9 +282,12 @@ func hostStatus() error {
 		fmt.Sprintf("%d projects · %d unavailable", len(s.Projects), stale),
 		fmt.Sprintf("%d running · %d paused", running, paused),
 		fmt.Sprintf("Inbox · %d items · %d need you", len(s.Issues), attention),
-		fmt.Sprintf("%d notices", len(s.Notices)), "Rex · " + rexState, "Slack · " + slack,
+		fmt.Sprintf("%d notices", len(s.Notices)), "Rex · " + rexState, "Slack bot · " + slack,
 	}
 	lines = append(lines, reactionStatus(cli.Meta.SlackReactions, cli.Meta.SlackLastSeen, time.Now())...)
+	if slices.Contains(cli.Meta.Capabilities, "slack-review-links") {
+		lines = append(lines, "Slack links · Pi MCP on demand")
+	}
 	return listResult(obj{
 		"hostId": s.HostID, "mode": mode, "projects": len(s.Projects),
 		"running": running, "paused": paused, "unavailable": stale,
