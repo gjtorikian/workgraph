@@ -2,8 +2,8 @@
 local actions, sent, picks, prompts = {}, {}, {}, {}
 local ctx={session_id="session:1",block_id="block:1"}
 local target={projectId="demo",issueId="i",version="v1"}
-local view={hostId="h",session=ctx.session_id,commandId="uuid",commands={"answer","create","follow-up","import","review"},
-  projects={{name="Demo",projectId="demo",stale=false}},
+local view={hostId="h",session=ctx.session_id,commandId="uuid",commands={"project-add","project-remove","answer","create","follow-up","import","review"},
+  projects={{name="Demo",projectId="demo",stale=false,coordinator="stopped",version="p1"}},
   issues={{target=target,title="Example",ref="demo/i",attention={decisionId="d1",summary="Continue?"},actions={"answer","follow-up","review"}}}}
 rex={
  action=function(a) actions[a.name]=a.run end,
@@ -17,9 +17,16 @@ rex={
   assert(not table.concat(argv," "):match("private"))
   local data=view
   if argv[5]=="submit" then table.insert(sent,opts.stdin);data={hostId="h",state="applied"}
+  elseif argv[5]=="status" then data={hostId="h",lines={"Inbox"}}
+  elseif argv[5]=="discover" then
+    assert(argv[6]=="--reviews" or argv[6]=="--assigned" or #argv==5)
+    data={hostId="h",items={
+      {kind="reviews",url="https://github.com/example/demo/pull/1",projectId="demo",project="Demo",title="Review"},
+      {kind="assigned",url="https://github.com/example/demo/issues/2",projectId="demo",project="Demo",title="Issue"},
+    }}
   elseif argv[6]=="details" then
     data={hostId="h",runs={{traceId="t",role="tester",state="failed"}},events={{kind="tool-end",tool="read",summary="Missing file"}}}
-  elseif argv[6]=="resolve" then data={hostId="h",action={kind="review",url="https://github.com/example/demo/pull/1",headSha="abc"}}
+  elseif argv[6]=="resolve" then data={hostId="h",action={kind="review",projectId="demo",url="https://github.com/example/demo/pull/1",headSha="abc"}}
   end
   return {ok=true,stdout=data}
  end,
@@ -41,6 +48,26 @@ picks={"1","send"};actions.workgraph_review(ctx)
 assert(sent[3].action.headSha=="abc")
 view.hostId="different"
 assert(not pcall(actions.workgraph_answer,ctx) and #sent==3)
+
+view.hostId="h"
+assert(actions.workgraph_status(ctx).lines[1]=="Inbox")
+assert(actions.workgraph_discover({session_id="other"}).skipped)
+assert(actions.workgraph_projects(ctx).skipped)
+picks={"add","cancel"};prompts={"~/private/repo"}
+assert(actions.workgraph_projects(ctx).skipped)
+picks={"1","cancel"};assert(actions.workgraph_projects(ctx).skipped)
+picks={"all","1","cancel"};assert(actions.workgraph_discover(ctx).skipped)
+assert(#sent==3)
+picks={"add","send"};prompts={"~/private/repo"}
+actions.workgraph_projects(ctx)
+assert(sent[4].action.kind=="project-add" and sent[4].action.path=="~/private/repo")
+picks={"1","send"};actions.workgraph_projects(ctx)
+assert(sent[5].action.kind=="project-remove" and sent[5].action.confirmed and sent[5].action.version=="p1")
+picks={"reviews","1","send"};actions.workgraph_discover(ctx)
+assert(sent[6].action.kind=="review" and sent[6].action.headSha=="abc")
+picks={"assigned","2","send"};actions.workgraph_discover(ctx)
+assert(sent[7].action.kind=="import" and sent[7].action.urls[1]=="https://github.com/example/demo/issues/2")
+assert(#sent==7)
 
 local rehearsal=actions.workgraph_rehearsal
 local binding={session=ctx.session_id,profile="/temporary",hostId="sample"}
