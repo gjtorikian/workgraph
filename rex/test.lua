@@ -2,6 +2,7 @@
 local actions, sent, picks, prompts = {}, {}, {}, {}
 local ctx={session_id="session:1",block_id="block:1"}
 local stale_delivery=false
+local named_url="https://github.com/example/platform/pull/17"
 local marked,opened=0,0
 local target={projectId="demo",issueId="i",version="v1"}
 local view={hostId="h",session=ctx.session_id,commandId="uuid",commands={"run","project-add","project-remove","answer","create","follow-up","import","review"},
@@ -24,7 +25,12 @@ rex={
     data={hostId="h",stat="1 file changed",action={kind="deliver",target=stale_delivery and {projectId="demo",issueId="i",version="another"} or target,confirmed=true,
       title="Change",baseBranch="main",repository="example/demo",branch="workgraph/change",tree="abc"}}
   elseif argv[5]=="run" then
-    assert(argv[6]=="--preview" and argv[7]=="-" and opts.stdin=="private")
+    assert(argv[6]=="--preview" and argv[7]=="-")
+    if opts.stdin==named_url then
+      return {ok=true,stdout={hostId="h",choices={{label="Private review · read-only named checkout",location=named_url,
+        action={kind="review",url=named_url,projectId="tasks",headSha="abc",workspaceVersion="workspace-1"}}}}}
+    end
+    assert(opts.stdin=="private")
     local choices={}
     for _,path in ipairs({"/a","/b"}) do
       table.insert(choices,{label="Pi in checkout",location=path,action={kind="run",description=opts.stdin,paths={path}}})
@@ -137,6 +143,13 @@ first.pullRequest.changed=true
 picks={"1","review-again"}
 assert(actions.workgraph_inspect(ctx).skipped and #sent==12)
 first.canSuggest=nil
+prompts={named_url};picks={"cancel"}
+assert(actions.workgraph_run(ctx).skipped and #sent==12)
+prompts={named_url};picks={"send"}
+assert(actions.workgraph_run(ctx).state=="applied" and #sent==13)
+local named=sent[13].action
+assert(named.kind=="review" and named.projectId=="tasks" and named.url==named_url)
+assert(named.workspaceVersion=="workspace-1" and named.headSha=="abc" and named.paths==nil)
 local rehearsal=actions.workgraph_rehearsal
 local binding={session=ctx.session_id,profile="/temporary",hostId="sample"}
 local answers=0
