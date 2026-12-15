@@ -96,6 +96,29 @@ func TestPlanAndRequestReaders(t *testing.T) {
 	}
 }
 
+func TestPlanReplyDispatch(t *testing.T) {
+	for _, text := range []string{"approve", "APPROVED!", "plan looks good, go for it", "yes"} {
+		m := plannedTask(t)
+		i := &m.s.Issues[0]
+		i.Attention = &client.Attention{Kind: "plan", Plan: "approved-id"}
+		i.Actions = []string{"approve-plan", "reject-plan"}
+		m.section = "issue"
+		if _, hint := m.prompt(); !strings.Contains(hint, "approve") {
+			t.Fatal(hint)
+		}
+		m.action("reject-plan")
+		m.draft = text
+		if cmd := m.submit(); cmd == nil || !strings.Contains(m.notice, "approve-plan") {
+			t.Fatalf("%q: %s", text, m.notice)
+		}
+	}
+	for _, text := range []string{"do not approve", "approve?", "please add tests", "approve if CI passes", "yes, except step 3"} {
+		if approvesPlan(text) {
+			t.Fatal(text)
+		}
+	}
+}
+
 func TestPlanApprovalAndOldPlans(t *testing.T) {
 	m := plannedTask(t)
 	i := m.s.Issues[0]

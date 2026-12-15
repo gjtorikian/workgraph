@@ -89,7 +89,7 @@ func (m model) prompt() (kind, placeholder string) {
 		case canSuggest(i):
 			return "suggest", "Ask Pi about this review…"
 		case supports(i, "reject-plan"):
-			return "reject-plan", "Suggest a plan change…"
+			return "reject-plan", "Type approve or suggest changes…"
 		case supports(i, "follow-up") && !supports(i, "review") && !supports(i, "review-again"):
 			if i.Attention != nil && i.Attention.Kind == "verified" {
 				return "follow-up", "Suggest changes or make a PR…"
@@ -208,7 +208,7 @@ func (m model) inputTitle() string {
 	case m.editing == "answer":
 		return "Answer"
 	case m.editing == "reject-plan":
-		return "Plan feedback"
+		return "Plan reply"
 	case m.editing == "run":
 		return "New task"
 	case supports(m.bound, "review") || supports(m.bound, "review-again"):

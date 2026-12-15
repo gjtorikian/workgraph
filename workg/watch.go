@@ -474,7 +474,16 @@ func (m *model) submit() tea.Cmd {
 		a["instructions"] = t
 	case "reject-plan":
 		a["planId"] = i.Attention.Plan
-		a["feedback"] = t
+		if approvesPlan(t) {
+			if !supports(i, "approve-plan") {
+				m.notice = "Plan unavailable · ask for a revised plan"
+				return nil
+			}
+			k = "approve-plan"
+			a["kind"] = k
+		} else {
+			a["feedback"] = t
+		}
 	case "review-again":
 		if m.feedback {
 			if mergeRequest(t) {
@@ -1237,7 +1246,7 @@ func (m model) pane(w, h int) []string {
 		case "follow-up":
 			question = "Send new instructions"
 		case "reject-plan":
-			question = "What must change?"
+			question = "Type approve to proceed, or describe what must change."
 		case "merge":
 			question = "Approve and merge " + m.bound.PR.URL + " " + m.bound.PR.Head + "? Type yes"
 		case "delete":

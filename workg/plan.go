@@ -8,6 +8,17 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
+// Tab opens the plan reply box. Only a full, unconditional approval is
+// equivalent to the separate Approve plan action.
+func approvesPlan(text string) bool {
+	value := strings.ToLower(strings.Join(strings.Fields(text), " "))
+	switch strings.TrimRight(value, ".!") {
+	case "approve", "approved", "approve plan", "approve the plan", "approve this plan", "yes", "lgtm", "go for it", "looks good", "looks good, go for it", "plan looks good", "plan looks good, go for it":
+		return true
+	}
+	return false
+}
+
 // Pi saves a structured plan alongside execution metadata. Decode only the
 // fields a person needs to read. The wire record and plan ID stay untouched.
 type savedPlan struct {
