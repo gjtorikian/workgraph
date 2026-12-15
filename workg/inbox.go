@@ -107,6 +107,11 @@ func (m model) menu(i client.Issue, selected, more bool) []string {
 		return []string{"retry connection"}
 	}
 	var out []string
+	if !more && !m.review {
+		for _, n := range reconcileChoices(m.s) {
+			out = append(out, "reconcile "+val(n, "noticeId"))
+		}
+	}
 	if more || !selected {
 		if m.canRun() {
 			out = append(out, "new")
@@ -150,6 +155,12 @@ func (m model) menu(i client.Issue, selected, more bool) []string {
 	return append(out, "more")
 }
 func (m model) menuName(k string) string {
+	if id, ok := strings.CutPrefix(k, "reconcile "); ok {
+		if n, err := reconcileSelection(m.s, id); err == nil {
+			return "Reconcile · " + flat(val(n, "summary"))
+		}
+		return "Notice resolved"
+	}
 	if k == "toggle archive" && m.archive {
 		return "Hide archive"
 	}

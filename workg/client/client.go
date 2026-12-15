@@ -397,6 +397,12 @@ func (c *Client) Send(ctx context.Context, envelope Object) (Object, error) {
 	if e != nil {
 		var f *Failure
 		if errors.As(e, &f) && f.Exit == 5 {
+			// A confirmed rejection (for example, GitHub read unavailable)
+			// includes its own actionable error. Only a lost reply needs recovery.
+			if r, ok := f.Problem["receipt"].(Object); ok && r["state"] == "rejected" && r["hostId"] == c.Meta.HostID && r["commandId"] == id {
+				os.Remove(pending)
+				return nil, e
+			}
 			return nil, Fail(6, "Response uncertain. Run workg command "+id)
 		}
 		if errors.As(e, &f) && f.Exit != 6 {

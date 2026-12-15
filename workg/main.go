@@ -415,6 +415,9 @@ func receiptStatus(state string) error {
 }
 func receipt(r obj) error {
 	lines := []string{val(r, "state") + "  " + val(r, "commandId"), val(r, "summary")}
+	if evidence := val(r, "resolution"); evidence != "" {
+		lines = append(lines, "Reconciled · "+safe(evidence))
+	}
 	if results, ok := r["results"].([]any); ok {
 		for _, item := range results {
 			if row, ok := item.(obj); ok {
@@ -755,6 +758,7 @@ func rootCommand() *cobra.Command {
 			}
 		}
 	}
+	add(root, "reconcile [UUID]", "Check a merge on GitHub and record its outcome without retrying", 0, 1, reconcileCommand)
 	add(root, "command UUID", "Recover a submission", 1, 1, func(a []string) error {
 		r, e := cli.Command(ctx, a[0])
 		if e != nil {

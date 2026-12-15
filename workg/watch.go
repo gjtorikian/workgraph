@@ -56,7 +56,11 @@ func inbox(s client.Snapshot) string {
 		l = append(l, "", "Inbox clear")
 	}
 	for _, n := range s.Notices {
-		l = append(l, "  ! "+s.Name(val(n, "projectId"))+"  "+val(n, "summary"))
+		if n["kind"] == "uncertain-effect" && n["canReconcile"] == true {
+			l = append(l, "  ! "+flat(val(n, "summary")), "    workg reconcile "+val(n, "noticeId"))
+		} else {
+			l = append(l, "  ! "+noticeText(s, n))
+		}
 	}
 	return strings.Join(l, "\n")
 }
@@ -522,8 +526,7 @@ func (m *model) submit() tea.Cmd {
 			}
 			a = resolved
 		}
-		r, e := cli.Send(ctx, envelope(a))
-		return sent{r, e}
+		return sendReview(a)()
 	}
 }
 func typed(t string, k tea.KeyMsg) string {
@@ -696,6 +699,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if v.err != nil {
 			m.notice = v.err.Error()
+			var failure *client.Failure
+			if m.editing == "merge" || m.editing == "deliver" || (errors.As(v.err, &failure) && failure.Exit == 6) {
+				// Never leave "yes" armed after a partial or uncertain write.
+				m.editing, m.draft, m.section = "", "", "issue"
+				m.feedback = false
+				m.refreshNow()
+			}
 			return m, nil
 		}
 		if m.review {
@@ -824,6 +834,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.notice = ""
 		if key == "q" {
 			return m, tea.Quit
+		}
+		if key == "R" && !v.Paste && !m.offline && !m.review && (m.section == "inbox" || m.section == "notices") {
+			return m.startReconcile("")
 		}
 		if !v.Paste && m.backgroundKey(key) {
 			return m, nil
@@ -1004,6 +1017,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "palette":
 			m.choice = max(0, min(len(m.actions)-1, m.choice+step))
 			if enter {
+				if id, yes := strings.CutPrefix(m.actions[m.choice], "reconcile "); yes {
+					return m.startReconcile(id)
+				}
 				switch k := m.actions[m.choice]; k {
 				case "more":
 					m.moreOptions = true
@@ -1115,11 +1131,33 @@ func (m model) list(w, h int) []string {
 	if len(m.s.Notices) > 0 {
 		out = append(out, "", accent.Render("Host notices"))
 		for _, n := range m.s.Notices {
-			out = append(out, wrap("! "+m.s.Name(val(n, "projectId"))+" · "+val(n, "summary"), w)...)
+			out = append(out, wrap("! "+noticeText(m.s, n), w)...)
 		}
 	}
 	return window(out, selected, h)
 }
+func (m model) startReconcile(id string) (tea.Model, tea.Cmd) {
+	if id == "" && len(reconcileChoices(m.s)) > 1 {
+		m.returnTo = m.section
+		m.section = "palette"
+		m.moreOptions = false
+		m.choice = 0
+		m.actions = nil
+		for _, n := range reconcileChoices(m.s) {
+			m.actions = append(m.actions, "reconcile "+val(n, "noticeId"))
+		}
+		return m, nil
+	}
+	row, err := reconcileSelection(m.s, id)
+	if err != nil {
+		m.notice = err.Error()
+		return m, nil
+	}
+	m.busy = true
+	m.notice = "Checking GitHub…"
+	return m, func() tea.Msg { r, e := reconcile(val(row, "noticeId")); return sent{r, e} }
+}
+
 func (m model) pane(w, h int) []string {
 	var l []string
 	idx := -1
@@ -1139,7 +1177,7 @@ func (m model) pane(w, h int) []string {
 	switch m.section {
 	case "notices":
 		for _, n := range m.s.Notices {
-			l = append(l, wrap(m.s.Name(val(n, "projectId"))+" · "+val(n, "summary"), w)...)
+			l = append(l, wrap(noticeText(m.s, n), w)...)
 		}
 		for _, p := range m.s.Projects {
 			l = append(l, flat(p.Name+"  "+projectState(p)))
@@ -1393,6 +1431,14 @@ func (m model) View() string {
 			hints = "↑↓ scroll  Esc back"
 		}
 	}
+	if !m.review && !m.filter && (m.section == "inbox" || m.section == "notices") {
+		if notices := reconcileChoices(m.s); len(notices) > 0 {
+			hints = "R reconcile  " + hints
+			if m.notice == "" {
+				status = "! " + flat(val(notices[0], "summary"))
+			}
+		}
+	}
 	if m.section == "inbox" && m.archive {
 		status = "ARCHIVE · " + status
 	}
@@ -1438,6 +1484,14 @@ func (m model) View() string {
 	} else {
 		field = nil
 	}
+	statusLines := []string{flat(status)}
+	if m.notice != "" && status == m.notice && body > 5 {
+		wrapped := wrap(flat(status), w)
+		if len(wrapped) > 1 {
+			statusLines = wrapped[:min(len(wrapped), body-3, 6)]
+			body -= len(statusLines) - 1
+		}
+	}
 	var lines []string
 	if m.section == "report" {
 		all, refs := m.reportLines(w)
@@ -1475,7 +1529,10 @@ func (m model) View() string {
 	out := []string{accent.Render(title), strings.Repeat("─", w)}
 	out = append(out, lines[:body]...)
 	out = append(out, field...)
-	out = append(out, highlight.Render(flat(status)), dim.Render(hints))
+	for _, line := range statusLines {
+		out = append(out, highlight.Render(line))
+	}
+	out = append(out, dim.Render(hints))
 	for n, x := range out {
 		out[n] = clipped(x, w)
 	}
