@@ -12,12 +12,59 @@ One computer owns the checkouts, stores and running work. In this setup it's the
 
 ```sh
 workg status
-workg projects
+workg subscriptions
 workg discover
 workg inbox
 ```
 
 **Opening Workgraph** creates or reuses a Rex session. Run `workg rex open` on the host or choose **Workgraph · Inbox** from the palette. Closing the window leaves the daemon running. Open the palette with ⇧⌘P on Mac or from the session on iPhone.
+
+## Start a task anywhere
+
+In Rex, choose **Workgraph · New task** or press **n** in the Inbox. Describe the task. Check the proposed workspace and whether Pi can edit files. Pick a checkout if several match. Confirm to start, or cancel to leave the task unsubmitted. In the terminal use **←** and **→** for choices and **Esc** to edit the draft.
+
+```sh
+workg run "Draft a blog post about SQLite"
+workg run "Fix the flaky test in demo"
+workg run --preview "Compare demo and demo-js"
+```
+
+A preview can use your configured Pi model to identify repository names. The host looks them up locally. Only the text of your request goes into that model prompt. Your checkout inventory stays local. An unknown workspace name stops the request. A preview starts no work. Both inference and execution may incur model charges.
+
+**For an exact destination**, use the following forms. They skip inference and begin immediately. Use `--preview` first to see the destination without starting.
+
+```sh
+workg run --scratch "Write a launch checklist"
+workg run --cwd . "Fix the flaky test"
+workg run --cwd ../api --cwd ../web "Compare login flows"
+workg run --read-only --cwd . "Explain the build"
+```
+
+- **Scratch** creates a private directory under the host's state directory. It survives for follow-ups. Use `workg show REF` to find it.
+- **One unsubscribed checkout** runs Pi directly in that directory. It can edit your working files. Use a trusted checkout. This is a single agent run without the project's coordinated verification gates.
+- **One subscribed checkout** sends changes through the usual Pi Workgraph workflow, with its planning, review and check rules.
+- **Multiple workspaces** or `--read-only` give Pi only file inspection tools. To change code in several repositories, submit a task for each.
+- **A PR URL** pasted into New task or passed to `workg review` starts a private review. Outside subscriptions it reviews only the pinned patch, up to 100 KB, with no tools. Use the dedicated review session below for checkout context and merge controls.
+
+Writable standalone runs have the work host's permissions, including shell access. A working directory does not sandbox the agent. Review inferred destinations before confirming them. In scripts, `--yes` confirms a single inference. Multiple matches always require selection.
+
+## Follow a task
+
+Standalone tasks appear alongside project issues. Copy a task reference from the Inbox and substitute it below.
+
+```sh
+workg show tasks/t-123
+workg runs tasks/t-123
+workg tools tasks/t-123
+workg follow tasks/t-123 "Add an example"
+workg answer tasks/t-123
+workg run --scratch --after tasks/t-123 "Summarize the result"
+workg close tasks/t-123
+```
+
+Results stay in the Inbox until you close them. **Enter** opens the result and earlier requests. Press **f** to follow up or **a** to answer a question. Use `workg halt REF` to stop an attempt and `workg resume REF` to run it again. Inspect changes before resuming. A daemon restart marks an active attempt interrupted. Queued work survives.
+
+Use `--after` with a standalone task ID to wait for its result. Repeat the flag to combine prerequisites. A task waiting for a decision must receive an answer first. History is stored on the host. Closed tasks are visible with **h** or `workg inbox --all`.
 
 ## Reading on a phone
 
@@ -34,19 +81,19 @@ The filter matches project, group or GitHub repository. Use a unique project nam
 
 **Idle** means no coordinator is running. This is normal for an empty project. **Paused** means someone stopped automatic coordinator starts. Use `workg coordinator start demo` to launch again. **Unavailable** means the host couldn't read the store. Check the checkout and `workg inbox` for notices.
 
-## Add or remove a repository
+## Subscribe to a repository
 
-Use **Workgraph · Projects** in Rex, or run these commands in the shell. Replace `demo` with your checkout name.
+Subscribe for ongoing monitoring, discovery and automatic coordination. A one-off task needs no subscription. Use **Workgraph · Subscriptions** in Rex, or run these commands in the shell. Replace `demo` with your checkout name.
 
 ```sh
 cd ~/Developer/demo
-workg projects add .
-workg projects -f demo
+workg subscribe .
+workg subscriptions -f demo
 ```
 
 Register only trusted checkouts. Use the Git root on the host. The Rex prompt accepts an absolute path or `~/Developer/demo`. Registration starts watching the local store immediately. Existing eligible work can start. GitHub backlog stays on GitHub.
 
-To stop watching, run `workg projects remove demo` and confirm. The project must be idle with no outstanding work or reviews. Removal forgets the project's check override and keeps the checkout, SQLite store and issue history. Automation can pass `--yes` to confirm. Other projects stay online.
+The older commands `workg projects`, `workg projects add .` and `workg projects remove demo` still work. To stop watching, run `workg unsubscribe demo` and confirm. The project must be idle with no outstanding work or reviews. Removal forgets the project's check override and keeps the checkout, SQLite store and issue history. Automation can pass `--yes` to confirm. Other projects stay online.
 
 ## Find work on GitHub
 
@@ -74,7 +121,7 @@ workg import demo "ISSUE_URL"
 workg add demo "Add a regression test"
 ```
 
-`review this` resolves the checkout's current branch and origin. **Review this** in Rex uses a focused Workgraph issue or a picker. For new work from text use **New work**. For links use **Import**.
+`review this` resolves the checkout's current branch and origin. **Review this** in Rex uses a focused Workgraph issue or a picker. Use **New task** for a free-form request or **New project issue** to choose a subscribed project yourself. For links use **Import**.
 
 ```sh
 workg watch
@@ -100,7 +147,7 @@ If something looks wrong, run `workg doctor` to check the service and `workg rex
 ## Where to make changes
 
 - **pi-workgraph** owns how agents claim, plan, implement, verify and close work.
-- **workgraphd** owns registration, auto-start, imports, discovery, standalone PR reviews, merge rules, API and receipts.
+- **workgraphd** owns host tasks, workspace selection, subscriptions, auto-start, imports, discovery, standalone PR reviews, merge rules, API and receipts.
 - **workg** owns CLI commands, terminal layout, key bindings and the review input field.
 - **workgraph-rex** owns native palette actions, prompts and pickers.
 - **gjt-bot-ian** owns Slack messages, emoji, deduplication and schedules.

@@ -96,8 +96,27 @@ func input(args []string, prompt string) (string, error) {
 func (d detail) text() string {
 	i := d.Issue
 	lines := []string{i.Target.Ref() + "  ·  " + i.Label(), i.Title, "Version " + i.Target.Version}
+	if i.Task != nil {
+		lines = []string{i.Target.Ref() + "  ·  " + i.Label(), d.Workspace}
+		if len(i.Task.After) > 0 {
+			lines = append(lines, "After "+strings.Join(i.Task.After, ", "))
+		}
+		if d.Result != "" {
+			lines = append(lines, "", d.Result)
+		}
+		for n := len(d.Turns) - 1; n >= 0; n-- {
+			if n < len(d.Turns)-1 {
+				lines = append(lines, "", val(d.Turns[n], "output"))
+			}
+			lines = append(lines, "", "Request  "+val(d.Turns[n], "input"))
+		}
+		d.Description = ""
+		d.Timeline = nil
+	}
 	if a := i.Attention; a != nil {
-		lines = append(lines, "", a.Summary)
+		if d.Result == "" {
+			lines = append(lines, "", a.Summary)
+		}
 		if a.Decision != "" {
 			lines = append(lines, "Decision "+a.Decision)
 		}
@@ -126,6 +145,9 @@ func (d detail) text() string {
 }
 
 type detail struct {
+	Result      string       `json:"result,omitempty"`
+	Workspace   string       `json:"workspace,omitempty"`
+	Turns       []obj        `json:"turns,omitempty"`
 	Issue       client.Issue `json:"issue"`
 	Description string       `json:"description,omitempty"`
 	Acceptance  string       `json:"acceptanceCriteria,omitempty"`
@@ -653,6 +675,7 @@ func rootCommand() *cobra.Command {
 		if e != nil || json.Unmarshal(b, &in) != nil {
 			return fail(2, "Expected one JSON command")
 		}
+		normalizeTaskEnvelope(in)
 		return send(in)
 	})
 	add(root, "ask [TEXT]", "Ask Pi for an explanation or proposed operation", 0, 999, func(a []string) error {

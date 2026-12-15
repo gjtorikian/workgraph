@@ -19,7 +19,7 @@ var dailyGuide string
 func registerHostCommands(root *cobra.Command) {
 	var ids, reviews, assigned bool
 	var filter, query string
-	projects := &cobra.Command{Use: "projects", Short: "List or manage registered checkouts", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error {
+	projects := &cobra.Command{Use: "subscriptions", Aliases: []string{"projects"}, Short: "List or manage registered checkouts", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error {
 		s, e := cli.Work(ctx, false)
 		if e != nil {
 			return e
@@ -29,13 +29,14 @@ func registerHostCommands(root *cobra.Command) {
 	}}
 	projects.Flags().BoolVar(&ids, "ids", false, "show full project IDs")
 	projects.Flags().StringVarP(&filter, "filter", "f", "", "match a name, group or GitHub repository")
-	projects.AddCommand(&cobra.Command{Use: "add PATH", Short: "Register a trusted Git checkout on this host", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, a []string) error {
+	subscribe := func(_ *cobra.Command, a []string) error {
 		path, e := filepath.Abs(a[0])
 		if e != nil || a[0] == "" {
 			return fail(2, "Expected a checkout path")
 		}
 		return send(envelope(obj{"kind": "project-add", "path": path}))
-	}}, &cobra.Command{Use: "remove PROJECT", Short: "Unregister a project and keep the checkout and store", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, a []string) error {
+	}
+	unsubscribe := func(_ *cobra.Command, a []string) error {
 		s, e := cli.Work(ctx, false)
 		if e != nil {
 			return e
@@ -48,7 +49,15 @@ func registerHostCommands(root *cobra.Command) {
 			return fail(2, "Removal cancelled. For scripts confirm with --yes.")
 		}
 		return send(envelope(obj{"kind": "project-remove", "projectId": p.ID, "version": p.Version, "confirmed": true}))
-	}})
+	}
+	addCmd := func(use string) *cobra.Command {
+		return &cobra.Command{Use: use, Short: "Watch a trusted Git checkout", Args: cobra.ExactArgs(1), RunE: subscribe}
+	}
+	removeCmd := func(use string) *cobra.Command {
+		return &cobra.Command{Use: use, Short: "Stop watching a project and keep its checkout and history", Args: cobra.ExactArgs(1), RunE: unsubscribe}
+	}
+	projects.AddCommand(addCmd("add PATH"), removeCmd("remove PROJECT"))
+	root.AddCommand(taskCommand(), addCmd("subscribe PATH"), removeCmd("unsubscribe PROJECT"))
 	discover := &cobra.Command{Use: "discover", Short: "Find GitHub requests in registered projects without starting work", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error {
 		kind := "all"
 		if reviews != assigned {

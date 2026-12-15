@@ -6,6 +6,19 @@ Manage work from a terminal or the Workgraph palette in Rex. Go 1.26 builds one 
 
 ## Start here
 
+In Rex choose **Workgraph · New task** or press **n** in the Inbox. Describe the work, check the workspace and confirm. One-off tasks share the Inbox with project workflows.
+
+```sh
+workg run "Write a launch checklist"
+workg run --preview "Find the flaky tests in demo"
+workg run --cwd . "Fix the failing tests"
+workg run --scratch "Draft a proposal"
+workg subscriptions
+```
+
+`--cwd` and `--scratch` start directly. Standalone Pi runs can edit files and use the host shell. Use `--read-only` for file inspection. Subscribe to a trusted checkout with `workg subscribe .` for ongoing monitoring and coordinated project workflows. Use `workg unsubscribe NAME` to stop watching. The original `projects` commands still work.
+
+
 ```sh
 go build -trimpath -o workg .
 ./workg demo

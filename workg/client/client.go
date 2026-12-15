@@ -71,7 +71,14 @@ type PR struct {
 	Head  string `json:"headSha,omitempty"`
 	State string `json:"state"`
 }
+type Task struct {
+	State string   `json:"state"`
+	Mode  string   `json:"mode"`
+	Paths []string `json:"paths"`
+	After []string `json:"after"`
+}
 type Issue struct {
+	Task        *Task      `json:"task,omitempty"`
 	Target      Target     `json:"target"`
 	Title       string     `json:"title"`
 	Status      string     `json:"status"`
@@ -260,6 +267,15 @@ func (c *Client) headers() http.Header {
 }
 func (c *Client) Get(ctx context.Context, path string, dest any) error {
 	return c.request(ctx, path, nil, dest)
+}
+
+// Post performs an authenticated read with a structured request body.
+func (c *Client) Post(ctx context.Context, path string, data Object, dest any) error {
+	b, e := json.Marshal(data)
+	if e != nil {
+		return e
+	}
+	return c.request(ctx, path, b, dest)
 }
 func (c *Client) request(ctx context.Context, path string, body []byte, dest any) error {
 	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)

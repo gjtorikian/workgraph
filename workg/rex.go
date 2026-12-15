@@ -19,7 +19,7 @@ import (
 //go:embed assets/workgraph.lua
 var lua string
 
-const pin = "43dc5fa194ea01be22158bfa769e9e579a6f38859d86c374c3d4ff2fb34c22c4"
+const pin = "7b76de604123227a766282429b87a42d1d0ac3540f43f054948940b446563f3c"
 const begin = "-- >>> workg managed >>>"
 const end = "-- <<< workg managed <<<"
 

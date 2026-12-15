@@ -176,11 +176,16 @@ type replay struct {
 	p     page
 	err   error
 }
+type planned struct {
+	plans taskPlans
+	err   error
+}
 type sent struct {
 	r   obj
 	err error
 }
 type model struct {
+	taskChoices                                                                []taskChoice
 	review                                                                     bool
 	editor                                                                     reviewEditor
 	mergeResult                                                                string
@@ -340,6 +345,24 @@ func (m *model) submit() tea.Cmd {
 		m.refreshNow()
 		return nil
 	}
+	if m.editing == "run" {
+		description := strings.TrimSpace(m.draft)
+		if description == "" {
+			m.notice = "Describe a task first"
+			return nil
+		}
+		m.busy = true
+		if len(m.taskChoices) == 0 {
+			m.notice = "Finding workspace…"
+			return func() tea.Msg {
+				p, err := resolveTask(obj{"hostId": cli.Meta.HostID, "description": description})
+				return planned{p, err}
+			}
+		}
+		action := m.taskChoices[m.choice].Action
+		m.notice = "Submitting task…"
+		return func() tea.Msg { r, err := cli.Send(ctx, envelope(action)); return sent{r, err} }
+	}
 	if !ok || i.Target != m.bound.Target || !slices.Contains(i.Actions, m.editing) {
 		m.notice = "Target changed · Esc to review again"
 		return nil
@@ -424,7 +447,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.s = v.s
 			if wasOffline && !m.busy {
 				m.notice = ""
-				if m.section == "compose" {
+				if m.section == "compose" && m.editing != "run" {
 					i, ok := m.current()
 					if !ok || i.Target != m.bound.Target || !slices.Contains(i.Actions, m.editing) {
 						m.notice = "Target changed · Esc to review again"
@@ -487,7 +510,20 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.tail {
 			m.event = max(0, len(m.history)-1)
 		}
+	case planned:
+		m.busy = false
+		if v.err != nil {
+			m.notice = v.err.Error()
+			return m, nil
+		}
+		m.choice = 0
+		m.scroll = 0
+		m.taskChoices = v.plans.Choices
+		m.notice = "Check workspace before starting"
 	case sent:
+		if m.editing == "run" {
+			m.taskChoices = nil
+		}
 		m.busy = false
 		if m.editor.confirm != nil {
 			m.finishMerge(v)
@@ -558,6 +594,27 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if m.section == "compose" {
+			if m.editing == "run" && len(m.taskChoices) > 0 {
+				switch key {
+				case "enter":
+					cmd = m.submit()
+				case "esc":
+					m.taskChoices = nil
+					m.notice = ""
+					m.scroll = 0
+				case "left", "k":
+					m.choice = max(0, m.choice-1)
+					m.scroll = 0
+				case "right", "j":
+					m.choice = min(len(m.taskChoices)-1, m.choice+1)
+					m.scroll = 0
+				case "down":
+					m.scroll++
+				case "up":
+					m.scroll = max(0, m.scroll-1)
+				}
+				return m, cmd
+			}
 			switch key {
 			case "esc":
 				m.section = m.returnTo
@@ -643,6 +700,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		enter := key == "enter" || key == "right"
 		switch m.section {
 		case "inbox":
+			if key == "n" && m.canRun() {
+				m.editing = "run"
+				m.draft = ""
+				m.taskChoices = nil
+				m.returnTo = "inbox"
+				m.section = "compose"
+				m.scroll = 0
+				break
+			}
 			if key == "h" {
 				m.archive = !m.archive
 				m.selected = ""
@@ -833,6 +899,16 @@ func (m model) pane(w, h int) []string {
 			}
 		}
 	case "compose":
+		if m.editing == "run" {
+			if len(m.taskChoices) == 0 {
+				l = wrap("New task\nWhat should Pi do?\n\n> "+m.draft+"▏", w)
+				start := max(0, len(l)-h-m.scroll)
+				return l[start:min(len(l), start+h)]
+			}
+			choice := m.taskChoices[m.choice]
+			l = wrap(fmt.Sprintf("Workspace %d/%d\n%s\n%s\n\n%s", m.choice+1, len(m.taskChoices), choice.Label, choice.Location, m.draft), w)
+			break
+		}
 		question := "Type yes to confirm " + m.editing
 		switch m.editing {
 		case "answer":
@@ -886,6 +962,9 @@ func (m model) pane(w, h int) []string {
 	start := min(m.scroll, max(0, len(l)-h))
 	return l[start:min(len(l), start+h)]
 }
+func (m model) canRun() bool {
+	return !m.s.Demo && !m.review && cli != nil && slices.Contains(cli.Meta.Commands, "run")
+}
 func (m model) View() string {
 	w, h := max(m.w, 8), max(m.h, 5)
 	if m.review && m.section == "issue" {
@@ -916,11 +995,23 @@ func (m model) View() string {
 		status = "Search / " + m.query + "▏"
 	}
 	hints := "↑↓ move  ↵ open  ? actions  q quit"
+	if m.canRun() {
+		hints = "n new task  ↵ open  ? actions  q quit"
+	}
 	if m.section != "inbox" {
 		hints = "↵ open  a answer  ? actions  Esc back"
 	}
 	if m.section == "compose" {
 		hints = "↵ send  ↑↓ scroll  Esc cancel"
+		if m.editing == "run" {
+			hints = "↵ preview  Esc cancel"
+			if len(m.taskChoices) > 0 {
+				hints = "↵ start  ↑↓ scroll  Esc edit"
+			}
+			if len(m.taskChoices) > 1 {
+				hints = "←→ choose  ↵ start  Esc edit"
+			}
+		}
 	}
 	if m.section == "palette" {
 		hints = "↵ choose  Esc cancel"
