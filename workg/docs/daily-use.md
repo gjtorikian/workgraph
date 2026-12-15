@@ -121,7 +121,23 @@ The issue keeps the source ID so a repeated import can find the existing record.
 
 Closing a verified result keeps it local. Deleting a project issue loses its comments and duplicate-import protection. It leaves any separate Git worktrees on disk. If space is the concern, inspect those checkouts separately. They may contain the only copy of an unpublished change.
 
+## Answer a question in Rex
+
+Select the task in **Inbox** with **↑↓**. Press **a** to answer it directly, or **Enter** to read the whole task first. The detail pane shows the question and the available keys at the top.
+
+| To do this | Press |
+| --- | --- |
+| Read a long answer, question or review | **↑↓** for a line, **Page Up** or **Page Down** for a page, **Home** or **End** to jump |
+| Type an answer in the open task | **Tab** or **a** |
+| Send the typed answer | **Enter**. Use **Ctrl-J** for a new line or **Esc** to cancel. |
+| Inspect recorded tool calls | **Enter** on the open task, then **Enter** on a run and again on an event |
+| Go back one level | **Esc** |
+
+The number at the top of a long task, for example `1–17/44`, means you're seeing lines 1 through 17 of 44. The Inbox only shows a preview. In the Inbox **Tab** starts a new task.
+
 ## Reading on a phone
+
+The Inbox detail pane renders Markdown in results, questions, plans and reviews. Press **Enter** to open the selected item, then **↑↓** to scroll. Code blocks keep their indentation. File paths, diffs, tool output and text you type stay literal. Use `workg show REF --json` for the original text.
 
 Long lists open a page at a time. Press **Return** or **Space** for more, **b** to go back, **j** or **k** for one line and **q** to quit. Return at the end closes the list. Short results stay in terminal history. Use `--plain` for scrollback or `--json` for scripts. Piped output never opens a pager.
 

@@ -202,7 +202,7 @@ type diffPreview struct {
 }
 type model struct {
 	report                                                                     report
-	draftCursor, reportPos                                                     int
+	draftCursor, reportPos, issuePos                                           int
 	feedback, fromReport, moreOptions                                          bool
 	delivery                                                                   deliveryPlan
 	diff                                                                       localDiff
@@ -231,8 +231,16 @@ func (m model) rows() []client.Issue {
 		if m.attention && i.Attention == nil || !m.archive && i.State == "done" && i.Attention == nil {
 			continue
 		}
-		if m.query != "" && !strings.Contains(strings.ToLower(i.Title+" "+i.Target.Ref()+" "+m.s.Name(i.Target.ProjectID)+" "+i.Label()), strings.ToLower(m.query)) {
-			continue
+		if m.query != "" {
+			terms := i.Title + " " + inboxTitle(i.Title) + " " + i.Target.Ref() + " " + m.s.Name(i.Target.ProjectID) + " " + i.Label()
+			if i.PR != nil {
+				// The compact reference in a Slack alert should work verbatim.
+				label := prLabel(i.PR)
+				terms += " " + label + " Review " + strings.Replace(label, " #", "#", 1)
+			}
+			if !strings.Contains(strings.ToLower(terms), strings.ToLower(m.query)) {
+				continue
+			}
 		}
 		rows = append(rows, i)
 	}
@@ -375,8 +383,13 @@ func (m *model) action(kind string) tea.Cmd {
 	m.editing = kind
 	m.draft = ""
 	m.draftCursor = 0
+	if m.section != "issue" {
+		m.scroll = 0
+	}
 	m.section = "compose"
-	m.scroll = 0
+	if !m.inline() {
+		m.scroll = 0
+	}
 	return nil
 }
 func (m *model) submit() tea.Cmd {
@@ -737,6 +750,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.selectFirst()
 			return m, nil
 		}
+		if !v.Paste && m.scrollReading(key) {
+			return m, nil
+		}
 		if m.section == "compose" {
 			if m.editing == "run" && len(m.taskChoices) > 0 {
 				switch key {
@@ -762,6 +778,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			switch key {
 			case "esc":
 				m.section = m.returnTo
+				if m.section == "inbox" {
+					m.scroll = 0
+				}
 				m.draft = ""
 				m.editing = ""
 				m.feedback = false
@@ -814,6 +833,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.section = "inbox"
 			case "attempts":
 				m.section = "issue"
+				m.scroll = m.issuePos
 			case "events":
 				m.section = "attempts"
 			case "tool":
@@ -931,6 +951,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "issue":
 			m.scroll = max(0, m.scroll+step)
 			if enter && len(m.detail.Executions) > 0 {
+				m.issuePos = m.scroll
 				m.section = "attempts"
 				m.attempt = 0
 				m.scroll = 0
@@ -1030,17 +1051,24 @@ func (m model) list(w, h int) []string {
 			out = append(out, accent.Render(fmt.Sprintf("%s · %d", name, counts[name])))
 			last = name
 		}
-		title := flat(i.Title)
+		title := inboxTitle(i.Title)
 		id := flat(refLabel(m.s, i))
+		if i.PR != nil && strings.Contains(title, inboxTitle(i.PR.URL)) {
+			id = flat(i.Target.IssueID)
+		}
 		state := flat(humanState(i))
 		info := state + " · " + id
 		active := i.Target.Ref() == m.selected
 		if active {
 			selected = len(out)
 			out = append(out, highlight.Render("› "+clipped(title, w-2)), "  "+clipped(info, w-2))
-			if i.Attention != nil && i.Attention.Summary != "" {
-				lines := wrap(flat(i.Attention.Summary), w-3)
-				for _, line := range lines[:min(len(lines), max(1, min(3, h/4)))] {
+			if !m.splitView() && i.Attention != nil && i.Attention.Summary != "" {
+				lines := markdownLines(i.Attention.Summary, w-3)
+				length := min(len(lines), max(1, min(3, h/4)))
+				for j, line := range lines[:length] {
+					if j == length-1 && length < len(lines) {
+						line = clipped(line, w-5) + "…"
+					}
 					out = append(out, "  "+dim.Render(line))
 				}
 			}
@@ -1074,16 +1102,11 @@ func (m model) pane(w, h int) []string {
 	var l []string
 	idx := -1
 	i, ok := m.current()
-	if m.inline() {
-		if m.editing == "run" {
-			return m.list(w, h)
-		}
-		if !ok || i.Target != m.bound.Target {
-			return wrap("The item changed. Your draft is kept. Esc to inspect.", w)
-		}
-		l = wrap(m.contextText(i), w)
-		start := min(m.scroll, max(0, len(l)-h))
-		return l[start:min(len(l), start+h)]
+	if m.inline() && m.editing == "run" {
+		return m.list(w, h)
+	}
+	if m.reading() || (ok && m.section == "inbox") {
+		return m.readingPage(i, w, h).view()
 	}
 	if !ok && m.section != "palette" && m.section != "notices" && m.section != "compose" {
 		if m.selected == "" {
@@ -1171,7 +1194,7 @@ func (m model) pane(w, h int) []string {
 		start := max(0, len(l)-h-m.scroll)
 		return l[start:min(len(l), start+h)]
 	default:
-		l = wrap(m.contextText(i), w)
+		l = m.contextLines(i, w)
 	}
 	if len(l) == 0 {
 		return []string{"No recorded detail yet"}
@@ -1226,7 +1249,7 @@ func (m model) View() string {
 		}
 	}
 	if m.section == "palette" {
-		title = "Actions · " + flat(m.bound.Title)
+		title = "Actions · " + inboxTitle(m.bound.Title)
 		if m.moreOptions || m.selected == "" {
 			title = "Inbox options"
 		}
@@ -1259,6 +1282,9 @@ func (m model) View() string {
 	if m.hasReports() {
 		hints = "↵ open  b brief  ? actions  q quit"
 	}
+	if i, ok := m.current(); ok && m.section == "inbox" && !m.filter && supports(i, "answer") {
+		hints = "a answer  ↵ open  ↑↓ move  ? actions  b brief  q quit"
+	}
 	if m.section == "inbox" && len(m.rows()) == 0 {
 		hints = "? options  q quit"
 		if m.canRun() {
@@ -1267,6 +1293,15 @@ func (m model) View() string {
 	}
 	if m.section != "inbox" {
 		hints = "↑↓ scroll  ↵ runs  ? more  Esc back"
+	}
+	if m.section == "issue" && m.notice == "" {
+		status = "PgUp/PgDn page  ·  Home/End jump"
+		if len(m.detail.Executions) == 0 {
+			hints = "↑↓ scroll  ? actions  Esc back"
+		}
+		if i, ok := m.current(); ok && supports(i, "answer") {
+			status = "Tab answer  ·  PgUp/PgDn page"
+		}
 	}
 	if m.section == "attempts" || m.section == "events" {
 		hints = "↑↓ move  ↵ inspect  Esc back"
@@ -1339,9 +1374,10 @@ func (m model) View() string {
 		status = "Checking connection…"
 	}
 	var field []string
-	if m.inline() {
+	// Reading panes show the action and editor next to the text they apply to.
+	if m.inline() && !m.reading() {
 		field = m.field(w, h)
-	} else if kind, placeholder := m.prompt(); kind != "" {
+	} else if kind, placeholder := m.prompt(); kind != "" && !m.reading() {
 		field = []string{highlight.Render("Tab › ") + dim.Render(placeholder)}
 		if m.section == "inbox" && !m.archive && m.query == "" && m.notice == "" && !m.refreshing {
 			status = "/ search  h archive  ! needs you"
@@ -1365,7 +1401,7 @@ func (m model) View() string {
 			all[pos] = accent.Render(all[pos])
 		}
 		lines = window(all, max(0, pos), body)
-	} else if !m.review && w >= 100 && h >= 30 && !(m.section == "inbox" && len(m.rows()) == 0) && !(m.inline() && m.editing == "run") {
+	} else if m.splitView() {
 		left := min(w*2/5, 52)
 		list, pane := m.list(left, body), m.pane(w-left-3, body)
 		for n := 0; n < body; n++ {

@@ -1,9 +1,11 @@
 package main
 
 import (
-	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -54,6 +56,15 @@ func refLabel(s client.Snapshot, i client.Issue) string {
 	}
 	return s.Name(i.Target.ProjectID) + " / " + i.Target.IssueID
 }
+
+// A pasted GitHub link can fill the whole title on a phone. Use the same
+// short reference as Slack here, keeping the original in show and JSON.
+var githubItem = regexp.MustCompile(`(?i)https://github\.com/([\w.-]+/[\w.-]+)/(?:pull|issues)/([1-9]\d*)\b`)
+
+func inboxTitle(title string) string {
+	return githubItem.ReplaceAllString(flat(title), "$1#$2")
+}
+
 func supports(i client.Issue, action string) bool { return slices.Contains(i.Actions, action) }
 func canSuggest(i client.Issue) bool {
 	return supports(i, "review-again") && i.PR != nil && i.PR.Head != "" && !i.PR.Changed
@@ -260,57 +271,112 @@ func (m model) field(w, h int) []string {
 
 // Detail keeps the current question, output and findings above the original
 // request. Full identifiers and evidence stay available through workg show.
-func (m model) contextText(i client.Issue) string {
-	lines := []string{i.Title}
-	if m.section == "inbox" || m.section == "compose" {
-		lines = append(lines, humanState(i))
+func (m model) contextLines(i client.Issue, w int) []string {
+	lines := wrap(inboxTitle(i.Title), w)
+	plain := func(value string) { lines = append(lines, wrap(value, w)...) }
+	section := func(label, content string) {
+		if content == "" {
+			return
+		}
+		lines = append(lines, "")
+		if label != "" {
+			lines = append(lines, accent.Render(label))
+		}
+		lines = append(lines, markdownLines(content, w)...)
+	}
+	if m.section == "inbox" {
+		plain(humanState(i))
 	}
 	d := m.detail
 	loaded := d.Issue.Target == i.Target
 	if i.PR != nil {
-		lines = append(lines, prFacts(i.PR))
+		if i.Task != nil && i.Task.Mode == "inspect" && i.PR.Head != "" {
+			head := i.PR.Head[:min(8, len(i.PR.Head))]
+			if len(i.Task.Paths) == 0 {
+				plain("Patch only · " + head + " · no checkout")
+			} else {
+				plain("Patch " + head + " · read-only checkout")
+			}
+		}
+		plain(prFacts(i.PR))
 	}
-	if a := i.Attention; a != nil && a.Summary != "" && (!loaded || d.Result == "" && !strings.HasPrefix(a.Summary, "GitHub · ")) {
-		lines = append(lines, "", a.Summary)
+	reason := ""
+	if loaded {
+		reason = escalationReason(i, d)
+	}
+	if reason != "" {
+		section("Why it stopped", reason)
+	} else if a := i.Attention; a != nil && a.Summary != "" && (!loaded || d.Result == "" && !strings.HasPrefix(a.Summary, "GitHub · ")) {
+		section("", a.Summary)
 	}
 	if loaded {
-		if d.Planning != "" {
-			lines = append(lines, "", d.Planning)
+		section("", d.Planning)
+		section("", d.Result)
+		if d.Review != d.Result {
+			section("Review", d.Review)
 		}
-		if d.Result != "" {
-			lines = append(lines, "", d.Result)
+		section("Plan", d.Plan)
+		if !strings.EqualFold(flat(d.Description), flat(i.Title)) {
+			section("Request", d.Description)
 		}
-		if d.Review != "" && d.Review != d.Result {
-			lines = append(lines, "", "Review", d.Review)
-		}
-		if d.Plan != "" {
-			lines = append(lines, "", "Plan", d.Plan)
-		}
-		if d.Description != "" && d.Description != i.Title {
-			lines = append(lines, "", "Request", d.Description)
-		}
-		if d.Acceptance != "" {
-			lines = append(lines, "", "Acceptance", d.Acceptance)
-		}
+		section("Acceptance", d.Acceptance)
 		for n := len(d.Turns) - 1; n >= 0; n-- {
 			if n < len(d.Turns)-1 {
-				lines = append(lines, "", val(d.Turns[n], "output"))
+				section("", val(d.Turns[n], "output"))
 			}
 			if msg := val(d.Turns[n], "input"); msg != d.Description {
-				lines = append(lines, "", "Request", msg)
+				section("Request", msg)
 			}
 		}
-		if d.Workspace != "" {
-			lines = append(lines, "", "Workspace", d.Workspace)
-		}
-		if len(d.Executions) > 0 {
-			lines = append(lines, "", fmt.Sprintf("%d runs · Enter to inspect tools", len(d.Executions)))
+		if d.Workspace != "" && !(i.PR != nil && i.Task != nil && i.Task.Mode == "inspect" && len(i.Task.Paths) == 0) {
+			lines = append(lines, "", accent.Render("Workspace"))
+			plain(d.Workspace)
 		}
 	}
-	if i.Current != nil {
-		lines = append(lines, "", val(i.Current, "role")+" · "+val(i.Current, "state"), val(i.Current, "summary"))
+	if i.Current != nil && reason == "" && !repeatedActivity(i, d, loaded) {
+		lines = append(lines, "")
+		plain(val(i.Current, "role") + " · " + val(i.Current, "state"))
+		lines = append(lines, markdownLines(val(i.Current, "summary"), w)...)
 	}
-	return strings.Join(lines, "\n")
+	return lines
+}
+
+// An escalated run can have a generic status but an exact explanation in
+// its timeline. Don't attribute a previous attempt's failure to a new one.
+func escalationReason(i client.Issue, d detail) string {
+	run := val(i.Current, "runId")
+	if i.Attention == nil || i.Attention.Kind != "escalated" || run == "" {
+		return ""
+	}
+	for j := len(d.Timeline) - 1; j >= 0; j-- {
+		e := d.Timeline[j]
+		if val(e, "runId") != run || val(e, "kind") != "lease" {
+			continue
+		}
+		if why, ok := strings.CutPrefix(val(e, "summary"), "escalated "); ok {
+			if before, duration, found := strings.Cut(why, "Subagent timed out after "); found {
+				if t, err := time.ParseDuration(strings.TrimSuffix(duration, ".")); err == nil && t >= 2*time.Minute && t%time.Minute == 0 {
+					return before + "Subagent timed out after " + strconv.Itoa(int(t/time.Minute)) + " minutes."
+				}
+			}
+			return why
+		}
+	}
+	return ""
+}
+
+// Activity is a short preview. A decision can be far longer than this
+// preview, so prefer the full question and retain the event in Runs.
+func repeatedActivity(i client.Issue, d detail, loaded bool) bool {
+	preview := flat(val(i.Current, "summary"))
+	preview = strings.TrimSuffix(strings.TrimPrefix(preview, "Needs your decision: "), "…")
+	if preview == "" {
+		return false
+	}
+	if i.Attention != nil && strings.HasPrefix(flat(i.Attention.Summary), preview) {
+		return true
+	}
+	return loaded && (strings.HasPrefix(flat(d.Result), preview) || strings.HasPrefix(flat(d.Review), preview))
 }
 
 type reported struct {

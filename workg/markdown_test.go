@@ -6,6 +6,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/gjtorikian/workg/client"
 	"github.com/muesli/termenv"
 )
 
@@ -82,5 +83,74 @@ func TestMarkdownBlocksAndTables(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestInboxAndReviewPanelsRenderProseOnly(t *testing.T) {
+	m := phone(t)
+	i := client.Issue{Target: client.Target{ProjectID: "tasks", IssueID: "t-123", Version: "1"}, Task: &client.Task{Mode: "inspect"}, PR: &client.PR{URL: "https://github.com/acme/docs/pull/99", State: "UNKNOWN", Head: "abcdef123456"}, Title: "Review PR #99", Attention: &client.Attention{Kind: "delivered", Summary: "**Review** ready."}, Actions: []string{"follow-up"}}
+	m.s.Issues = []client.Issue{i}
+	m.selected = i.Target.Ref()
+	for _, q := range []string{"acme/docs#99", "Review ACME/docs#99", "acme/docs #99", "t-123"} {
+		m.query = q
+		if len(m.rows()) != 1 {
+			t.Fatal("could not find a Slack alert by", q)
+		}
+	}
+	m.query = ""
+	m.w, m.h = 140, 42
+	if got := ansi.Strip(m.View()); strings.Contains(got, "**Review**") || !strings.Contains(got, "Review ready.") || !strings.Contains(got, "GitHub status pending") {
+		t.Fatal(got)
+	}
+	press(m, "enter")
+	m.detail = detail{Issue: i, Result: findings, Description: "**Task**", Plan: "*plan*", Workspace: "/workspace/**literal**"}
+	check := func() {
+		t.Helper()
+		got := ansi.Strip(m.View())
+		if strings.Contains(got, "**Verdict:**") || !strings.Contains(got, "Verdict: Looks good.") {
+			t.Fatal(got)
+		}
+		fits(t, *m)
+	}
+	check()
+	if got := ansi.Strip(m.View()); !strings.Contains(got, "Patch only · abcdef12") || strings.Contains(got, "/workspace/**literal**") {
+		t.Fatal(got)
+	}
+	i.Task.Paths = []string{m.detail.Workspace}
+	if got := ansi.Strip(m.View()); !strings.Contains(got, "Patch abcdef12 · read-only checkout") || !strings.Contains(got, "/workspace/**literal**") {
+		t.Fatal(got)
+	}
+	press(m, "tab")
+	press(m, "**keep draft markers**")
+	check()
+	if m.draft != "**keep draft markers**" || !strings.Contains(m.View(), m.draft) || m.detail.Result != findings || !strings.Contains(m.detail.text(), "**Verdict:**") {
+		t.Fatal("presentation modified the source or draft")
+	}
+	press(m, "esc")
+	m.review = true
+	m.detail.Review = findings
+	check()
+}
+
+func TestPhoneTitleKeepsGitHubReferenceVisible(t *testing.T) {
+	m := phone(t)
+	i := client.Issue{Target: client.Target{ProjectID: "tasks", IssueID: "t-123", Version: "1"}, Title: "Get https://github.com/acme/example/pull/123 green"}
+	m.s.Issues = []client.Issue{i}
+	m.selected = i.Target.Ref()
+	m.query = "acme/example#123"
+	if got := ansi.Strip(m.View()); !strings.Contains(got, "Get acme/example#123 green") || strings.Contains(got, "https://") {
+		t.Fatal(got)
+	}
+	if len(m.rows()) != 1 || m.rows()[0].Title != i.Title {
+		t.Fatal("search changed the source")
+	}
+}
+
+func TestMarkdownFieldsStayIndependent(t *testing.T) {
+	i := client.Issue{Title: "Example"}
+	m := model{section: "issue", detail: detail{Issue: i, Result: "```\n**literal**", Review: "**New review**", Workspace: "/repo/*literal*"}}
+	got := ansi.Strip(strings.Join(m.contextLines(i, 60), "\n"))
+	if !strings.Contains(got, "**literal**") || !strings.Contains(got, "Review\nNew review") || !strings.Contains(got, "/repo/*literal*") {
+		t.Fatal(got)
 	}
 }

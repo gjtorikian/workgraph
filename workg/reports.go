@@ -193,6 +193,9 @@ func prFacts(pr *client.PR) string {
 	if pr == nil {
 		return ""
 	}
+	if pr.State == "UNKNOWN" && pr.CheckedAt == "" {
+		return "GitHub status pending"
+	}
 	facts := []string{strings.ToLower(pr.State)}
 	if pr.Draft {
 		facts = append(facts, "draft")
