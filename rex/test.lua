@@ -1,6 +1,7 @@
 -- Run with lua test.lua. All Rex and Workgraph calls stay in memory.
 local actions, sent, picks, prompts = {}, {}, {}, {}
 local ctx={session_id="session:1",block_id="block:1"}
+local stale_delivery=false
 local target={projectId="demo",issueId="i",version="v1"}
 local view={hostId="h",session=ctx.session_id,commandId="uuid",commands={"run","project-add","project-remove","answer","create","follow-up","import","review"},
   projects={{name="Demo",projectId="demo",stale=false,coordinator="stopped",version="p1"}},
@@ -17,6 +18,10 @@ rex={
   assert(not table.concat(argv," "):match("private"))
   local data=view
   if argv[5]=="submit" then table.insert(sent,opts.stdin);data={hostId="h",state="applied"}
+  elseif argv[5]=="deliver" then
+    assert(argv[6]=="--preview" and argv[7]=="demo/i")
+    data={hostId="h",stat="1 file changed",action={kind="deliver",target=stale_delivery and {projectId="demo",issueId="i",version="another"} or target,confirmed=true,
+      title="Change",baseBranch="main",repository="example/demo",branch="workgraph/change",tree="abc"}}
   elseif argv[5]=="run" then
     assert(argv[6]=="--preview" and argv[7]=="-" and opts.stdin=="private")
     local choices={}
@@ -82,6 +87,24 @@ prompts={"private"};picks={"1","cancel"};assert(actions.workgraph_run(ctx).skipp
 assert(#sent==7)
 prompts={"private"};picks={"2","send"};actions.workgraph_run(ctx)
 assert(#sent==8 and sent[8].action.kind=="run" and sent[8].action.paths[1]=="/b")
+table.insert(view.commands,"deliver")
+table.insert(view.issues[1].actions,"deliver")
+assert(actions.workgraph_deliver({session_id="other"}).skipped)
+picks={"1","cancel"};assert(actions.workgraph_deliver(ctx).skipped)
+picks={"1","cancel"};prompts={"make a PR"};assert(actions.workgraph_follow_up(ctx).skipped)
+picks={"1","cancel"};prompts={"make a PR"};assert(actions.workgraph_run(ctx).skipped)
+assert(#sent==8)
+stale_delivery=true
+picks={"1"};assert(actions.workgraph_deliver(ctx).skipped)
+stale_delivery=false
+picks={"1","deliver","cancel"};assert(actions.workgraph_inspect(ctx).skipped)
+assert(#sent==8)
+picks={"1","send"};prompts={"Please make a PR!"};actions.workgraph_follow_up(ctx)
+assert(#sent==9 and sent[9].action.kind=="deliver" and sent[9].action.target==target)
+picks={"1","send"};prompts={"don't make a PR"};actions.workgraph_follow_up(ctx)
+assert(#sent==10 and sent[10].action.kind=="follow-up")
+picks={"1","send"};actions.workgraph_deliver(ctx)
+assert(#sent==11 and sent[11].action.kind=="deliver")
 local rehearsal=actions.workgraph_rehearsal
 local binding={session=ctx.session_id,profile="/temporary",hostId="sample"}
 local answers=0
