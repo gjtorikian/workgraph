@@ -95,7 +95,9 @@ Delivery creates a new branch with the exact reviewed tree. Later edits in the w
 
 **If delivery needs your signature**, unlock the signer on the work host. Workgraph follows `commit.gpgSign` in the original checkout. If it reports that signing failed and nothing was pushed, the verified result is still available. Retry delivery after unlocking. Previewing the change requires no signature.
 
-**To update an existing PR**, inspect the reviewed changes and push to that branch separately. Follow-ups like `make the commit and push` and `ok push that change` leave the result in place.
+**To update an existing PR**, use `workg push REF` or type **commit and push** in the linked project issue’s follow-up field. **Push verified change** in Rex does the same thing. If work is still running, the host records the request and waits for checks and independent review. Use **fix and push** to request both a fix and its publication. Type **cancel push** to withdraw a pending request. A changed PR head, a fork, the default branch or missing verification stops the push. Signing can still require you at the host. Pushing may trigger a repository’s auto-merge rules.
+
+A push authorizes the update to that branch only. For a new PR, use **Make a PR**. For approval or merge, use the separate review actions.
 
 **To merge from Rex**, run `workgraphd review-pr "PR_URL" --rex` on the host and join the dedicated **Review** session. Read the review, then type `/merge` to see the GitHub confirmation. Confirming can publish your approval and squash-merge the PR. Typing `merge it` on an implementation card leaves the task unchanged.
 
@@ -121,7 +123,7 @@ Use `--after` with a standalone task ID to wait for its result. Repeat the flag 
 
 Open a task with **Enter** to see what the worker is doing and the latest request. **p** opens a numbered plan with the details, files, and risks below the outline. **o** opens the full context, including the original request and any saved reports. **Space** pages down, **g** jumps to the top, **G** jumps to the end, and **Esc** returns to your place. A plan waiting for your approval stays on the main screen. Pi may have shortened individual steps when saving the plan.
 
-**Local work only** means the worker can prepare changes and run checks. Updating an existing branch or merging still requires a separate action, even when the request mentions both.
+**Local work only** means the worker prepares changes and runs checks. The host handles any explicit request to publish after review.
 
 **Quiet** means the host has received no worker update for at least 90 seconds. A build, test suite or model request may still be running. Check the last update time and press **Enter** on the open task to see recorded activity.
 

@@ -109,6 +109,9 @@ func (d detail) text() string {
 	if hint := activityHint(i); hint != "" {
 		lines = append(lines, hint)
 	}
+	if i.PushStatus != "" {
+		lines = append(lines, i.PushStatus)
+	}
 	if d.Planning != "" {
 		lines = append(lines, d.Planning)
 	}
@@ -116,6 +119,8 @@ func (d detail) text() string {
 		lines = append(lines, "Inspect  workg diff "+i.Target.Ref())
 		if slices.Contains(i.Actions, "deliver") {
 			lines = append(lines, "Make a PR  workg deliver "+i.Target.Ref())
+		} else if i.PR != nil && i.PR.State == "OPEN" && i.Target.ProjectID != "tasks" {
+			lines = append(lines, "Update PR  workg push "+i.Target.Ref())
 		}
 	}
 	if d.Workspace != "" {
@@ -575,7 +580,7 @@ func write(name string, args []string) error {
 		if e != nil {
 			return e
 		}
-		k := map[string]string{"retry": "resume", "fix": "follow-up", "follow": "follow-up"}[name]
+		k := map[string]string{"retry": "resume", "fix": "follow-up", "follow": "follow-up", "push": "follow-up"}[name]
 		if k == "" {
 			k = name
 		}
@@ -595,6 +600,11 @@ func write(name string, args []string) error {
 			}
 			a["decisionId"] = i.Attention.Decision
 			a["instructions"], e = input(args[1:], i.Attention.Summary)
+		case "push":
+			if !slices.Contains(cli.Meta.Capabilities, "pr-push") {
+				return fail(4, "Update workgraphd for linked PR pushes.")
+			}
+			a["instructions"] = "push"
 		case "follow":
 			a["instructions"], e = input(args[1:], "Follow-up for "+ref)
 			if e == nil && wantsPR(val(a, "instructions")) {
@@ -722,7 +732,7 @@ func rootCommand() *cobra.Command {
 	for _, spec := range []struct {
 		use, desc string
 		max       int
-	}{{"add PROJECT [TEXT]", "Start work", 999}, {"import PROJECT URL...", "Import issues or pull requests", 101}, {"review URL|REF|this", "Resolve and queue an exact PR", 1}, {"answer REF [TEXT]", "Answer a pending decision", 999}, {"follow REF [TEXT]", "Send a follow-up", 999}, {"fix REF", "Start work from review findings", 1}, {"halt REF", "Fence and stop one issue", 1}, {"resume REF", "Resume eligible work", 1}, {"retry REF", "Retry failed work", 1}, {"close REF", "Close accepted work", 1}, {"merge REF", "Approve if needed and merge a reviewed PR", 1}, {"delete REF", "Cancel and remove an issue", 1}} {
+	}{{"add PROJECT [TEXT]", "Start work", 999}, {"import PROJECT URL...", "Import issues or pull requests", 101}, {"review URL|REF|this", "Resolve and queue an exact PR", 1}, {"answer REF [TEXT]", "Answer a pending decision", 999}, {"follow REF [TEXT]", "Send a follow-up", 999}, {"push REF", "Push the verified change to its existing PR after checks and review", 1}, {"fix REF", "Start work from review findings", 1}, {"halt REF", "Fence and stop one issue", 1}, {"resume REF", "Resume eligible work", 1}, {"retry REF", "Retry failed work", 1}, {"close REF", "Close accepted work", 1}, {"merge REF", "Approve if needed and merge a reviewed PR", 1}, {"delete REF", "Cancel and remove an issue", 1}} {
 		name := strings.Fields(spec.use)[0]
 		n := 1
 		if name == "import" {

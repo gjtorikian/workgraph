@@ -51,6 +51,8 @@ System One can skip the written plan for low-priority work. A missing score keep
 
 A **verified** result waits locally. Use **v** to view the diff and **f** for changes. Choose **Workgraph · Make a PR** in Rex or press **d** to preview. Confirming pushes the reviewed tree to a new branch and opens one PR. A follow-up of “make a PR” opens the same preview. Cancel to leave the work local, or use `workg close REF` to archive it.
 
+For an existing linked PR, `workg push REF` requests a verified update to that exact branch. Use `workg status` for host load and queue counts, `workg show REF` for the reason a task is waiting, and `workg reconcile` to check the outcome of an uncertain merge without retrying it.
+
 ```sh
 workg show REF
 workg diff REF

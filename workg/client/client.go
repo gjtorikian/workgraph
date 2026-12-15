@@ -102,6 +102,7 @@ type ReviewContext struct {
 	Commit string `json:"commit"`
 }
 type Issue struct {
+	PushStatus  string     `json:"pushStatus,omitempty"`
 	Task        *Task      `json:"task,omitempty"`
 	Target      Target     `json:"target"`
 	Title       string     `json:"title"`

@@ -110,6 +110,9 @@ func (m model) prompt() (kind, placeholder string) {
 			return "reject-plan", "Type approve or suggest changes…"
 		case supports(i, "follow-up") && !supports(i, "review") && !supports(i, "review-again"):
 			if i.Attention != nil && i.Attention.Kind == "verified" {
+				if i.PR != nil {
+					return "follow-up", "Type push or suggest changes…"
+				}
 				return "follow-up", "Suggest changes or make a PR…"
 			}
 			return "follow-up", "Send a follow-up…"
@@ -339,6 +342,9 @@ func (m model) contextLines(i client.Issue, w int) []string {
 			lines = append(lines, accent.Render(label))
 		}
 		lines = append(lines, markdownLines(content, w)...)
+	}
+	if i.PushStatus != "" {
+		plain(i.PushStatus)
 	}
 	if i.Task != nil && i.Task.State == "queued" {
 		for _, line := range queueLines(i) {
