@@ -19,7 +19,7 @@ import (
 //go:embed assets/workgraph.lua
 var lua string
 
-const pin = "79d51bf0b34ad7b5bc362f475c4cc081faca803c39fce3b92473c9ded804099d"
+const pin = "e69fd869b23c409cfaf5fffdfeeee37d3378905efc0b640fe719a638a29ad5d6"
 const begin = "-- >>> workg managed >>>"
 const end = "-- <<< workg managed <<<"
 
@@ -440,7 +440,7 @@ func choices() error {
 		if group(i) == "Archive" {
 			continue
 		}
-		rows = append(rows, obj{"title": flat(i.Title), "target": i.Target, "ref": i.Target.Ref(), "label": flat(refLabel(s, i)), "actions": i.Actions, "displayState": humanState(i), "attention": i.Attention, "pullRequest": i.PR, "canSuggest": canSuggest(i)})
+		rows = append(rows, obj{"title": flat(i.Title), "target": i.Target, "ref": i.Target.Ref(), "label": flat(refLabel(s, i)), "actions": i.Actions, "displayState": humanState(i), "attention": i.Attention, "pullRequest": i.PR, "canSuggest": canSuggest(i), "pushStatus": i.PushStatus})
 	}
 	focused := obj{}
 	if b.Session != "" {
@@ -575,7 +575,11 @@ func rexCommands(root *cobra.Command) {
 						return fail(4, "Issue changed")
 					}
 					if req.Trace == "" {
-						return emit(obj{"hostId": cli.Meta.HostID, "runs": d.Executions, "links": taskLinks(i, d)})
+						report := obj{"hostId": cli.Meta.HostID, "runs": d.Executions, "links": taskLinks(i, d)}
+						if supports(i, "approve-plan") && d.Plan != "" {
+							report["plan"] = planText(d.Plan)
+						}
+						return emit(report)
 					}
 					for _, r := range d.Executions {
 						if r["traceId"] != req.Trace {

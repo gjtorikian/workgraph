@@ -114,6 +114,32 @@ local function forHost(binary, profile, host, rehearsal)
     if choice~="send" then return skip(why) end
     return cli({"submit"},{hostId=host,commandId=data.commandId,action=a})
   end
+  local function pull_name(url)
+    return (url:gsub("^https://github.com/",""):gsub("/pull/","#"))
+  end
+  local function review_batch(data, choice)
+    local action=choice.action
+    local items=action.items
+    if not enabled(data.commands,"review-batch") or not items or #items<2 or #items>20 then
+      return skip("Private review batch unavailable")
+    end
+    local options={{id="cancel",title="Cancel"}}
+    for index,item in ipairs(items) do
+      local detail=item.headSha:sub(1,8)
+      if item.after then detail="After "..pull_name(item.after).." · "..detail end
+      table.insert(options,{id=tostring(index),title=pull_name(item.url),subtitle=item.title,detail=detail})
+    end
+    table.insert(options,{id="start",title="Start "..#items.." private reviews",subtitle=choice.location})
+    while true do
+      local key,why=pick(choice.label,options)
+      if key=="start" then return cli({"submit"},{hostId=host,commandId=data.commandId,action=action}) end
+      local item=items[tonumber(key)]
+      if not item then return skip(why) end
+      local detail={{id="back",title="Back to batch"},{id="url",title=item.url,subtitle=item.headSha}}
+      if item.after then table.insert(detail,{id="parent",title="Waits for "..pull_name(item.after)}) end
+      pick(item.title,detail)
+    end
+  end
   local function new_task(data, ctx)
     local text,why=input("What would you like to do?")
     if text then text=text:match("^%s*(.-)%s*$") end
@@ -130,6 +156,10 @@ local function forHost(binary, profile, host, rehearsal)
       local key,reason=pick("Choose a workspace",options)
       selected=plans.choices[tonumber(key)]
       if not selected then return skip(reason) end
+    end
+    if selected and selected.action.kind=="review-batch" then
+      if #plans.choices~=1 or (plans.via~="slack" and selected.action.description~=text) then return skip("Batch changed. Preview again.") end
+      return review_batch(data,selected)
     end
     if not selected or (selected.action.kind~="review" and (selected.action.kind~="run" or selected.action.description~=text)) then
       return skip("Task changed. Preview again.")
@@ -173,8 +203,18 @@ local function forHost(binary, profile, host, rehearsal)
       local report=cli({"status"})
       local rows={}
       for j,line in ipairs(report.lines) do table.insert(rows,{id=tostring(j),title=line}) end
-      pick("Workgraph status",rows)
-      return report
+      local notices={}
+      for j,n in ipairs(report.hostNotices or {}) do
+        local key="notice:"..j
+        if n.canReconcile and n.kind=="uncertain-effect" then notices[key]=n end
+        table.insert(rows,{id=key,title=notices[key] and "Reconcile merge…" or "Host notice",subtitle=n.summary})
+      end
+      local key=pick("Workgraph status",rows)
+      local notice=notices[key]
+      if not notice then return report end
+      local data=cli({"rex","choices"})
+      if rehearsal or not data.session or data.session=="" or ctx.session_id~=data.session then return skip("Open the Workgraph session first") end
+      return confirm(data,{kind="reconcile",receiptId=notice.noticeId},notice.summary,"Verify on GitHub","Record the outcome locally. No merge or approval will be retried.")
     end
     if kind == "sample" then
       local x, why = pick("Sample only", {{id="demo",title="Demo · test prompts"}})
@@ -197,7 +237,8 @@ local function forHost(binary, profile, host, rehearsal)
     local choices, by_id = {}, {}
     local project = kind=="create" or kind=="import"
     for _, v in ipairs(project and data.projects or data.issues) do
-      local eligible = (project and not v.stale) or (not project and (inspect or enabled(v.actions,kind)))
+      local latest=kind=="review" and enabled(v.actions,"review-again")
+      local eligible = (project and not v.stale) or (not project and (inspect or latest or enabled(v.actions,kind)))
       if eligible and (not rehearsal or (v.attention and v.attention.decisionId and enabled(v.actions,"answer"))) then
         local id = tostring(#choices + 1)
         by_id[id]=v
@@ -232,10 +273,19 @@ local function forHost(binary, profile, host, rehearsal)
           table.insert(runs,{id=id,title=name,subtitle=link.url})
         end
       end
+      local active=not rehearsal and data.session and data.session~="" and ctx.session_id==data.session
+      local plan=active and enabled(v.actions,"approve-plan") and v.attention and v.attention.planId and report.plan
+      if plan then
+        table.insert(runs,{id="approve-plan",title="Approve plan…",subtitle=plan})
+      end
+      local can_push=active and enabled(data.capabilities,"pr-push") and enabled(v.actions,"follow-up") and v.pullRequest and v.attention and v.attention.kind=="verified"
+      if can_push then
+        table.insert(runs,{id="push",title="Push verified change…",subtitle=v.pullRequest.url})
+      end
       if not rehearsal and enabled(v.actions,"review-again") and v.canSuggest then
         table.insert(runs,{id="review-again",title="Ask Pi about this review…",subtitle="Private feedback"})
       end
-      if not rehearsal and enabled(v.actions,"review") and not v.canSuggest then
+      if not rehearsal and (enabled(v.actions,"review") or enabled(v.actions,"review-again")) and not v.canSuggest then
         table.insert(runs,{id="review",title="Review latest commit…"})
       end
       if not rehearsal and enabled(v.actions,"follow-up") then
@@ -260,6 +310,12 @@ local function forHost(binary, profile, host, rehearsal)
         return result
       end
       if chosen=="open" then return open(v.ref) end
+      if chosen=="approve-plan" and plan then
+        return confirm(data,{kind="approve-plan",target=v.target,planId=v.attention.planId},v.title,"Approve plan",plan)
+      end
+      if chosen=="push" and can_push then
+        return confirm(data,{kind="follow-up",target=v.target,instructions="push"},v.title,"Push verified change",v.pullRequest.url)
+      end
       if chosen=="deliver" then return perform(ctx,"deliver",v) end
       if chosen=="answer" then return perform(ctx,"answer",v) end
       if not rehearsal and (chosen=="review-again" or chosen=="review" or chosen=="follow-up") then return perform(ctx,chosen,v) end
@@ -297,6 +353,7 @@ local function forHost(binary, profile, host, rehearsal)
       local match=cli({"rex","resolve"}, {hostId=host,target=v.target})
       action=match.action
       preview=action.url.." · "..action.headSha
+      if action.kind=="review-again" then return confirm(data,action,"Review latest commit","Start private review",preview) end
     else
       local question=kind=="answer" and v.attention.summary or kind=="import" and "Import HTTPS links" or kind=="create" and "What needs doing?" or "Follow-up instructions"
       local value, why=input(question)
