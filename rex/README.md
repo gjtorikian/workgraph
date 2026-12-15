@@ -20,7 +20,9 @@ Join **Workgraph** in Rex. On the Mac open the palette with ⇧⌘P and enter Wo
 - **Answer decision** also handles missing checks in one-off repos. When prompted, type `/check` and the verification command for this task. Confirm only commands you trust to run on the host.
 - **Subscriptions** lists watched checkouts. Register a trusted Git root with a host path like `~/Developer/demo`. Existing work may start. Select a project to preview removal. Confirmation keeps its files and history.
 - **Discover** searches for review requests or assigned GitHub issues. Select a result to preview it. Only confirmation queues a private review or imports an issue for implementation.
-- **Inbox** reuses the bound inbox. Press h in the terminal for completed work.
+- **Inbox** reuses the bound Inbox. **Tab** focuses the task field. On an open item it focuses the appropriate answer, review feedback or follow-up field. **h** includes completed work.
+- **Brief** shows current requests and changes since the last read on this work host. Open an item to inspect it or choose **Mark this brief read** to update both devices. **Linked PRs** and **Quality and cost** are in the same picker. The terminal shortcuts are **b** and **s**.
+- **Inspect run** on a completed private PR review offers **Ask Pi about this review**. The preview sends a private question against the reviewed revision. **Start local edits** sends the implementation workflow a separate request.
 - **Inspect run** lets you pick an issue, an attempt and a recorded event. Choose **Open terminal** to follow the issue live.
 - **Inspect rehearsal** works only in a temporary session launched by `scripts/rehearse.mjs` in workgraphd. It shows the pending sample decision and its simulated failed check. All other actions keep using your installed profile.
 - **New project issue**, **Import**, **Review this**, **Answer decision** and **Follow up** require a writable host and the matching session. Review uses the focused issue when available. Otherwise choose the issue. Review is bound to the observed PR revision.

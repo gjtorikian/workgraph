@@ -115,10 +115,11 @@ local function forHost(binary, profile, host, rehearsal)
     return cli({"submit"},{hostId=host,commandId=data.commandId,action=a})
   end
   local function new_task(data, ctx)
-    local text,why=input("What should Pi do?")
+    local text,why=input("What would you like to do?")
     if text then text=text:match("^%s*(.-)%s*$") end
     if not text then return skip(why) end
     if wants_pr(text) then return perform(ctx,"deliver") end
+    if text:lower()=="review this" then return perform(ctx,"review") end
     local plans=cli({"run","--preview","-"},text)
     local selected=plans.choices[1]
     if #plans.choices>1 then
@@ -134,6 +135,34 @@ local function forHost(binary, profile, host, rehearsal)
       return skip("Task changed. Preview again.")
     end
     return confirm(data,selected.action,selected.label,"Start task",selected.location.." · "..text)
+  end
+  -- One entry for catch-up, reports and linked PRs. Selecting a row opens
+  -- the referenced work. Canceling or opening details leaves changes unread.
+  local function reports()
+    local kind="brief"
+    while true do
+      local result=cli({"rex","report",kind})
+      local choices,refs={},{}
+      for j,row in ipairs(result.rows or {}) do
+        local id=tostring(j)
+        table.insert(choices,{id=id,title=row.title,subtitle=row.subtitle})
+        refs[id]=row.ref
+      end
+      if kind=="brief" and result.cursor then
+        table.insert(choices,{id="read",title="Mark this brief read",subtitle="On this host, across devices"})
+      end
+      local sections={brief="Brief",prs="Linked PRs",stats="Quality and cost"}
+      for _,next_kind in ipairs({"brief","prs","stats"}) do
+        if kind~=next_kind then table.insert(choices,{id=next_kind,title=sections[next_kind].."…"}) end
+      end
+      local choice,why=pick(sections[kind],choices)
+      if not choice then return skip(why) end
+      if choice=="read" and kind=="brief" and result.cursor then
+        return cli({"rex","read-brief"},{hostId=host,cursor=result.cursor})
+      elseif refs[choice] then return open(refs[choice])
+      elseif sections[choice] then kind=choice
+      else return skip("No action on this line") end
+    end
   end
   perform = function(ctx, kind, selected_ref)
     if kind == "inbox" then return open() end
@@ -158,6 +187,7 @@ local function forHost(binary, profile, host, rehearsal)
       if not data.session or data.session=="" or ctx.session_id ~= data.session then return skip("Open the Workgraph session first") end
       if kind=="projects" then return projects(data) end
       if kind=="discover" then return discover(data) end
+      if kind=="brief" then return reports() end
       if not enabled(data.commands,kind) then return skip("Read-only host or unavailable command") end
       if kind=="run" then return new_task(data,ctx) end
     end
@@ -169,7 +199,7 @@ local function forHost(binary, profile, host, rehearsal)
         local id = tostring(#choices + 1)
         by_id[id]=v
         local label = project and v.name or v.title
-        local detail = project and v.projectId or v.ref
+        local detail = project and (v.githubRepository or v.name) or (v.label or v.ref)
         local subtitle = v.attention and v.attention.summary or v.displayState
         table.insert(choices,{id=id,title=label,detail=detail,subtitle=subtitle})
       end
@@ -190,6 +220,15 @@ local function forHost(binary, profile, host, rehearsal)
     if inspect then
       local report=cli({"rex","details"},{hostId=host,target=v.target})
       local runs=rehearsal and {} or {{id="open",title="Open terminal",subtitle=v.ref}}
+      if not rehearsal and enabled(v.actions,"review-again") and v.canSuggest then
+        table.insert(runs,{id="review-again",title="Ask Pi about this review…",subtitle="Private feedback"})
+      end
+      if not rehearsal and enabled(v.actions,"review") and not v.canSuggest then
+        table.insert(runs,{id="review",title="Review latest commit…"})
+      end
+      if not rehearsal and enabled(v.actions,"follow-up") then
+        table.insert(runs,{id="follow-up",title=enabled(v.actions,"review") and "Start local edits…" or "Follow up…"})
+      end
       if enabled(v.actions,"deliver") and not rehearsal then table.insert(runs,{id="deliver",title="Make a PR…",subtitle=v.ref}) end
       local can_answer=enabled(v.actions,"answer")
       if can_answer and not rehearsal then table.insert(runs,{id="answer",title="Answer decision",subtitle=v.attention.summary}) end
@@ -201,6 +240,7 @@ local function forHost(binary, profile, host, rehearsal)
       if chosen=="open" then return open(v.ref) end
       if chosen=="deliver" then return perform(ctx,"deliver",v) end
       if chosen=="answer" then return perform(ctx,"answer",v) end
+      if not rehearsal and (chosen=="review-again" or chosen=="review" or chosen=="follow-up") then return perform(ctx,chosen,v) end
       local log=cli({"rex","details"},{hostId=host,target=v.target,trace=chosen})
       local events=rehearsal and {} or {{id="open",title="Open terminal",subtitle=v.ref}}
       for j, event in ipairs(log.events or {}) do
@@ -221,7 +261,17 @@ local function forHost(binary, profile, host, rehearsal)
     local label = project and v.name or v.ref
     if project then action.projectId=v.projectId else action.target=v.target end
     local preview
-    if kind=="review" then
+    if kind=="review-again" then
+      local pr=v.pullRequest
+      if not v.canSuggest or not pr or not pr.headSha or pr.changed then return skip("Review the latest commit first") end
+      local value,why=input("Ask Pi about this private review")
+      if not value then return skip(why) end
+      action.projectId=v.target.projectId
+      action.headSha=pr.headSha
+      action.url=pr.url
+      action.instructions=value
+      return confirm(data,action,v.title,"Send privately to Pi",value)
+    elseif kind=="review" then
       local match=cli({"rex","resolve"}, {hostId=host,target=v.target})
       action=match.action
       preview=action.url.." · "..action.headSha
@@ -249,7 +299,7 @@ return function(binary, profile, host)
   local perform=forHost(binary,profile,host)
   for _, row in ipairs({
     {"status","Status"}, {"projects","Subscriptions"}, {"discover","Discover"},
-    {"inbox","Inbox"}, {"run","New task"}, {"create","New project issue"}, {"import","Import"},
+    {"inbox","Inbox"}, {"brief","Brief"}, {"run","New task"}, {"create","New project issue"}, {"import","Import"},
     {"review","Review this"}, {"inspect","Inspect run"}, {"deliver","Make a PR"},
     {"answer","Answer decision"}, {"follow-up","Follow up"},
     {"sample","Test prompts with sample data"}

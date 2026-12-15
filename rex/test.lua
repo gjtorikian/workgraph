@@ -2,6 +2,7 @@
 local actions, sent, picks, prompts = {}, {}, {}, {}
 local ctx={session_id="session:1",block_id="block:1"}
 local stale_delivery=false
+local marked,opened=0,0
 local target={projectId="demo",issueId="i",version="v1"}
 local view={hostId="h",session=ctx.session_id,commandId="uuid",commands={"run","project-add","project-remove","answer","create","follow-up","import","review"},
   projects={{name="Demo",projectId="demo",stale=false,coordinator="stopped",version="p1"}},
@@ -36,6 +37,16 @@ rex={
       {kind="reviews",url="https://github.com/example/demo/pull/1",projectId="demo",project="Demo",title="Review"},
       {kind="assigned",url="https://github.com/example/demo/issues/2",projectId="demo",project="Demo",title="Issue"},
     }}
+  elseif argv[6]=="report" then
+    data={hostId="h",kind=argv[7],rows={{title="Report",subtitle="Summary",ref="demo/i"}}}
+    if argv[7]=="brief" then data.cursor={through=11,usageThrough=2} end
+  elseif argv[6]=="read-brief" then
+    assert(opts.stdin.hostId=="h" and opts.stdin.cursor.through==11 and opts.stdin.cursor.usageThrough==2)
+    marked=marked+1
+    data={hostId="h",marked=true}
+  elseif argv[6]=="open" then
+    assert(argv[7]=="demo/i")
+    opened=opened+1
   elseif argv[6]=="details" then
     data={hostId="h",runs={{traceId="t",role="tester",state="failed"}},events={{kind="tool-end",tool="read",summary="Missing file"}}}
   elseif argv[6]=="resolve" then data={hostId="h",action={kind="review",projectId="demo",url="https://github.com/example/demo/pull/1",headSha="abc"}}
@@ -105,6 +116,27 @@ picks={"1","send"};prompts={"don't make a PR"};actions.workgraph_follow_up(ctx)
 assert(#sent==10 and sent[10].action.kind=="follow-up")
 picks={"1","send"};actions.workgraph_deliver(ctx)
 assert(#sent==11 and sent[11].action.kind=="deliver")
+assert(actions.workgraph_brief({session_id="other"}).skipped)
+assert(actions.workgraph_brief(ctx).skipped)
+picks={"prs","stats","brief","1"}
+actions.workgraph_brief(ctx)
+assert(opened==1 and marked==0)
+picks={"read"}
+assert(actions.workgraph_brief(ctx).marked and marked==1)
+local first=view.issues[1]
+first.pullRequest={url="https://github.com/example/demo/pull/1",headSha="abc"}
+first.canSuggest=true
+table.insert(view.commands,"review-again")
+table.insert(first.actions,"review-again")
+picks={"1","review-again","cancel"};prompts={"private"}
+assert(actions.workgraph_inspect(ctx).skipped and #sent==11)
+picks={"1","review-again","send"};prompts={"private"}
+assert(actions.workgraph_inspect(ctx).state=="applied" and sent[12].action.kind=="review-again")
+assert(sent[12].action.instructions=="private" and sent[12].action.headSha=="abc")
+first.pullRequest.changed=true
+picks={"1","review-again"}
+assert(actions.workgraph_inspect(ctx).skipped and #sent==12)
+first.canSuggest=nil
 local rehearsal=actions.workgraph_rehearsal
 local binding={session=ctx.session_id,profile="/temporary",hostId="sample"}
 local answers=0
