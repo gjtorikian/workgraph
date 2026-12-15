@@ -134,6 +134,9 @@ local function forHost(binary, profile, host, rehearsal)
     if not selected or (selected.action.kind~="review" and (selected.action.kind~="run" or selected.action.description~=text)) then
       return skip("Task changed. Preview again.")
     end
+    if selected.action.kind=="review" then
+      return confirm(data,selected.action,selected.label,"Queue private review",selected.location)
+    end
     return confirm(data,selected.action,selected.label,"Start task",selected.location.." · "..text)
   end
   -- One entry for catch-up, reports and linked PRs. Selecting a row opens
@@ -220,6 +223,15 @@ local function forHost(binary, profile, host, rehearsal)
     if inspect then
       local report=cli({"rex","details"},{hostId=host,target=v.target})
       local runs=rehearsal and {} or {{id="open",title="Open terminal",subtitle=v.ref}}
+      local links={}
+      if not rehearsal then
+        for j, link in ipairs(report.links or {}) do
+          local id="link:"..j
+          links[id]=link.url
+          local name=link.label=="PR" and "Open pull request" or "Open original link"
+          table.insert(runs,{id=id,title=name,subtitle=link.url})
+        end
+      end
       if not rehearsal and enabled(v.actions,"review-again") and v.canSuggest then
         table.insert(runs,{id="review-again",title="Ask Pi about this review…",subtitle="Private feedback"})
       end
@@ -237,6 +249,16 @@ local function forHost(binary, profile, host, rehearsal)
       end
       local chosen, why=pick(v.title,runs)
       if not chosen then return skip(why) end
+      if links[chosen] then
+        -- Only act on the client where the user picked the displayed URL.
+        local url=links[chosen]
+        local result,err=rex.client.perform{action="client.url.open",args={url=url}}
+        if err then
+          rex.ui.input{title="Copy the link",value=url,confirm="Done"}
+          return skip("Link shown for copying")
+        end
+        return result
+      end
       if chosen=="open" then return open(v.ref) end
       if chosen=="deliver" then return perform(ctx,"deliver",v) end
       if chosen=="answer" then return perform(ctx,"answer",v) end
@@ -284,7 +306,15 @@ local function forHost(binary, profile, host, rehearsal)
       if kind=="create" then action.description=value
       elseif kind=="import" then
         action.urls={}
-        for link in value:gmatch("%S+") do table.insert(action.urls,link) end
+        local slack=false
+        for link in value:gmatch("%S+") do
+          if link:lower():match("^https://[^/]+%.slack%.com/") then slack=true end
+          table.insert(action.urls,link)
+        end
+        if slack then
+          if not enabled(data.capabilities,"slack-thread-imports") then return skip("Update workgraphd to import Slack threads through Pi") end
+          return confirm(data,action,"Slack import · "..label,"Copy full thread and start work",preview)
+        end
       else
         action.instructions=value
         if kind=="answer" then action.decisionId=v.attention.decisionId end

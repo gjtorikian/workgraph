@@ -19,7 +19,7 @@ import (
 //go:embed assets/workgraph.lua
 var lua string
 
-const pin = "a8ea9078b9591f8d8da507f6aa5dd0854df37e0e76d92c66263ecf90bb0a7565"
+const pin = "79d51bf0b34ad7b5bc362f475c4cc081faca803c39fce3b92473c9ded804099d"
 const begin = "-- >>> workg managed >>>"
 const end = "-- <<< workg managed <<<"
 
@@ -460,7 +460,7 @@ func choices() error {
 			}
 		}
 	}
-	return emit(obj{"hostId": cli.Meta.HostID, "session": b.Session, "commands": cli.Meta.Commands, "commandId": client.UUID(), "issues": rows, "projects": s.Projects, "focused": focused})
+	return emit(obj{"hostId": cli.Meta.HostID, "session": b.Session, "commands": cli.Meta.Commands, "capabilities": cli.Meta.Capabilities, "commandId": client.UUID(), "issues": rows, "projects": s.Projects, "focused": focused})
 }
 func rexDoctor() error {
 	h, e := localRex()
@@ -575,7 +575,7 @@ func rexCommands(root *cobra.Command) {
 						return fail(4, "Issue changed")
 					}
 					if req.Trace == "" {
-						return emit(obj{"hostId": cli.Meta.HostID, "runs": d.Executions})
+						return emit(obj{"hostId": cli.Meta.HostID, "runs": d.Executions, "links": taskLinks(i, d)})
 					}
 					for _, r := range d.Executions {
 						if r["traceId"] != req.Trace {
