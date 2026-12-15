@@ -97,7 +97,21 @@ func (d detail) text() string {
 	i := d.Issue
 	lines := []string{i.Target.Ref() + "  ·  " + i.Label(), i.Title, "Version " + i.Target.Version}
 	if i.Task != nil {
-		lines = []string{i.Target.Ref() + "  ·  " + i.Label(), d.Workspace}
+		lines = lines[:1]
+	}
+	if d.Planning != "" {
+		lines = append(lines, d.Planning)
+	}
+	if i.Attention != nil && i.Attention.Kind == "verified" {
+		lines = append(lines, "Inspect  workg diff "+i.Target.Ref())
+		if slices.Contains(i.Actions, "deliver") {
+			lines = append(lines, "Make a PR  workg deliver "+i.Target.Ref())
+		}
+	}
+	if d.Workspace != "" {
+		lines = append(lines, "Workspace  "+d.Workspace)
+	}
+	if i.Task != nil {
 		if len(i.Task.After) > 0 {
 			lines = append(lines, "After "+strings.Join(i.Task.After, ", "))
 		}
@@ -152,6 +166,7 @@ type detail struct {
 	Description string       `json:"description,omitempty"`
 	Acceptance  string       `json:"acceptanceCriteria,omitempty"`
 	Plan        string       `json:"plan,omitempty"`
+	Planning    string       `json:"planning,omitempty"`
 	Review      string       `json:"review,omitempty"`
 	Executions  []obj        `json:"executions"`
 	Artifacts   []obj        `json:"artifacts"`
@@ -225,6 +240,13 @@ func readDetail(name, ref string) error {
 	d, e := inspect(i.Target)
 	if e != nil {
 		return e
+	}
+	if name == "diff" && d.Issue.Attention != nil && d.Issue.Attention.Kind == "verified" {
+		d, err := readLocalDiff(d.Issue.Target)
+		if err != nil {
+			return err
+		}
+		return listResult(d, d.Diff)
 	}
 	switch name {
 	case "show":
@@ -503,6 +525,9 @@ func write(name string, args []string) error {
 			a["instructions"], e = input(args[1:], i.Attention.Summary)
 		case "follow":
 			a["instructions"], e = input(args[1:], "Follow-up for "+ref)
+			if e == nil && wantsPR(val(a, "instructions")) {
+				return deliver(i, false)
+			}
 		case "fix":
 			d, err := inspect(i.Target)
 			if err != nil {

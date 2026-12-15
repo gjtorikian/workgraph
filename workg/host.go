@@ -57,7 +57,7 @@ func registerHostCommands(root *cobra.Command) {
 		return &cobra.Command{Use: use, Short: "Stop watching a project and keep its checkout and history", Args: cobra.ExactArgs(1), RunE: unsubscribe}
 	}
 	projects.AddCommand(addCmd("add PATH"), removeCmd("remove PROJECT"))
-	root.AddCommand(taskCommand(), addCmd("subscribe PATH"), removeCmd("unsubscribe PROJECT"))
+	root.AddCommand(taskCommand(), deliveryCommand(), addCmd("subscribe PATH"), removeCmd("unsubscribe PROJECT"))
 	discover := &cobra.Command{Use: "discover", Short: "Find GitHub requests in registered projects without starting work", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error {
 		kind := "all"
 		if reviews != assigned {

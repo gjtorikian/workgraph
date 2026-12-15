@@ -53,7 +53,7 @@ func badges(s client.Snapshot, offline bool) records {
 			state = "blocked:kind=question"
 		case "plan":
 			state = "blocked:kind=permission"
-		case "review-ready", "delivered":
+		case "review-ready", "delivered", "verified":
 			state = "done"
 		case "review-failed", "interrupted", "escalated", "halt unconfirmed", "failed":
 			state = "error"

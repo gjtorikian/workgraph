@@ -41,12 +41,31 @@ workg run --read-only --cwd . "Explain the build"
 ```
 
 - **Scratch** creates a private directory under the host's state directory. It survives for follow-ups. Use `workg show REF` to find it.
-- **One unsubscribed checkout** runs Pi directly in that directory. It can edit your working files. Use a trusted checkout. This is a single agent run without the project's coordinated verification gates.
+- **One unsubscribed Git checkout** gets a private copy of the selected commit for this task. Your staged, untracked and uncommitted files stay in the source checkout. The task appears as `tasks/ID`. No subscription or store is added to your repo.
+- **A folder outside Git** runs Pi directly in the selected directory. Like scratch work, it has no Git review or PR step.
 - **One subscribed checkout** sends changes through the usual Pi Workgraph workflow, with its planning, review and check rules.
 - **Multiple workspaces** or `--read-only` give Pi only file inspection tools. To change code in several repositories, submit a task for each.
 - **A PR URL** pasted into New task or passed to `workg review` starts a private review. Outside subscriptions it reviews only the pinned patch, up to 100 KB, with no tools. Use the dedicated review session below for checkout context and merge controls.
 
 Writable standalone runs have the work host's permissions, including shell access. A working directory does not sandbox the agent. Review inferred destinations before confirming them. In scripts, `--yes` confirms a single inference. Multiple matches always require selection.
+
+## From a local change to a PR
+
+A Git implementation starts from a committed revision. The planner usually runs first. If System One (Clef) gives low priority a probability of at least 60%, Workgraph skips the written plan. No score means plan first. Either way, the implementation needs checks and an independent review. `workg show REF` shows the planning path and any recorded score.
+
+For a one-off checkout without a detected check, the Inbox asks for one before starting Pi. Use **Answer decision** or `workg answer REF`. Reply with `/check` followed by the exact command, for example `/check make test`. It runs in a clean checkout on the host, so include required setup on that line and leave out secrets. Close the task if you don't want to run a command.
+
+**Verified** means the change is local. Substitute the reference from the Inbox for `REF`.
+
+- **Inspect** with **v** or `workg diff REF`.
+- **Request changes** with **f**, **Follow up**, or `workg follow REF "Add a regression test"`. The next version gets another review.
+- **Keep it local** with **?** then **close**, or `workg close REF`. This archives the result.
+- **Preview** with **Make a PR** then **Cancel**, or `workg deliver REF --preview`.
+- **Open a PR** with **Make a PR** or type **make a PR** in **Follow up**. In a shell, use `workg follow REF "make a PR"` or `workg deliver REF`.
+
+Use **Workgraph · New task** and type **make a PR** to choose among eligible results. Pressing **d** in the terminal opens the same preview. Check the repo, base, branch and title. Only **Push branch and open PR** or the terminal confirmation publishes. Cancel keeps the result local. Scripts can confirm with `--yes`.
+
+Delivery creates a new branch with the exact reviewed tree. Later edits in the worktree stay out of it. An existing PR, an empty change, mismatched GitHub origins, a missing proof or a changed base prevent publication. A new review invalidates old previews. Approval and merge are separate operations. If a push or PR response is uncertain, check GitHub and `workg command UUID` before doing anything else.
 
 ## Follow a task
 
@@ -83,7 +102,7 @@ The filter matches project, group or GitHub repository. Use a unique project nam
 
 ## Subscribe to a repository
 
-Subscribe for ongoing monitoring, discovery and automatic coordination. A one-off task needs no subscription. Use **Workgraph · Subscriptions** in Rex, or run these commands in the shell. Replace `demo` with your checkout name.
+Subscribe for ongoing monitoring, GitHub discovery, shared issue history and project check settings. A one-off task needs no subscription. Use **Workgraph · Subscriptions** in Rex, or run these commands in the shell. Replace `demo` with your checkout name.
 
 ```sh
 cd ~/Developer/demo
@@ -140,14 +159,14 @@ For a dedicated PR screen with feedback input, run `workgraphd review-pr "PR_URL
 
 `workg status` and **Workgraph · Status** show projects, Inbox counts, Rex session state and the Slack adapter's last contact since the daemon started. An open session can have zero connected devices. The Slack timestamp records a successful Inbox read. It can't verify delivery to Slack.
 
-The optional `gjt-bot-ian` process uses the same host profile through `WORKG_PROFILE`. It can accept requests, watch for decisions and reviews, and run scheduled prompts. Emoji intake needs configured emoji. Starting the bot with `npm start` in its checkout also resumes its schedules. Run one instance. Rex works independently.
+The optional `gjt-bot-ian` process uses the same host profile through `WORKG_PROFILE`. It can accept requests, flag locally reviewed changes, watch for decisions and reviews, and run scheduled prompts. Reactions and schedules never opt into publication. Emoji intake needs configured emoji. Starting the bot with `npm start` in its checkout also resumes its schedules. Run one instance. Rex works independently.
 
 If something looks wrong, run `workg doctor` to check the service and `workg rex doctor` to check the palette. If a submission loses its response, use `workg command UUID` with the printed command ID before trying again.
 
 ## Where to make changes
 
 - **pi-workgraph** owns how agents claim, plan, implement, verify and close work.
-- **workgraphd** owns host tasks, workspace selection, subscriptions, auto-start, imports, discovery, standalone PR reviews, merge rules, API and receipts.
+- **workgraphd** owns host tasks, workspace selection, subscriptions, auto-start, imports, discovery, standalone PR reviews, merge rules, PR delivery, API and receipts.
 - **workg** owns CLI commands, terminal layout, key bindings and the review input field.
 - **workgraph-rex** owns native palette actions, prompts and pickers.
 - **gjt-bot-ian** owns Slack messages, emoji, deduplication and schedules.

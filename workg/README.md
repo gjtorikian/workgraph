@@ -16,7 +16,7 @@ workg run --scratch "Draft a proposal"
 workg subscriptions
 ```
 
-`--cwd` and `--scratch` start directly. Standalone Pi runs can edit files and use the host shell. Use `--read-only` for file inspection. Subscribe to a trusted checkout with `workg subscribe .` for ongoing monitoring and coordinated project workflows. Use `workg unsubscribe NAME` to stop watching. The original `projects` commands still work.
+`--cwd` and `--scratch` start directly. Use `--read-only` for file inspection. For a writable Git checkout, Workgraph uses the committed revision and keeps the implementation in a separate worktree. One-off work uses a private copy. Subscribe with `workg subscribe .` for ongoing monitoring, project check settings and discovery. Use trusted locations because agents and checks can run shell commands on the host. Use `workg unsubscribe NAME` to stop watching. The original `projects` commands still work.
 
 
 ```sh
@@ -38,6 +38,19 @@ In a single-PR Rex session, type directly below the findings.
 - **Approve & Merge** by typing `/merge` or `merge` and pressing **Enter**. This opens a confirmation for the displayed PR and commit. **Esc** cancels. Type `yes` and press **Enter** to use your GitHub account to approve if needed and squash-merge. This requires passing checks. An approval can remain if GitHub blocks the merge.
 
 Use **↑↓** to scroll. **Tab** shows reviewer runs and takes you back to the findings without losing your draft. From a run, press **Enter** to inspect tool calls.
+
+## Review locally and choose delivery
+
+System One can skip the written plan for low-priority work. A missing score keeps planning on. Checks and independent review still apply. If a one-off repo has no default check, answer the Inbox question with `/check` and a single verification command for that task.
+
+A **verified** result waits locally. Use **v** to view the diff and **f** for changes. Choose **Workgraph · Make a PR** in Rex or press **d** to preview. Confirming pushes the reviewed tree to a new branch and opens one PR. A follow-up of “make a PR” opens the same preview. Cancel to leave the work local, or use `workg close REF` to archive it.
+
+```sh
+workg show REF
+workg diff REF
+workg deliver REF --preview
+workg follow REF "make a PR"
+```
 
 ## Navigate
 

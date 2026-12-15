@@ -184,7 +184,17 @@ type sent struct {
 	r   obj
 	err error
 }
+type deliveryPreview struct {
+	plan deliveryPlan
+	err  error
+}
+type diffPreview struct {
+	data localDiff
+	err  error
+}
 type model struct {
+	delivery                                                                   deliveryPlan
+	diff                                                                       localDiff
 	taskChoices                                                                []taskChoice
 	review                                                                     bool
 	editor                                                                     reviewEditor
@@ -318,6 +328,10 @@ func (m *model) action(kind string) tea.Cmd {
 		m.attempt = 0
 		return m.load()
 	}
+	if kind == "diff" && i.Attention != nil && i.Attention.Kind == "verified" {
+		m.busy = true
+		return func() tea.Msg { d, e := readLocalDiff(i.Target); return diffPreview{d, e} }
+	}
 	if !slices.Contains(i.Actions, kind) {
 		switch {
 		case !m.s.Demo && cli != nil && len(cli.Meta.Commands) == 0:
@@ -330,6 +344,11 @@ func (m *model) action(kind string) tea.Cmd {
 		return nil
 	}
 	m.bound = i
+	if kind == "deliver" {
+		m.busy = true
+		m.notice = "Reading verified change…"
+		return func() tea.Msg { p, e := previewDelivery(i); return deliveryPreview{p, e} }
+	}
 	m.editing = kind
 	m.draft = ""
 	m.section = "compose"
@@ -347,6 +366,10 @@ func (m *model) submit() tea.Cmd {
 	}
 	if m.editing == "run" {
 		description := strings.TrimSpace(m.draft)
+		if wantsPR(description) {
+			m.notice = "Select a result and press d"
+			return nil
+		}
 		if description == "" {
 			m.notice = "Describe a task first"
 			return nil
@@ -379,6 +402,9 @@ func (m *model) submit() tea.Cmd {
 		a["decisionId"] = i.Attention.Decision
 		a["instructions"] = t
 	case "follow-up":
+		if wantsPR(t) {
+			return m.action("deliver")
+		}
 		a["instructions"] = t
 	case "reject-plan":
 		a["planId"] = i.Attention.Plan
@@ -389,6 +415,12 @@ func (m *model) submit() tea.Cmd {
 			return nil
 		}
 		switch k {
+		case "deliver":
+			if !m.delivery.matches(i.Target) {
+				m.notice = "Delivery changed. Preview again."
+				return nil
+			}
+			a = m.delivery.Action
 		case "approve-plan":
 			a["planId"] = i.Attention.Plan
 		case "merge":
@@ -510,6 +542,35 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.tail {
 			m.event = max(0, len(m.history)-1)
 		}
+	case diffPreview:
+		m.busy = false
+		if v.err != nil {
+			m.notice = v.err.Error()
+			return m, nil
+		}
+		if i, ok := m.current(); !ok || i.Target != v.data.Target {
+			m.notice = "Result changed"
+			return m, nil
+		}
+		m.diff = v.data
+		m.section = "diff"
+		m.scroll = 0
+	case deliveryPreview:
+		m.busy = false
+		if v.err != nil {
+			m.notice = v.err.Error()
+			return m, nil
+		}
+		if i, ok := m.current(); !ok || i.Target != m.bound.Target || !v.plan.matches(i.Target) {
+			m.notice = "Result changed"
+			return m, nil
+		}
+		m.delivery = v.plan
+		m.editing = "deliver"
+		m.section = "compose"
+		m.scroll = 0
+		m.draft = ""
+		m.notice = ""
 	case planned:
 		m.busy = false
 		if v.err != nil {
@@ -625,10 +686,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				cmd = m.submit()
 			case "ctrl+j":
 				m.draft += "\n"
-			case "up":
-				m.scroll++
-			case "down":
-				m.scroll = max(0, m.scroll-1)
+			case "up", "down":
+				if (key == "down") == (m.editing == "deliver") {
+					m.scroll++
+				} else {
+					m.scroll = max(0, m.scroll-1)
+				}
 			default:
 				m.draft = typed(m.draft, v)
 				m.scroll = 0
@@ -644,6 +707,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			switch m.section {
 			case "palette":
 				m.section = m.returnTo
+			case "diff":
+				m.section = "issue"
 			case "issue":
 				m.section = "inbox"
 			case "attempts":
@@ -659,6 +724,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.selectFirst()
 			}
 			return m, nil
+		}
+		if !m.review && (m.section == "issue" || m.section == "inbox" || m.section == "diff") && (key == "d" || key == "v") {
+			m.returnTo = m.section
+			kind := "deliver"
+			if key == "v" {
+				kind = "diff"
+			}
+			cmd = m.action(kind)
+			return m, cmd
 		}
 		if key == "?" || key == "a" || key == "f" || key == "p" {
 			if m.section == "palette" {
@@ -681,6 +755,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.actions = []string{"retry connection"}
 			} else if ok {
 				m.actions = []string{"inspect", "attempts"}
+				if i.Attention != nil && i.Attention.Kind == "verified" {
+					m.actions = append(m.actions, "diff")
+				}
 			}
 			m.actions = append(m.actions, "filter", "needs attention", "toggle archive", "supervisor", "back")
 			if ok && !m.offline {
@@ -744,6 +821,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.scroll = 0
 				cmd = m.load()
 			}
+		case "diff":
+			m.scroll = max(0, m.scroll+step)
 		case "issue":
 			m.scroll = max(0, m.scroll+step)
 			if enter && len(m.detail.Executions) > 0 {
@@ -871,9 +950,19 @@ func (m model) pane(w, h int) []string {
 		for _, p := range m.s.Projects {
 			l = append(l, flat(p.Name+"  "+projectState(p)))
 		}
+	case "diff":
+		if m.diff.Target != i.Target {
+			return []string{"Result changed. Refresh first."}
+		}
+		l = wrap(m.diff.Diff, w)
 	case "palette":
 		idx = m.choice
-		l = m.actions
+		l = slices.Clone(m.actions)
+		for j, k := range l {
+			if k == "deliver" {
+				l[j] = "Make a PR…"
+			}
+		}
 	case "attempts":
 		idx = m.attempt
 		for n, e := range m.detail.Executions {
@@ -908,6 +997,12 @@ func (m model) pane(w, h int) []string {
 			choice := m.taskChoices[m.choice]
 			l = wrap(fmt.Sprintf("Workspace %d/%d\n%s\n%s\n\n%s", m.choice+1, len(m.taskChoices), choice.Label, choice.Location, m.draft), w)
 			break
+		}
+		if m.editing == "deliver" {
+			l = wrap(m.delivery.text(), w)
+			keep := max(0, h-1)
+			start := min(m.scroll, max(0, len(l)-keep))
+			return append(l[start:min(len(l), start+keep)], clipped("Type yes to publish > "+m.draft+"▏", w))
 		}
 		question := "Type yes to confirm " + m.editing
 		switch m.editing {
@@ -1000,6 +1095,12 @@ func (m model) View() string {
 	}
 	if m.section != "inbox" {
 		hints = "↵ open  a answer  ? actions  Esc back"
+	}
+	if i, ok := m.current(); ok && (m.section == "issue" || m.section == "diff") && i.Attention != nil && i.Attention.Kind == "verified" {
+		hints = "v diff  f follow up  Esc back"
+		if slices.Contains(i.Actions, "deliver") {
+			hints = "v diff  d make PR  f follow  Esc back"
+		}
 	}
 	if m.section == "compose" {
 		hints = "↵ send  ↑↓ scroll  Esc cancel"

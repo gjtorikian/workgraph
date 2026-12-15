@@ -33,6 +33,9 @@ func taskCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
+		if wantsPR(description) {
+			return fail(2, "Choose the verified result first. Use workg deliver REF.")
+		}
 		if strings.TrimSpace(description) == "" {
 			return fail(2, "Describe a task.")
 		}

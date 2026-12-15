@@ -15,6 +15,9 @@ import (
 // The interpreter has no work tools and cannot submit a command. A proposal
 // must name a visible, eligible issue or project and pass normal v1 validation.
 func interpret(text string, d *detail) error {
+	if d == nil && wantsPR(text) {
+		return fail(2, "Choose the verified result first. Use workg deliver REF.")
+	}
 	if strings.TrimSpace(text) == "" {
 		return fail(2, "Expected a question")
 	}
@@ -79,6 +82,9 @@ func interpret(text string, d *detail) error {
 		}
 		a["target"] = i.Target
 		if intent.Kind == "answer" {
+			if strings.HasPrefix(strings.TrimSpace(intent.Text), "/check") {
+				return fail(2, "Enter a verification command yourself with workg answer REF.")
+			}
 			a["decisionId"] = i.Attention.Decision
 		}
 		if intent.Kind == "answer" || intent.Kind == "follow-up" {

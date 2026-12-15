@@ -90,10 +90,35 @@ local function forHost(binary, profile, host, rehearsal)
     end
     return confirm(data,{kind="import",projectId=item.projectId,urls={item.url}},item.project,"Import and start work",item.url)
   end
-  local function new_task(data)
+  local perform
+  local function wants_pr(text)
+    local words=text:lower():gsub("%s+"," "):gsub("^ ",""):gsub("[ .!?]+$","")
+    words=words:gsub("^please ",""):gsub(" please$",""):gsub(" pull request$"," pr")
+    return words:match("^make a pr$") or words:match("^create a pr$") or words:match("^open a pr$")
+      or words:match("^make pr$") or words:match("^create pr$") or words:match("^open pr$")
+      or words:match("^make the pr$") or words:match("^create the pr$") or words:match("^open the pr$")
+  end
+  local function delivery(data,v)
+    if not enabled(data.commands,"deliver") or not enabled(v.actions,"deliver") then return skip("No verified change for a new PR") end
+    local plan=cli({"deliver","--preview",v.ref})
+    local a=plan.action
+    if not a or a.kind~="deliver" or not a.confirmed or not a.target
+        or a.target.version~=v.target.version or a.target.issueId~=v.target.issueId
+        or a.target.projectId~=v.target.projectId then return skip("Result changed. Inspect it again.") end
+    local choice,why=pick("Open PR in "..a.repository.." → "..a.baseBranch,{
+      {id="cancel",title="Cancel",subtitle="Keep this result local"},
+      {id="view",title="Inspect local result",subtitle=plan.stat,detail=a.tree:sub(1,12)},
+      {id="send",title="Push branch and open PR",subtitle=a.title,detail=a.branch},
+    })
+    if choice=="view" then return open(v.ref) end
+    if choice~="send" then return skip(why) end
+    return cli({"submit"},{hostId=host,commandId=data.commandId,action=a})
+  end
+  local function new_task(data, ctx)
     local text,why=input("What should Pi do?")
     if text then text=text:match("^%s*(.-)%s*$") end
     if not text then return skip(why) end
+    if wants_pr(text) then return perform(ctx,"deliver") end
     local plans=cli({"run","--preview","-"},text)
     local selected=plans.choices[1]
     if #plans.choices>1 then
@@ -110,7 +135,6 @@ local function forHost(binary, profile, host, rehearsal)
     end
     return confirm(data,selected.action,selected.label,"Start task",selected.location.." · "..text)
   end
-  local perform
   perform = function(ctx, kind, selected_ref)
     if kind == "inbox" then return open() end
     if kind == "status" then
@@ -135,7 +159,7 @@ local function forHost(binary, profile, host, rehearsal)
       if kind=="projects" then return projects(data) end
       if kind=="discover" then return discover(data) end
       if not enabled(data.commands,kind) then return skip("Read-only host or unavailable command") end
-      if kind=="run" then return new_task(data) end
+      if kind=="run" then return new_task(data,ctx) end
     end
     local choices, by_id = {}, {}
     local project = kind=="create" or kind=="import"
@@ -162,9 +186,11 @@ local function forHost(binary, profile, host, rehearsal)
     end
     local v=by_id[selected]
     if not v then return skip(reason) end
+    if kind=="deliver" then return delivery(data,v) end
     if inspect then
       local report=cli({"rex","details"},{hostId=host,target=v.target})
       local runs=rehearsal and {} or {{id="open",title="Open terminal",subtitle=v.ref}}
+      if enabled(v.actions,"deliver") and not rehearsal then table.insert(runs,{id="deliver",title="Make a PR…",subtitle=v.ref}) end
       local can_answer=enabled(v.actions,"answer")
       if can_answer and not rehearsal then table.insert(runs,{id="answer",title="Answer decision",subtitle=v.attention.summary}) end
       for _, run in ipairs(report.runs or {}) do
@@ -173,6 +199,7 @@ local function forHost(binary, profile, host, rehearsal)
       local chosen, why=pick(v.title,runs)
       if not chosen then return skip(why) end
       if chosen=="open" then return open(v.ref) end
+      if chosen=="deliver" then return perform(ctx,"deliver",v) end
       if chosen=="answer" then return perform(ctx,"answer",v) end
       local log=cli({"rex","details"},{hostId=host,target=v.target,trace=chosen})
       local events=rehearsal and {} or {{id="open",title="Open terminal",subtitle=v.ref}}
@@ -202,6 +229,7 @@ local function forHost(binary, profile, host, rehearsal)
       local question=kind=="answer" and v.attention.summary or kind=="import" and "Import HTTPS links" or kind=="create" and "What needs doing?" or "Follow-up instructions"
       local value, why=input(question)
       if not value then return skip(why) end
+      if kind=="follow-up" and wants_pr(value) then return delivery(data,v) end
       preview=value
       if kind=="create" then action.description=value
       elseif kind=="import" then
@@ -222,7 +250,7 @@ return function(binary, profile, host)
   for _, row in ipairs({
     {"status","Status"}, {"projects","Subscriptions"}, {"discover","Discover"},
     {"inbox","Inbox"}, {"run","New task"}, {"create","New project issue"}, {"import","Import"},
-    {"review","Review this"}, {"inspect","Inspect run"},
+    {"review","Review this"}, {"inspect","Inspect run"}, {"deliver","Make a PR"},
     {"answer","Answer decision"}, {"follow-up","Follow up"},
     {"sample","Test prompts with sample data"}
   }) do

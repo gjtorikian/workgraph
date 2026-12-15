@@ -1,0 +1,103 @@
+package main
+
+import (
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/gjtorikian/workg/client"
+)
+
+func TestRequestPRIsAnExplicitInstruction(t *testing.T) {
+	for _, text := range []string{"make a PR", "Please create a pull request!", "  open   the Pr please. ", "MAKE PR"} {
+		if !wantsPR(text) {
+			t.Errorf("missed request %q", text)
+		}
+	}
+	for _, text := range []string{"", "Don't make a PR", "I may want to make a PR", "Fix it and open a PR", "make a PR and merge it", "make a PR\nfor something else", "approve this PR", "please review this"} {
+		if wantsPR(text) {
+			t.Errorf("unexpected delivery %q", text)
+		}
+	}
+}
+
+func TestManualDeliveryMobile(t *testing.T) {
+	old := cli
+	defer func() { cli = old }()
+	cli = &client.Client{Meta: client.Meta{HostID: "host", Commands: []string{"deliver", "follow-up"}}}
+	target := client.Target{ProjectID: "tasks", IssueID: "t-123", Version: "one"}
+	issue := client.Issue{Target: target, Task: &client.Task{Mode: "workflow", State: "verified"}, Attention: &client.Attention{Kind: "verified", ID: "attn"}, Actions: []string{"close", "follow-up", "deliver"}}
+	d := detail{Issue: issue, Result: "Reviewed", Planning: "Skipped written plan · System One scored low priority 98%"}
+	for _, s := range []string{"workg diff tasks/t-123", "workg deliver tasks/t-123", "System One"} {
+		if !strings.Contains(d.text(), s) {
+			t.Fatal(d.text())
+		}
+	}
+	m := model{section: "inbox", w: 34, h: 13, s: client.Snapshot{HostID: "host", Issues: []client.Issue{issue}}}
+	m.selectFirst()
+	if len(badges(m.s, false)) == 0 {
+		t.Fatal("no Activity for reviewed result")
+	}
+	update := func(msg tea.Msg) tea.Cmd {
+		next, cmd := m.Update(msg)
+		m = next.(model)
+		for _, line := range strings.Split(m.View(), "\n") {
+			if ansi.StringWidth(line) > m.w {
+				t.Fatalf("mobile overflow %q", line)
+			}
+		}
+		return cmd
+	}
+	key := func(s string) tea.Cmd { return update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}) }
+	enter := func() tea.Cmd { return update(tea.KeyMsg{Type: tea.KeyEnter}) }
+	if key("v") == nil {
+		t.Fatal("diff not requested")
+	}
+	update(diffPreview{data: localDiff{HostID: "host", Target: target, Diff: "+reviewed"}})
+	if !strings.Contains(m.View(), "+reviewed") {
+		t.Fatal(m.View())
+	}
+	key("f")
+	key("make a PR")
+	if enter() == nil || !m.busy {
+		t.Fatal("no preview requested")
+	}
+	plan := deliveryPlan{HostID: "host", Stat: strings.Repeat("many-file-changes\n", 18), Action: obj{
+		"kind": "deliver", "confirmed": true, "target": obj{"projectId": "tasks", "issueId": "t-123", "version": "one"},
+		"tree": strings.Repeat("a", 40), "baseBranch": "main", "baseCommit": strings.Repeat("b", 40), "repository": "example/demo", "branch": "workgraph/abc", "title": "Add notes",
+	}}
+	update(deliveryPreview{plan: plan})
+	if !strings.Contains(m.View(), "example/demo") || m.draft != "" || m.editing != "deliver" {
+		t.Fatal(m.View())
+	}
+	if enter() != nil {
+		t.Fatal("empty submission published a change")
+	}
+	update(tea.KeyMsg{Type: tea.KeyDown})
+	if m.scroll != 1 {
+		t.Fatal("down must reveal more files")
+	}
+	update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.section != "diff" || m.busy {
+		t.Fatal("cancel did not return to diff")
+	}
+	if key("d") == nil {
+		t.Fatal("d did not request preview")
+	}
+	update(deliveryPreview{plan: plan})
+	key("yes")
+	m.s.Issues[0].Target.Version = "changed"
+	if enter() != nil || m.busy {
+		t.Fatal("changed result accepted")
+	}
+	m.s.Issues[0].Target = target
+	m.delivery.HostID = "wrong"
+	if enter() != nil || m.busy {
+		t.Fatal("wrong host accepted")
+	}
+	m.delivery = plan
+	if enter() == nil || !m.busy {
+		t.Fatal("explicit confirmation rejected", m.View())
+	}
+}
