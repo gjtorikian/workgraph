@@ -15,15 +15,16 @@ workg rex open
 Join **Workgraph** in Rex. On the Mac open the palette with ⇧⌘P and enter Workgraph. On the iPhone open the palette in the same session. Try **Test prompts with sample data** to exercise the picker and text field without sending an answer. Escape may clear the field first. Cancel again to dismiss it.
 
 - **Status** shows the work host, Inbox, Rex session and Slack contact. See the [daily guide](https://github.com/gjtorikian/workg/blob/main/docs/daily-use.md) or run `workg guide` in Command.
-- **Projects** lists checkouts. Register a trusted Git root with a host path like `~/Developer/demo`. Existing work may start. Select a project to preview removal. Confirmation keeps its files and history.
+- **New task** accepts a text request or a PR URL. Pick among matching checkouts when needed. The preview shows the workspace and run mode before you confirm. For standalone runs, Pi can edit files and use the host shell. Multiple workspaces use read-only inspection. Press **n** in the Inbox for the terminal version.
+- **Subscriptions** lists watched checkouts. Register a trusted Git root with a host path like `~/Developer/demo`. Existing work may start. Select a project to preview removal. Confirmation keeps its files and history.
 - **Discover** searches for review requests or assigned GitHub issues. Select a result to preview it. Only confirmation queues a private review or imports an issue for implementation.
 - **Inbox** reuses the bound inbox. Press h in the terminal for completed work.
 - **Inspect run** lets you pick an issue, an attempt and a recorded event. Choose **Open terminal** to follow the issue live.
 - **Inspect rehearsal** works only in a temporary session launched by `scripts/rehearse.mjs` in workgraphd. It shows the pending sample decision and its simulated failed check. All other actions keep using your installed profile.
-- **New work**, **Import**, **Review this**, **Answer decision** and **Follow up** require a writable host and the matching session. Review uses the focused issue when available. Otherwise choose the issue. Review is bound to the observed PR revision.
+- **New project issue**, **Import**, **Review this**, **Answer decision** and **Follow up** require a writable host and the matching session. Review uses the focused issue when available. Otherwise choose the issue. Review is bound to the observed PR revision.
 - Read the preview and choose **Send** to submit. Cancel is the default. A stale selection requires a fresh pick. After a lost response look up the command ID before resubmitting.
 
-The Lua module calls the installed binary with an argument array and passes private input as JSON over stdin. The CLI owns the authenticated connection, resolves targets and publishes Activity from one inbox. The optional Slack consumer owns away notifications. Run `workg rex uninstall` to remove the managed include. The Workgraph session and the daemon have independent lifetimes.
+The Lua module calls the installed binary with an argument array and passes private input over stdin. The CLI owns the authenticated connection, resolves targets and publishes Activity from one inbox. The optional Slack consumer owns away notifications. Run `workg rex uninstall` to remove the managed include. The Workgraph session and the daemon have independent lifetimes.
 
 ## Development
 

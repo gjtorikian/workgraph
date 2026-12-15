@@ -2,7 +2,7 @@
 local actions, sent, picks, prompts = {}, {}, {}, {}
 local ctx={session_id="session:1",block_id="block:1"}
 local target={projectId="demo",issueId="i",version="v1"}
-local view={hostId="h",session=ctx.session_id,commandId="uuid",commands={"project-add","project-remove","answer","create","follow-up","import","review"},
+local view={hostId="h",session=ctx.session_id,commandId="uuid",commands={"run","project-add","project-remove","answer","create","follow-up","import","review"},
   projects={{name="Demo",projectId="demo",stale=false,coordinator="stopped",version="p1"}},
   issues={{target=target,title="Example",ref="demo/i",attention={decisionId="d1",summary="Continue?"},actions={"answer","follow-up","review"}}}}
 rex={
@@ -17,6 +17,13 @@ rex={
   assert(not table.concat(argv," "):match("private"))
   local data=view
   if argv[5]=="submit" then table.insert(sent,opts.stdin);data={hostId="h",state="applied"}
+  elseif argv[5]=="run" then
+    assert(argv[6]=="--preview" and argv[7]=="-" and opts.stdin=="private")
+    local choices={}
+    for _,path in ipairs({"/a","/b"}) do
+      table.insert(choices,{label="Pi in checkout",location=path,action={kind="run",description=opts.stdin,paths={path}}})
+    end
+    data={hostId="h",choices=choices}
   elseif argv[5]=="status" then data={hostId="h",lines={"Inbox"}}
   elseif argv[5]=="discover" then
     assert(argv[6]=="--reviews" or argv[6]=="--assigned" or #argv==5)
@@ -69,6 +76,12 @@ picks={"assigned","2","send"};actions.workgraph_discover(ctx)
 assert(sent[7].action.kind=="import" and sent[7].action.urls[1]=="https://github.com/example/demo/issues/2")
 assert(#sent==7)
 
+assert(actions.workgraph_run({session_id="other"}).skipped)
+assert(actions.workgraph_run(ctx).skipped)
+prompts={"private"};picks={"1","cancel"};assert(actions.workgraph_run(ctx).skipped)
+assert(#sent==7)
+prompts={"private"};picks={"2","send"};actions.workgraph_run(ctx)
+assert(#sent==8 and sent[8].action.kind=="run" and sent[8].action.paths[1]=="/b")
 local rehearsal=actions.workgraph_rehearsal
 local binding={session=ctx.session_id,profile="/temporary",hostId="sample"}
 local answers=0

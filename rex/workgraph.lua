@@ -4,7 +4,7 @@ local function forHost(binary, profile, host, rehearsal)
     local argv = {binary, "--profile", profile, "--json"}
     for _, arg in ipairs(args) do table.insert(argv, arg) end
     local opts = {timeout = 40}
-    if input then opts.stdin = assert(rex.json.encode(input)) end
+    if input then opts.stdin = type(input)=="string" and input or assert(rex.json.encode(input)) end
     local result, err = rex.exec(argv, opts)
     if not result then error(err) end
     local data = rex.json.decode(result.stdout)
@@ -45,22 +45,22 @@ local function forHost(binary, profile, host, rehearsal)
   local function projects(data)
     local rows={}
     if enabled(data.commands,"project-add") then
-      table.insert(rows,{id="add",title="Register a checkout…",subtitle="On the work host"})
+      table.insert(rows,{id="add",title="Subscribe to a checkout…",subtitle="On the work host"})
     end
     for j,p in ipairs(data.projects) do
       local state=p.stale and "unavailable" or p.autoPaused and "paused" or p.coordinator=="stopped" and "idle" or p.coordinator
       table.insert(rows,{id=tostring(j),title=p.name,subtitle=state,detail=p.githubRepository or p.group})
     end
-    local choice,why=pick("Projects",rows)
+    local choice,why=pick("Subscriptions",rows)
     if choice=="add" then
       local path,reason=input("Trusted checkout · /path or ~/path")
       if not path then return skip(reason) end
-      return confirm(data,{kind="project-add",path=path},"Existing work may start","Register checkout",path)
+      return confirm(data,{kind="project-add",path=path},"Existing work may start","Subscribe",path)
     end
     local p=data.projects[tonumber(choice)]
     if not p then return skip(why) end
     return confirm(data,{kind="project-remove",projectId=p.projectId,version=p.version,confirmed=true},
-      p.name.." · keep files and history","Unregister and forget check override",p.projectId)
+      p.name.." · keep files and history","Unsubscribe and forget check override",p.projectId)
   end
   local function discover(data)
     local category,why=pick("Find GitHub work",{
@@ -90,6 +90,26 @@ local function forHost(binary, profile, host, rehearsal)
     end
     return confirm(data,{kind="import",projectId=item.projectId,urls={item.url}},item.project,"Import and start work",item.url)
   end
+  local function new_task(data)
+    local text,why=input("What should Pi do?")
+    if text then text=text:match("^%s*(.-)%s*$") end
+    if not text then return skip(why) end
+    local plans=cli({"run","--preview","-"},text)
+    local selected=plans.choices[1]
+    if #plans.choices>1 then
+      local options={}
+      for j,choice in ipairs(plans.choices) do
+        table.insert(options,{id=tostring(j),title=choice.location,subtitle=choice.label})
+      end
+      local key,reason=pick("Choose a workspace",options)
+      selected=plans.choices[tonumber(key)]
+      if not selected then return skip(reason) end
+    end
+    if not selected or (selected.action.kind~="review" and (selected.action.kind~="run" or selected.action.description~=text)) then
+      return skip("Task changed. Preview again.")
+    end
+    return confirm(data,selected.action,selected.label,"Start task",selected.location.." · "..text)
+  end
   local perform
   perform = function(ctx, kind, selected_ref)
     if kind == "inbox" then return open() end
@@ -115,6 +135,7 @@ local function forHost(binary, profile, host, rehearsal)
       if kind=="projects" then return projects(data) end
       if kind=="discover" then return discover(data) end
       if not enabled(data.commands,kind) then return skip("Read-only host or unavailable command") end
+      if kind=="run" then return new_task(data) end
     end
     local choices, by_id = {}, {}
     local project = kind=="create" or kind=="import"
@@ -199,8 +220,8 @@ end
 return function(binary, profile, host)
   local perform=forHost(binary,profile,host)
   for _, row in ipairs({
-    {"status","Status"}, {"projects","Projects"}, {"discover","Discover"},
-    {"inbox","Inbox"}, {"create","New work"}, {"import","Import"},
+    {"status","Status"}, {"projects","Subscriptions"}, {"discover","Discover"},
+    {"inbox","Inbox"}, {"run","New task"}, {"create","New project issue"}, {"import","Import"},
     {"review","Review this"}, {"inspect","Inspect run"},
     {"answer","Answer decision"}, {"follow-up","Follow up"},
     {"sample","Test prompts with sample data"}
