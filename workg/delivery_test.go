@@ -22,6 +22,23 @@ func TestRequestPRIsAnExplicitInstruction(t *testing.T) {
 	}
 }
 
+func TestWorktreeAfterMerge(t *testing.T) {
+	issue := client.Issue{Target: client.Target{ProjectID: "p", IssueID: "merged"}}
+	d := detail{Issue: issue, WorktreeCleanup: &worktreeCleanup{State: "removed", Reason: "Removed after merge. Kept branch workgraph/merged."}}
+	for _, text := range []string{d.text(), strings.Join((model{detail: d}).contextLines(issue, 80), "\n")} {
+		if !strings.Contains(text, "Kept branch workgraph/merged") || strings.Contains(text, "Workspace") {
+			t.Error(text)
+		}
+	}
+	d.Workspace = "/checkout"
+	d.WorktreeCleanup = &worktreeCleanup{State: "kept", Reason: "Ignored files present."}
+	for _, text := range []string{d.text(), strings.Join((model{detail: d}).contextLines(issue, 80), "\n")} {
+		if !strings.Contains(text, "Kept · Ignored files present.") || !strings.Contains(text, "/checkout") {
+			t.Error(text)
+		}
+	}
+}
+
 func TestManualDeliveryMobile(t *testing.T) {
 	old := cli
 	defer func() { cli = old }()

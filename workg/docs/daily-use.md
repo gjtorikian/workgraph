@@ -119,7 +119,13 @@ The normal Inbox hides completed items with no outstanding request. Press **h** 
 
 The issue keeps the source ID so a repeated import can find the existing record. Use `workg show REF` for the findings or plan, `workg runs REF` for attempts and `workg tools REF` for recorded events. A follow-up can use that context. Detailed event previews age out after 30 days or sooner at the 1 GiB limit.
 
-Closing a verified result keeps it local. Deleting a project issue loses its comments and duplicate-import protection. It leaves any separate Git worktrees on disk. If space is the concern, inspect those checkouts separately. They may contain the only copy of an unpublished change.
+Closing a verified result keeps it local. Deleting a project issue loses its comments and duplicate-import protection. It leaves any separate Git worktrees on disk. They may contain the only copy of an unpublished change.
+
+### What happens to a worktree after merge?
+
+As soon as the host sees the linked delivery merge, it checks whether it can remove Pi's temporary checkout. This includes one-off implementations. Your original checkout, branches, private task base and issue history stay in place. A follow-up can reopen the retained branch at the recorded commit.
+
+Open the archived item in Rex or run `workg show REF` for the cleanup result. The host keeps active or locked checkouts, uncertain matches, local changes, untracked files and even ignored files. A published change can still be staged locally. Inspect it with `git -C <path> status --ignored` before doing anything with those files. Once a checkout is clean, the next PR check retries cleanup. Run `workg prs --refresh` to check now.
 
 ## Answer a question in Rex
 

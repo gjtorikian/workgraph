@@ -111,6 +111,9 @@ func (d detail) text() string {
 	if d.Workspace != "" {
 		lines = append(lines, "Workspace  "+d.Workspace)
 	}
+	if d.WorktreeCleanup != nil {
+		lines = append(lines, "Worktree  "+d.WorktreeCleanup.text())
+	}
 	if i.Task != nil {
 		if len(i.Task.After) > 0 {
 			lines = append(lines, "After "+strings.Join(i.Task.After, ", "))
@@ -161,19 +164,32 @@ func (d detail) text() string {
 	return safe(strings.Join(lines, "\n"))
 }
 
+type worktreeCleanup struct {
+	State  string `json:"state"`
+	Reason string `json:"reason"`
+}
+
+func (c worktreeCleanup) text() string {
+	if c.State == "kept" {
+		return "Kept · " + c.Reason
+	}
+	return c.Reason
+}
+
 type detail struct {
-	Result      string       `json:"result,omitempty"`
-	Workspace   string       `json:"workspace,omitempty"`
-	Turns       []obj        `json:"turns,omitempty"`
-	Issue       client.Issue `json:"issue"`
-	Description string       `json:"description,omitempty"`
-	Acceptance  string       `json:"acceptanceCriteria,omitempty"`
-	Plan        string       `json:"plan,omitempty"`
-	Planning    string       `json:"planning,omitempty"`
-	Review      string       `json:"review,omitempty"`
-	Executions  []obj        `json:"executions"`
-	Artifacts   []obj        `json:"artifacts"`
-	Timeline    []obj        `json:"timeline,omitempty"`
+	Result          string           `json:"result,omitempty"`
+	Workspace       string           `json:"workspace,omitempty"`
+	WorktreeCleanup *worktreeCleanup `json:"worktreeCleanup,omitempty"`
+	Turns           []obj            `json:"turns,omitempty"`
+	Issue           client.Issue     `json:"issue"`
+	Description     string           `json:"description,omitempty"`
+	Acceptance      string           `json:"acceptanceCriteria,omitempty"`
+	Plan            string           `json:"plan,omitempty"`
+	Planning        string           `json:"planning,omitempty"`
+	Review          string           `json:"review,omitempty"`
+	Executions      []obj            `json:"executions"`
+	Artifacts       []obj            `json:"artifacts"`
+	Timeline        []obj            `json:"timeline,omitempty"`
 }
 
 func inspect(t client.Target) (detail, error) {

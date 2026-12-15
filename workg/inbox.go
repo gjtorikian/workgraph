@@ -332,6 +332,10 @@ func (m model) contextLines(i client.Issue, w int) []string {
 			lines = append(lines, "", accent.Render("Workspace"))
 			plain(d.Workspace)
 		}
+		if d.WorktreeCleanup != nil {
+			lines = append(lines, "", accent.Render("Worktree"))
+			plain(d.WorktreeCleanup.text())
+		}
 	}
 	if i.Current != nil && reason == "" && !repeatedActivity(i, d, loaded) {
 		lines = append(lines, "")
