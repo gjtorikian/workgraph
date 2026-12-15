@@ -355,3 +355,30 @@ Read the host notice and use `workg command UUID` for the original receipt. Pres
 For example, edit the merge prompt in `workg/review.go`. Change the required GitHub checks in `workgraphd/server/github.ts`. Put rules shared across clients in the service or the core extension.
 
 After changing installed code, rebuild and reinstall it on the work host. Drain active work before restarting the daemon. For palette changes, follow the bundle and checksum steps in the workgraph-rex README and rerun `workg rex install`.
+
+### Start a new development session
+
+Give the agent this guide, a concrete example of what went wrong and the outcome you want. A short Markdown note next to your private working files can hold the task reference, the expected commit, the checkout path, what you already tried and which actions you want to keep manual. Keep private review text, host profiles, credentials and database snapshots out of public repositories.
+
+A starting prompt you can adapt is
+
+> Read the Workgraph daily guide under “Where to make changes” and my attached note. Check the branch and local changes in each relevant repository. Compare the source with what the host is running. Tell me which component owns the problem, what you verified and the smallest test that would reproduce it. Start with read-only inspection. Leave the Inbox, services and remote repositories unchanged.
+
+On the work host, `workg status` shows availability and task capacity. `workg inbox --all` includes the archive. `workg show REF` reads one card without starting an agent. An archived result describes a past run. Check the current branch and PR before using it.
+
+When changing the software, run the checks in each affected checkout.
+
+| Checkout | Checks |
+| --- | --- |
+| pi-workgraph, workgraphd, gjt-bot-ian | `npm run typecheck` and `npm test` |
+| workg | `go test ./...` and `go vet ./...` |
+| workgraph-rex | `lua test.lua` |
+
+From the parent of the checkouts, compare the two files shipped with the CLI against their sources.
+
+```sh
+cmp workgraphd/contract/openapi.yaml workg/fixtures/openapi.yaml
+cmp workgraph-rex/workgraph.lua workg/assets/workgraph.lua
+```
+
+A Lua change also needs the matching SHA-256 in `workg/rex.go`. Test the installed pair with `workg rex doctor`. An open terminal session keeps using its original binary until you reopen it.
