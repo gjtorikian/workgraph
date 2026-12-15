@@ -4,8 +4,8 @@ local ctx={session_id="session:1",block_id="block:1"}
 local stale_delivery=false
 local named_url="https://github.com/example/platform/pull/17"
 local slack_link="review https://example.slack.com/archives/C0123/p1700000000000001"
-local last_picker
-local task_links, url_opened, open_error, copied
+local last_picker,host_notices,batch_plan,latest_action
+local task_links, url_opened, open_error, copied, example_plan
 local marked,opened=0,0
 local target={projectId="demo",issueId="i",version="v1"}
 local view={hostId="h",session=ctx.session_id,commandId="uuid",commands={"run","project-add","project-remove","answer","create","follow-up","import","review"},
@@ -35,6 +35,7 @@ rex={
       title="Change",baseBranch="main",repository="example/demo",branch="workgraph/change",tree="abc"}}
   elseif argv[5]=="run" then
     assert(argv[6]=="--preview" and argv[7]=="-")
+    if batch_plan then return {ok=true,stdout=batch_plan} end
     if opts.stdin==slack_link then
       assert(not table.concat(argv," "):match("slack.com"))
       return {ok=true,stdout={hostId="h",via="slack",choices={{label="Private review · read-only named checkout",
@@ -51,7 +52,7 @@ rex={
       table.insert(choices,{label="Pi in checkout",location=path,action={kind="run",description=opts.stdin,paths={path}}})
     end
     data={hostId="h",choices=choices}
-  elseif argv[5]=="status" then data={hostId="h",lines={"Inbox"}}
+  elseif argv[5]=="status" then data={hostId="h",lines={"Inbox"},hostNotices=host_notices}
   elseif argv[5]=="discover" then
     assert(argv[6]=="--reviews" or argv[6]=="--assigned" or #argv==5)
     data={hostId="h",items={
@@ -69,8 +70,8 @@ rex={
     assert(argv[7]=="demo/i")
     opened=opened+1
   elseif argv[6]=="details" then
-    data={hostId="h",links=task_links,runs={{traceId="t",role="tester",state="failed"}},events={{kind="tool-end",tool="read",summary="Missing file"}}}
-  elseif argv[6]=="resolve" then data={hostId="h",action={kind="review",projectId="demo",url="https://github.com/example/demo/pull/1",headSha="abc"}}
+    data={hostId="h",links=task_links,plan=example_plan,runs={{traceId="t",role="tester",state="failed"}},events={{kind="tool-end",tool="read",summary="Missing file"}}}
+  elseif argv[6]=="resolve" then data={hostId="h",action=latest_action or {kind="review",projectId="demo",url="https://github.com/example/demo/pull/1",headSha="abc"}}
   end
   return {ok=true,stdout=data}
  end,
@@ -197,6 +198,51 @@ assert(last_picker.items[2].title=="Copy full thread and start work")
 picks={"1","send"};prompts={thread_url}
 assert(actions.workgraph_import(ctx).state=="applied" and #sent==15)
 assert(sent[15].action.kind=="import" and sent[15].action.urls[1]==thread_url and sent[15].action.projectId=="demo")
+table.insert(view.commands,"review-batch")
+local second_url=named_url.."1"
+local batch={kind="review-batch",description="review "..named_url.."\n"..second_url,items={
+  {url=named_url,headSha=string.rep("b",40),title="Limits"},
+  {url=second_url,headSha=string.rep("a",40),title="Scopes",after=named_url}
+}}
+batch_plan={hostId="h",choices={{label="Review 2 pull requests privately",location="1 dependency · no GitHub posts",action=batch}}}
+picks={"2","back","cancel"};prompts={batch.description}
+assert(actions.workgraph_run(ctx).skipped and #sent==15)
+assert(last_picker.items[3].detail:find("After example/platform#17",1,true))
+picks={"start"};prompts={"different"}
+assert(actions.workgraph_run(ctx).skipped and #sent==15)
+batch_plan.via="slack";picks={"start"};prompts={slack_link}
+assert(actions.workgraph_run(ctx).state=="applied" and #sent==16)
+assert(sent[16].action==batch)
+batch_plan=nil
+table.insert(view.commands,"reconcile")
+host_notices={{kind="uncertain-effect",noticeId="earlier",summary="Merge refused",canReconcile=true}}
+picks={"notice:1","cancel"}
+assert(actions.workgraph_status(ctx).skipped and #sent==16)
+picks={"notice:1","send"}
+assert(actions.workgraph_status(ctx).state=="applied" and #sent==17)
+assert(sent[17].action.kind=="reconcile" and sent[17].action.receiptId=="earlier")
+host_notices=nil
+local prev=view.issues[1]
+local private={target={projectId="tasks",issueId="t-1",version="1"},ref="tasks/t-1",title="Review",actions={"review-again","follow-up"},canSuggest=false}
+view.issues[1]=private
+latest_action={kind="review-again",projectId="tasks",target=private.target,url=named_url,headSha=string.rep("d",40)}
+picks={"1","review","send"}
+assert(actions.workgraph_inspect(ctx).state=="applied" and sent[18].action==latest_action)
+view.issues[1]={target=target,ref="demo/i",title="Plan",actions={"approve-plan"},attention={kind="plan",planId="plan1"}}
+example_plan="1. Run checks"
+table.insert(view.commands,"approve-plan")
+picks={"1","approve-plan","cancel"}
+assert(actions.workgraph_inspect(ctx).skipped and #sent==18)
+picks={"1","approve-plan","send"}
+assert(actions.workgraph_inspect(ctx).state=="applied" and sent[19].action.planId=="plan1" and sent[19].action.kind=="approve-plan")
+view.capabilities={"pr-push"}
+view.issues[1]={target=target,ref="demo/i",title="Work",actions={"follow-up"},attention={kind="verified"},pullRequest={url=named_url}}
+picks={"1","push","cancel"}
+assert(actions.workgraph_inspect(ctx).skipped and #sent==19)
+picks={"1","push","send"}
+assert(actions.workgraph_inspect(ctx).state=="applied" and sent[20].action.kind=="follow-up" and sent[20].action.instructions=="push")
+view.issues[1]=prev
+latest_action=nil
 local rehearsal=actions.workgraph_rehearsal
 local binding={session=ctx.session_id,profile="/temporary",hostId="sample"}
 local answers=0
