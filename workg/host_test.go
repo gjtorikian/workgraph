@@ -65,7 +65,7 @@ func TestPhoneProjects(t *testing.T) {
 	}
 }
 func TestGuideOffline(t *testing.T) {
-	for _, cmd := range []string{"projects add", "projects remove", "discover --reviews", "discover --assigned", "status", "guide setup", "inbox --all"} {
+	for _, cmd := range []string{"projects add", "projects remove", "workspaces add", "workspaces remove", "discover --reviews", "discover --assigned", "status", "guide setup", "inbox --all"} {
 		if !strings.Contains(dailyGuide, "workg "+cmd) {
 			t.Fatal("Missing daily command", cmd)
 		}

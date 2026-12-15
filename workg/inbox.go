@@ -294,6 +294,13 @@ func (m model) contextLines(i client.Issue, w int) []string {
 			head := i.PR.Head[:min(8, len(i.PR.Head))]
 			if len(i.Task.Paths) == 0 {
 				plain("Patch only · " + head + " · no checkout")
+			} else if c := i.Task.ReviewContext; c != nil {
+				where := map[string]string{"head": "PR head", "base": "PR base", "local": "local commit"}[c.Kind]
+				if where == "" {
+					where = "snapshot"
+				}
+				plain("Patch " + head + " · read-only")
+				plain("Source · " + where + " " + c.Commit[:min(8, len(c.Commit))])
 			} else {
 				plain("Patch " + head + " · read-only checkout")
 			}

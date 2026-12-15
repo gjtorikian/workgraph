@@ -60,7 +60,7 @@ func registerHostCommands(root *cobra.Command) {
 		return &cobra.Command{Use: use, Short: "Stop watching a project and keep its checkout and history", Args: cobra.ExactArgs(1), RunE: unsubscribe}
 	}
 	projects.AddCommand(addCmd("add PATH"), removeCmd("remove PROJECT"))
-	root.AddCommand(taskCommand(), deliveryCommand(), addCmd("subscribe PATH"), removeCmd("unsubscribe PROJECT"))
+	root.AddCommand(taskCommand(), deliveryCommand(), workspaceCommand(), addCmd("subscribe PATH"), removeCmd("unsubscribe PROJECT"))
 	discover := &cobra.Command{Use: "discover", Short: "Find GitHub requests in registered projects without starting work", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error {
 		kind := "all"
 		if reviews != assigned {
@@ -90,6 +90,88 @@ func registerHostCommands(root *cobra.Command) {
 				return listResult(obj{"markdown": guide}, strings.TrimSpace(guide))
 			},
 		})
+}
+
+type namedWorkspace struct {
+	Name       string `json:"name"`
+	Path       string `json:"path"`
+	Repository string `json:"githubRepository,omitempty"`
+	Available  bool   `json:"available"`
+	Review     bool   `json:"review"`
+	Version    string `json:"version"`
+}
+
+func namedWorkspaces() ([]namedWorkspace, error) {
+	var data struct {
+		HostID     string           `json:"hostId"`
+		Workspaces []namedWorkspace `json:"workspaces"`
+	}
+	if err := cli.Get(ctx, "/workspaces", &data); err != nil {
+		return nil, err
+	}
+	if data.HostID != cli.Meta.HostID {
+		return nil, fail(4, "Workspace host changed. Reconnect first.")
+	}
+	return data.Workspaces, nil
+}
+
+func workspaceCommand() *cobra.Command {
+	cmd := &cobra.Command{Use: "workspaces", Aliases: []string{"workspace"}, Short: "Name checkouts for tasks and read-only PR reviews without subscribing", Args: cobra.NoArgs, RunE: func(_ *cobra.Command, _ []string) error {
+		rows, err := namedWorkspaces()
+		if err != nil {
+			return err
+		}
+		var lines []string
+		for _, row := range rows {
+			note := "local only"
+			switch {
+			case !row.Available:
+				note = "checkout unavailable"
+			case row.Review:
+				note = row.Repository + " · read-only reviews"
+			case row.Repository != "":
+				note = row.Repository + " · multiple matches"
+			}
+			lines = append(lines, flat(row.Name), "  "+flat(note))
+		}
+		if len(rows) == 0 {
+			lines = append(lines, "No named checkouts. Use workg workspaces add PATH.")
+		}
+		return listResult(rows, strings.Join(lines, "\n"))
+	}}
+	var name string
+	add := &cobra.Command{Use: "add PATH", Short: "Remember a trusted checkout on the host. Enables read-only review context.", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
+		root := args[0]
+		if root == "" {
+			return fail(2, "Expected a checkout path")
+		}
+		if !strings.HasPrefix(root, "~/") {
+			path, err := filepath.Abs(root)
+			if err != nil {
+				return err
+			}
+			root = path
+		}
+		if name == "" {
+			name = filepath.Base(root)
+		}
+		return send(envelope(obj{"kind": "workspace-add", "path": root, "name": name}))
+	}}
+	add.Flags().StringVar(&name, "name", "", "name to use in requests (default directory name)")
+	remove := &cobra.Command{Use: "remove NAME", Short: "Forget a workspace name and keep the checkout", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
+		rows, err := namedWorkspaces()
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if row.Name == args[0] {
+				return send(envelope(obj{"kind": "workspace-remove", "name": row.Name, "version": row.Version}))
+			}
+		}
+		return fail(2, "Unknown workspace name. Check workg workspaces.")
+	}}
+	cmd.AddCommand(add, remove)
+	return cmd
 }
 
 func projectState(p client.Project) string {

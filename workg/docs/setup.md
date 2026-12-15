@@ -163,7 +163,9 @@ Expect **active**, zero projects initially, **Pi in private task directory** and
 
 Try `workg run --preview --cwd . "Check the test suite"` inside a trusted Git checkout with a commit. To watch it permanently, use `workg subscribe .`. Existing eligible work can start immediately. For a new checkout, configure a test command that works in a clean worktree. For one-off work, answer a missing-check prompt with `/check COMMAND`. A real task can incur model charges.
 
-For repository nicknames and search roots, put `workspaces.json` beside `profile.json`. For instance, `{"roots":["~/Developer"],"aliases":{"example app":"~/Developer/example"}}`. An explicit `--cwd` works without aliases.
+For a checkout you use on request, run `workg workspaces add ~/Developer/example --name "example app"`, then `workg workspaces`. This gives a private PR review read-only file tools when exactly one named checkout matches the GitHub owner and repo. Naming a checkout leaves subscriptions and repository polling alone.
+
+The daemon keeps names and optional search roots in `workspaces.json` beside `profile.json`. For instance, `{"roots":["~/Developer"],"aliases":{"example app":"~/Developer/example"}}`. Existing aliases work immediately. Search roots help find destinations for tasks. A search root alone never grants a PR review local file access. An explicit `--cwd` works without aliases. Check paths with `workg workspaces --json` after moving hosts.
 
 ### Optional Slack
 

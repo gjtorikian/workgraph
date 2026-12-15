@@ -85,10 +85,15 @@ type PR struct {
 	Reviews        int    `json:"reviews,omitempty"`
 }
 type Task struct {
-	State string   `json:"state"`
-	Mode  string   `json:"mode"`
-	Paths []string `json:"paths"`
-	After []string `json:"after"`
+	State         string         `json:"state"`
+	Mode          string         `json:"mode"`
+	Paths         []string       `json:"paths"`
+	After         []string       `json:"after"`
+	ReviewContext *ReviewContext `json:"reviewContext,omitempty"`
+}
+type ReviewContext struct {
+	Kind   string `json:"kind"`
+	Commit string `json:"commit"`
 }
 type Issue struct {
 	Task        *Task      `json:"task,omitempty"`

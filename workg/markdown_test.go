@@ -120,6 +120,10 @@ func TestInboxAndReviewPanelsRenderProseOnly(t *testing.T) {
 	if got := ansi.Strip(m.View()); !strings.Contains(got, "Patch abcdef12 · read-only checkout") || !strings.Contains(got, "/workspace/**literal**") {
 		t.Fatal(got)
 	}
+	i.Task.ReviewContext = &client.ReviewContext{Kind: "base", Commit: "fedcba98765"}
+	if got := ansi.Strip(m.View()); !strings.Contains(got, "Source · PR base fedcba98") || !strings.Contains(m.detail.text(), "base fedcba98765 (read-only)") {
+		t.Fatal(got)
+	}
 	press(m, "tab")
 	press(m, "**keep draft markers**")
 	check()

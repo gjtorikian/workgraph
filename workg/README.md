@@ -8,6 +8,8 @@ Manage work from a terminal or the Workgraph palette in Rex. Go 1.26 builds one 
 
 In Rex choose **Workgraph · New task** or press **n** in the Inbox. Describe the work, check the workspace and confirm. One-off tasks share the Inbox with project workflows.
 
+For a frequently used checkout, run `workg workspaces add ~/Developer/platform --name "acme monorepo"`. Use `workg workspaces` to list names. A private PR review can read local source when a single named checkout matches the exact GitHub owner and repository. Naming a checkout adds no subscription or repository polling. See the [daily guide](docs/daily-use.md#name-a-checkout-without-subscribing).
+
 ```sh
 workg run "Write a launch checklist"
 workg run --preview "Find the flaky tests in demo"

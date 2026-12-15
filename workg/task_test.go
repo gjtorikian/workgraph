@@ -67,6 +67,12 @@ func TestTaskResultAndRexScratch(t *testing.T) {
 }
 func TestSubscriptionAliases(t *testing.T) {
 	root := rootCommand()
+	for _, path := range []string{"workspaces", "workspaces add", "workspaces remove"} {
+		found, _, err := root.Find(strings.Fields(path))
+		if err != nil || found.CommandPath() != "workg "+path {
+			t.Fatalf("%s: %v %v", path, found, err)
+		}
+	}
 	for input, want := range map[string]string{"subscriptions": "subscriptions", "projects": "subscriptions", "projects add": "add", "projects remove": "remove", "subscribe": "subscribe", "unsubscribe": "unsubscribe", "run": "run"} {
 		cmd, _, err := root.Find(strings.Fields(input))
 		if err != nil || cmd.Name() != want {

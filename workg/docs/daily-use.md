@@ -13,6 +13,7 @@ One computer owns the checkouts, stores and running work. In this setup it's the
 ```sh
 workg status
 workg brief
+workg workspaces
 workg subscriptions
 workg discover
 workg inbox
@@ -67,7 +68,7 @@ workg run --read-only --cwd . "Explain the build"
 - **A folder outside Git** runs Pi directly in the selected directory. Like scratch work, it has no Git review or PR step.
 - **One subscribed checkout** sends changes through the usual Pi Workgraph workflow, with its planning, review and check rules.
 - **Multiple workspaces** or `--read-only` give Pi only file inspection tools. To change code in several repositories, submit a task for each.
-- **A PR URL** pasted into New task or passed to `workg review` starts a private review. Outside subscriptions it reviews only the pinned patch, up to 100 KB, with no tools. Use the dedicated review session below for checkout context and merge controls.
+- **A PR URL** pasted into New task or passed to `workg review` starts a private review. Workgraph fetches the diff and verifies the PR commit. A subscribed project or a unique [named checkout](#name-a-checkout-without-subscribing) gives Pi read-only tools. Other reviews use the patch alone. GitHub checks and approvals refresh separately, so **GitHub status pending** can appear after the review is ready.
 
 Writable standalone runs have the work host's permissions, including shell access. A working directory does not sandbox the agent. Review inferred destinations before confirming them. In scripts, `--yes` confirms a single inference. Multiple matches always require selection.
 
@@ -157,6 +158,24 @@ workg inbox --all
 The filter matches project, group or GitHub repository. Use a unique project name in commands. Use the full project ID when names collide. A work reference like `demo/api-42` is a project and issue ID. An issue ID alone works if unique.
 
 **Idle** means no coordinator is running. This is normal for an empty project. **Paused** means someone stopped automatic coordinator starts. Use `workg coordinator start demo` to launch again. **Unavailable** means the host couldn't read the store. Check the checkout and `workg inbox` for notices.
+
+## Name a checkout without subscribing
+
+Name a trusted Git checkout when you use it often but only want Workgraph to act on request. Run these commands on the work host.
+
+```sh
+workg workspaces add ~/Developer/platform --name "acme monorepo"
+workg workspaces
+workg run --preview "Explain the build in the acme monorepo"
+```
+
+This saves a nickname. It starts no coordinator, creates no project store and adds no repository polling. You can use the nickname in **New task**. The usual one-off rules still apply to implementation. Use `workg workspaces remove "acme monorepo"` to forget the name and keep the files. `workg workspaces --json` shows paths and review eligibility.
+
+For a private review from Slack, Rex or the CLI, the host first checks subscriptions. Otherwise it compares the PR's GitHub owner and repository with the `origin` of explicitly named checkouts. An exact match to one checkout gives Pi the PR title, description, patch and tools to list, search and read files in a single Git commit. Only name repositories you trust with the model.
+
+**Source** in Rex shows which commit the named review can read. Workgraph prefers the PR head if it's already local, then the PR base, then the checkout's current commit. The patch determines what changed. Follow-ups use the same source commit. These tools skip staged edits, untracked files and other changes in your working directory. They cannot run shell commands or fetch missing Git objects.
+
+If there is no match or several different named checkouts match, Pi gets the pinned patch alone with tools disabled. Search roots and similar folder names never grant access. The patch limit is 100 KB. Workgraph still checks the status of individual PRs linked to tasks. No review posts to GitHub.
 
 ## Subscribe to a repository
 

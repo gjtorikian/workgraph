@@ -115,6 +115,9 @@ func (d detail) text() string {
 		lines = append(lines, "Worktree  "+d.WorktreeCleanup.text())
 	}
 	if i.Task != nil {
+		if c := i.Task.ReviewContext; c != nil {
+			lines = append(lines, "Review source  "+c.Kind+" "+c.Commit+" (read-only)")
+		}
 		if len(i.Task.After) > 0 {
 			lines = append(lines, "After "+strings.Join(i.Task.After, ", "))
 		}
