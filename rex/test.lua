@@ -3,17 +3,26 @@ local actions, sent, picks, prompts = {}, {}, {}, {}
 local ctx={session_id="session:1",block_id="block:1"}
 local stale_delivery=false
 local named_url="https://github.com/example/platform/pull/17"
+local slack_link="review https://example.slack.com/archives/C0123/p1700000000000001"
+local last_picker
+local task_links, url_opened, open_error, copied
 local marked,opened=0,0
 local target={projectId="demo",issueId="i",version="v1"}
 local view={hostId="h",session=ctx.session_id,commandId="uuid",commands={"run","project-add","project-remove","answer","create","follow-up","import","review"},
   projects={{name="Demo",projectId="demo",stale=false,coordinator="stopped",version="p1"}},
   issues={{target=target,title="Example",ref="demo/i",attention={decisionId="d1",summary="Continue?"},actions={"answer","follow-up","review"}}}}
 rex={
+ client={perform=function(params)
+  assert(params.action=="client.url.open")
+  if open_error then return nil,open_error end
+  url_opened=params.args.url
+  return {opened=true}
+ end},
  action=function(a) actions[a.name]=a.run end,
  json={encode=function(x) return x end,decode=function(x) return x end},
  ui={
-  pick=function(opts) assert(#opts.items>0); return table.remove(picks,1),"cancelled" end,
-  input=function(opts) assert(opts.title);return table.remove(prompts,1),"cancelled" end,
+  pick=function(opts) assert(#opts.items>0); last_picker=opts; return table.remove(picks,1),"cancelled" end,
+  input=function(opts) assert(opts.title);copied=opts.value;return table.remove(prompts,1),"cancelled" end,
  },
  exec=function(argv,opts)
   assert(argv[1]=="/path with space/workg")
@@ -26,6 +35,12 @@ rex={
       title="Change",baseBranch="main",repository="example/demo",branch="workgraph/change",tree="abc"}}
   elseif argv[5]=="run" then
     assert(argv[6]=="--preview" and argv[7]=="-")
+    if opts.stdin==slack_link then
+      assert(not table.concat(argv," "):match("slack.com"))
+      return {ok=true,stdout={hostId="h",via="slack",choices={{label="Private review · read-only named checkout",
+        location="example/platform#17 · bbbbbbbb · via Slack",
+        action={kind="review",url=named_url,projectId="tasks",headSha=string.rep("b",40),workspaceVersion="workspace-1"}}}}}
+    end
     if opts.stdin==named_url then
       return {ok=true,stdout={hostId="h",choices={{label="Private review · read-only named checkout",location=named_url,
         action={kind="review",url=named_url,projectId="tasks",headSha="abc",workspaceVersion="workspace-1"}}}}}
@@ -54,7 +69,7 @@ rex={
     assert(argv[7]=="demo/i")
     opened=opened+1
   elseif argv[6]=="details" then
-    data={hostId="h",runs={{traceId="t",role="tester",state="failed"}},events={{kind="tool-end",tool="read",summary="Missing file"}}}
+    data={hostId="h",links=task_links,runs={{traceId="t",role="tester",state="failed"}},events={{kind="tool-end",tool="read",summary="Missing file"}}}
   elseif argv[6]=="resolve" then data={hostId="h",action={kind="review",projectId="demo",url="https://github.com/example/demo/pull/1",headSha="abc"}}
   end
   return {ok=true,stdout=data}
@@ -66,6 +81,19 @@ assert(actions.workgraph_answer(ctx).skipped)
 picks={"1"};assert(actions.workgraph_answer(ctx).skipped)
 picks={"1","cancel"};prompts={"private"};assert(actions.workgraph_answer(ctx).skipped)
 assert(#sent==0)
+task_links={{label="PR",url=named_url},{label="Source",url="https://github.com/example/platform/pull/11#discussion_r22"}}
+picks={"1"}
+assert(actions.workgraph_inspect(ctx).skipped and not url_opened)
+assert(last_picker.items[2].title=="Open pull request" and last_picker.items[2].subtitle==named_url)
+assert(last_picker.items[3].title=="Open original link" and last_picker.items[3].subtitle==task_links[2].url)
+picks={"1","link:1"}
+assert(actions.workgraph_inspect(ctx).opened and url_opened==named_url)
+picks={"1","link:2"}
+assert(actions.workgraph_inspect(ctx).opened and url_opened==task_links[2].url)
+open_error="Action not supported"
+picks={"1","link:1"}
+assert(actions.workgraph_inspect(ctx).skipped and copied==named_url and #sent==0)
+task_links,open_error=nil,nil
 picks={"1","t","1","answer","send"};prompts={"private"}
 assert(actions.workgraph_inspect(ctx).state=="applied")
 assert(#sent==1 and sent[1].action.target==target and sent[1].action.decisionId=="d1")
@@ -150,6 +178,25 @@ assert(actions.workgraph_run(ctx).state=="applied" and #sent==13)
 local named=sent[13].action
 assert(named.kind=="review" and named.projectId=="tasks" and named.url==named_url)
 assert(named.workspaceVersion=="workspace-1" and named.headSha=="abc" and named.paths==nil)
+prompts={slack_link};picks={"cancel"}
+assert(actions.workgraph_run(ctx).skipped and #sent==13)
+assert(last_picker.items[2].title=="Queue private review")
+assert(last_picker.items[2].subtitle=="example/platform#17 · bbbbbbbb · via Slack")
+prompts={slack_link};picks={"send"}
+assert(actions.workgraph_run(ctx).state=="applied" and #sent==14)
+local resolved=sent[14].action
+assert(resolved.kind=="review" and resolved.url==named_url and resolved.headSha==string.rep("b",40))
+assert(resolved.workspaceVersion=="workspace-1" and not resolved.description and not resolved.instructions)
+local thread_url=slack_link:sub(8).."?thread_ts=1699999999.000001"
+picks={"1"};prompts={thread_url}
+assert(actions.workgraph_import(ctx).skipped and #sent==14)
+view.capabilities={"slack-thread-imports"}
+picks={"1","cancel"};prompts={thread_url}
+assert(actions.workgraph_import(ctx).skipped and #sent==14)
+assert(last_picker.items[2].title=="Copy full thread and start work")
+picks={"1","send"};prompts={thread_url}
+assert(actions.workgraph_import(ctx).state=="applied" and #sent==15)
+assert(sent[15].action.kind=="import" and sent[15].action.urls[1]==thread_url and sent[15].action.projectId=="demo")
 local rehearsal=actions.workgraph_rehearsal
 local binding={session=ctx.session_id,profile="/temporary",hostId="sample"}
 local answers=0
