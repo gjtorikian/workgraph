@@ -101,7 +101,7 @@ func (m *model) finishMerge(v sent) {
 }
 
 func prLabel(pr *client.PR) string {
-	return strings.Replace(strings.TrimPrefix(pr.URL, "https://github.com/"), "/pull/", "  #", 1)
+	return strings.Replace(strings.TrimPrefix(pr.URL, "https://github.com/"), "/pull/", " #", 1)
 }
 
 func (m model) confirmation(w int) []string {

@@ -60,8 +60,8 @@ func printResult(o any, t string) error {
 	if opt.json {
 		return emit(o)
 	}
-	fmt.Println(safe(t))
-	return nil
+	_, err := fmt.Println(safe(t))
+	return err
 }
 func tty() bool { return term.IsTerminal(os.Stdout.Fd()) && term.IsTerminal(os.Stdin.Fd()) }
 func confirm(prompt string) bool {
@@ -137,6 +137,9 @@ func (d detail) text() string {
 	}
 	if i.PR != nil {
 		lines = append(lines, i.PR.URL+"  "+i.PR.State+" "+i.PR.Head)
+		if i.PR.CheckedAt != "" {
+			lines = append(lines, prFacts(i.PR))
+		}
 	}
 	for _, part := range []struct{ k, v string }{{"Review", d.Review}, {"Request", d.Description}, {"Acceptance", d.Acceptance}, {"Plan", d.Plan}} {
 		if part.v != "" {
@@ -622,6 +625,7 @@ func rootCommand() *cobra.Command {
 		return printResult(cli.Meta, "workg "+version+" · workgraphd "+cli.Meta.ServerVersion+" · "+cli.Meta.HostID+"\n"+strings.Join(cli.Meta.Capabilities, " · "))
 	})
 	registerHostCommands(root)
+	registerReports(root)
 	add(root, "inbox", "Show work and notices", 0, 0, func([]string) error {
 		s, e := cli.Work(ctx, opt.all)
 		if e != nil {

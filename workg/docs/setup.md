@@ -167,7 +167,14 @@ For repository nicknames and search roots, put `workspaces.json` beside `profile
 
 ### Optional Slack
 
-On the work host, follow the bot's [connection instructions](https://github.com/gjtorikian/gjt-bot-ian#connect-to-workgraphd). Use `npm ci` in that checkout, configure its private `.env` with the absolute `WORKG_PROFILE` path and Slack credentials, then run the connection check. Start one instance with `npm start` only when ready to resume schedules. Rex works while the bot is stopped.
+On the work host, follow the bot's [connection instructions](https://github.com/gjtorikian/gjt-bot-ian#connect-to-workgraphd). Run `npm ci` in that checkout. Configure the Slack app from its manifest, enable Socket Mode, subscribe to `reaction_added` and invite the bot to channels you want to use. Keep Slack tokens in a private `.env` (mode 600). Set `SLACK_ALLOWED_USERS` to your own member ID and `WORKG_PROFILE` to the absolute path to the host's `profile.json`. Set the following emoji names in that file.
+
+```sh
+BOT_BOARD_REVIEW_EMOJI=eyes
+BOT_BOARD_WORK_EMOJI=hammer_and_wrench
+```
+
+Run `npm run reactions -- --preview`. React to a PR link in a DM to the bot. Confirm the intent in the terminal, then stop the preview with Ctrl-C. Start `npm run reactions` for live private intake. Keep that process running on the host and start it again after login. Use `workg status` to check last contact and the last reaction. Use one listener. The full `npm start` also resumes scheduled work, notifications and chat. Rex works while the bot is stopped.
 
 ## Replacing a host
 

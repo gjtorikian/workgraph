@@ -12,23 +12,31 @@ import (
 // Keep small results in scrollback. Only take over a terminal when the
 // wrapped output would push the beginning off screen.
 func listResult(data any, text string) error {
+	_, err := displayList(data, text)
+	return err
+}
+
+// A canceled pager must not consume unread changes on another device.
+func displayList(data any, text string) (bool, error) {
 	if opt.json || opt.plain || !tty() || os.Getenv("TERM") == "dumb" {
-		return printResult(data, text)
+		return true, printResult(data, text)
 	}
 	w, h, err := term.GetSize(os.Stdout.Fd())
 	if err != nil || w < 1 || h < 3 {
-		return printResult(data, text)
+		return true, printResult(data, text)
 	}
 	p := pager{text: safe(text)}
 	p.resize(w, h)
 	if len(p.lines) <= p.rows {
-		return printResult(data, text)
+		return true, printResult(data, text)
 	}
-	_, err = tea.NewProgram(p, tea.WithAltScreen(), tea.WithContext(ctx)).Run()
-	return err
+	last, err := tea.NewProgram(p, tea.WithAltScreen(), tea.WithContext(ctx)).Run()
+	end, ok := last.(pager)
+	return ok && end.complete, err
 }
 
 type pager struct {
+	complete            bool
 	text                string
 	lines               []string
 	offset, width, rows int
@@ -53,6 +61,7 @@ func (p pager) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return p, tea.Quit
 		case "enter", " ", "pgdown":
 			if p.offset+p.rows >= len(p.lines) {
+				p.complete = true
 				return p, tea.Quit
 			}
 			p.offset += p.rows

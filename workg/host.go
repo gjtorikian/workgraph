@@ -202,11 +202,26 @@ func hostStatus() error {
 		fmt.Sprintf("Inbox · %d items · %d need you", len(s.Issues), attention),
 		fmt.Sprintf("%d notices", len(s.Notices)), "Rex · " + rexState, "Slack · " + slack,
 	}
+	if a := cli.Meta.SlackReactions; a != nil {
+		if at, err := time.Parse(time.RFC3339, val(a, "seenAt")); err == nil && time.Since(at) < 150*time.Second {
+			lines = append(lines, "Reactions · "+val(a, "mode")+" · no Slack replies")
+			for _, name := range []string{"review", "work"} {
+				if emoji := val(a, name); emoji != "" {
+					lines = append(lines, "  :"+emoji+":  "+name)
+				}
+			}
+		} else {
+			lines = append(lines, "Reaction listener · no recent contact")
+		}
+		if last, ok := a["last"].(obj); ok {
+			lines = append(lines, "Last reaction · "+val(last, "action")+" "+val(last, "outcome")+" · "+shortTime(val(last, "at")))
+		}
+	}
 	return listResult(obj{
 		"hostId": s.HostID, "mode": mode, "projects": len(s.Projects),
 		"running": running, "paused": paused, "unavailable": stale,
 		"items": len(s.Issues), "attention": attention, "notices": len(s.Notices),
-		"rex": rexState, "slackLastSeen": cli.Meta.SlackLastSeen, "lines": lines,
+		"rex": rexState, "slackLastSeen": cli.Meta.SlackLastSeen, "slackReactions": cli.Meta.SlackReactions, "lines": lines,
 	}, strings.Join(lines, "\n"))
 }
 

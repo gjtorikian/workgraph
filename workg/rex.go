@@ -19,7 +19,7 @@ import (
 //go:embed assets/workgraph.lua
 var lua string
 
-const pin = "468ae406ad26ed6431bed98128bea2b4b091737a328c81f100399cf167650d3c"
+const pin = "a8ea9078b9591f8d8da507f6aa5dd0854df37e0e76d92c66263ecf90bb0a7565"
 const begin = "-- >>> workg managed >>>"
 const end = "-- <<< workg managed <<<"
 
@@ -436,8 +436,11 @@ func choices() error {
 		return e
 	}
 	rows := []obj{}
-	for _, i := range s.Issues {
-		rows = append(rows, obj{"title": flat(i.Title), "target": i.Target, "ref": i.Target.Ref(), "actions": i.Actions, "displayState": i.Label(), "attention": i.Attention})
+	for _, i := range groups(s.Issues) {
+		if group(i) == "Archive" {
+			continue
+		}
+		rows = append(rows, obj{"title": flat(i.Title), "target": i.Target, "ref": i.Target.Ref(), "label": flat(refLabel(s, i)), "actions": i.Actions, "displayState": humanState(i), "attention": i.Attention, "pullRequest": i.PR, "canSuggest": canSuggest(i)})
 	}
 	focused := obj{}
 	if b.Session != "" {
@@ -517,6 +520,7 @@ func rexDoctor() error {
 func rexCommands(root *cobra.Command) {
 	r := &cobra.Command{Use: "rex", Short: "Install, verify and open the native Rex integration"}
 	root.AddCommand(r)
+	rexReports(r)
 	r.AddCommand(&cobra.Command{Use: "rehearsal SESSION", Hidden: true, Args: cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, a []string) error { return rexRehearsal(a[0]) }})
 	for _, name := range []string{"install", "uninstall", "doctor", "open", "choices", "resolve", "details"} {

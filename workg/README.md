@@ -54,7 +54,11 @@ workg follow REF "make a PR"
 
 ## Navigate
 
-Run `workg` or `workg watch` in a terminal. Use ↑ and ↓ or j and k, Enter to drill down and Esc to go back. The wide layout splits the inbox and detail. Use / to search, ! for attention, h for the archive, ? for the action menu and q to exit. From the menu choose Supervisor to see every project and diagnostic. Press a to answer. Lowercase f starts follow-up. Press Ctrl-J for a new line and Enter to submit. The original target stays bound while typing. If the host goes offline, the monitor retries automatically. Press r to check now, or Ctrl-R while typing. Enter while offline only retries the connection. Review the draft after reconnecting and press Enter again to submit.
+Run `workg` or `workg watch`. **Needs you** comes first, then **Working**. Use the arrows to move, **Enter** to open a task and **Esc** to go back. Press **Tab** to start typing. On an open item the field is for its question, review or follow-up. **?** shows relevant actions. **More options** has filters, host status and administrative commands. Use **/** to search, **!** for attention, **h** for the archive and **q** to exit.
+
+Press **Ctrl-J** for a new line. The original target stays bound while typing. If the host goes offline, the monitor retries automatically. Press **r** to check now, or **Ctrl-R** while typing. Enter while offline only retries the connection. Review the draft after reconnecting and press Enter again to submit.
+
+Press **b** for the shared brief, **m** to mark it read or **s** for quality and cost. In the shell `workg brief` advances after you finish reading interactively. Use `workg brief --peek` to keep the changes unread. JSON and pipes leave them unread by default. See `workg guide` for the metrics, linked PR tracking and reaction-only Slack setup.
 
 ```sh
 workg inbox --all

@@ -7,11 +7,12 @@ Run `workg guide` to read this offline. **New machine?** See [Set up Workgraph](
 One computer owns the checkouts, stores and running work. In this setup it's the MacBook. Keep it awake and reachable. The Mac's LaunchAgent starts `workgraphd` at login. A phone or another laptop only needs Rex and access to that host.
 
 1. Connect Rex to the work host. Join **Workgraph**.
-2. Open **Inbox** to see live work. Press **Enter** to inspect, **Esc** to go back, **a** to answer, **h** to include finished work.
+2. Open **Inbox** to see **Needs you** and **Working**. Press **Tab** to type, **Enter** to inspect an item or start a task in an empty Inbox, **Esc** to go back or **b** to catch up. Finished work stays in the archive under **h**.
 3. Open **Command** for an ordinary shell. Try the commands below.
 
 ```sh
 workg status
+workg brief
 workg subscriptions
 workg discover
 workg inbox
@@ -21,9 +22,28 @@ workg inbox
 
 **After a reboot**, log in to the work Mac, open Rex and run `workg status`. If the daemon is active, `workg rex open` brings back the Inbox. For a stopped service or a replacement Mac, see `workg guide setup`.
 
+## What changed while I was away?
+
+On the phone, use **Workgraph · Brief** in the palette. Pick an item to open it. **Linked PRs** and **Quality and cost** are in the same picker. **Mark this brief read** updates the shared position for the work host. Opening a row or cancelling leaves the brief unread.
+
+In the live Inbox press **b** for the brief or **s** for stats. Move with the arrow keys, **Enter** to open a referenced item, **Esc** to return, **m** to mark the displayed brief read.
+
+```sh
+workg brief
+workg brief --peek
+workg brief --since 24h
+workg stats
+workg prs
+workg prs --refresh
+```
+
+The host records changes even with no Rex clients connected. The first report starts with current work and leaves existing archives alone. Pending decisions stay visible until resolved. The brief includes local results, verification failures, GitHub activity and recorded model cost. It uses stored facts and makes no calls to a model.
+
+An interactive `workg brief` marks its displayed changes read after printing or finishing the last page with **Enter**. **q** cancels the pager. `--peek`, a time range, JSON and piped output leave the position alone. Use `--mark-read` to acknowledge scripted output. Older clients marking a brief read cannot hide newer changes. The hour range accepts whole hours from 1h through 720h and covers only observed history.
+
 ## Start a task anywhere
 
-In Rex, choose **Workgraph · New task** or press **n** in the Inbox. Describe the task. Check the proposed workspace and whether Pi can edit files. Pick a checkout if several match. Confirm to start, or cancel to leave the task unsubmitted. In the terminal use **←** and **→** for choices and **Esc** to edit the draft.
+In Rex, choose **Workgraph · New task** or press **Tab** or **n** in the Inbox. Describe the task or paste a PR URL. Check the proposed workspace and whether Pi can edit files. Pick a checkout if several match. Confirm to start, or cancel to leave the task unsubmitted. In the terminal use **←** and **→** for choices and **Esc** to edit the draft.
 
 ```sh
 workg run "Draft a blog post about SQLite"
@@ -87,6 +107,12 @@ Results stay in the Inbox until you close them. **Enter** opens the result and e
 
 Use `--after` with a standalone task ID to wait for its result. Repeat the flag to combine prerequisites. A task waiting for a decision must receive an answer first. History is stored on the host. Closed tasks are visible with **h** or `workg inbox --all`.
 
+### Ask about a specific item
+
+Press **Enter** on an item. **Tab** focuses the field below the details. Its label shows whether you're answering a decision, asking Pi about review findings, suggesting a plan change or requesting follow-up work. Use **Ctrl-J** for a newline and **Esc** to discard. Press **?** for actions available on that item. **More options** includes filters, host status and administrative actions.
+
+On a reviewed PR, **Ask Pi about this review** requests another private review of that revision with your feedback. **Start local edits** asks the implementation workflow to make changes. From the phone's palette, **Workgraph · Inspect run** offers those actions after you pick the PR. A changed head needs a fresh review. The host checks the commit before it accepts feedback.
+
 ## Why keep finished issues?
 
 The normal Inbox hides completed items with no outstanding request. Press **h** to include them and **h** again to hide them. `workg inbox --all` includes that same history. **Merged** means the host recorded a merge on GitHub. The PR tracker skips merged links. An older attempt can still show an unknown outcome in its run history.
@@ -137,7 +163,17 @@ Use `-f` to narrow results by project, title or URL. Each search runs once using
 
 Choose **Workgraph · Discover** on the phone to filter, select a result and preview it. Cancel to leave it on GitHub. Confirm to queue a private PR review or start work on an issue. Those actions can use paid models.
 
-The Inbox watches local stores about once a second. The active service checks already linked PRs roughly every ten minutes. Run discovery again for new requests.
+The Inbox watches local stores about once a second. Roughly every ten minutes, the work host checks PRs linked to project issues, private patch reviews and one-off deliveries. `workg prs --refresh` requests a sweep now. Use `workg prs --all` to include history. Merges are final. A closed PR may reopen. A failed lookup leaves the last good observation and its timestamp in place.
+
+The Inbox and brief show new commits, failing checks, approval status, conflicts, discussion activity and merges. The tracker stores counts of PR comments and reviews. It never starts an implementation, approves, comments or merges. Run discovery explicitly to look for new requests.
+
+## Read the quality report
+
+`workg stats` uses available history, including archived issues and private Git workflows. It counts a first pass only when the first independent review has a recorded verdict. It groups by the observed implementation and review models, and counts distinct revision executions per reviewed workflow. Read the sample size beside each combination before drawing conclusions. Private PR reviews have a separate count.
+
+The System One section looks at the original decision to skip a written plan. A rejected review, revision, failed verification, escalation, request for a decision or recorded fix after delivery flags that case for inspection. Each case counts once. This is evidence of extra work. It cannot tell you whether adding a plan would have helped. The intervention count covers recorded answers, plan decisions and follow-ups.
+
+Costs include priced usage reported by observed agents. Missing prices remain unknown. The merged-change average covers priced implementation runs on recorded deliveries, with the number of covered changes and partial records alongside it. Other model activity and provider adjustments may be missing. Keep using the provider's invoice for billing.
 
 ## Start and inspect work
 
@@ -169,7 +205,17 @@ For a dedicated PR screen with feedback input, run `workgraphd review-pr "PR_URL
 
 `workg status` and **Workgraph · Status** show projects, Inbox counts, Rex session state and the Slack adapter's last contact since the daemon started. An open session can have zero connected devices. The Slack timestamp records a successful Inbox read. It can't verify delivery to Slack.
 
-The optional `gjt-bot-ian` process uses the same host profile through `WORKG_PROFILE`. It can accept requests, flag locally reviewed changes, watch for decisions and reviews, and run scheduled prompts. Reactions and schedules never opt into publication. Emoji intake needs configured emoji. Starting the bot with `npm start` in its checkout also resumes its schedules. Run one instance. Rex works independently.
+For just reactions, run **one** `npm run reactions` process in `gjt-bot-ian` on the work Mac. Use `npm run reactions -- --preview` instead for a read-only test. Configure the emoji and your own Slack member ID as described in `workg guide setup`. The listener handles your new reactions on messages the app can see. It sends no reply, DM or acknowledgment emoji. The full `npm start` also starts chat, watchers and schedules. Keep it stopped while running the separate listener.
+
+| Your reaction | Message | Result |
+| --- | --- | --- |
+| 👀 | One GitHub PR link | Private review of the current commit. Outside subscriptions, a patch-only review. |
+| 🛠️ | One issue link in a subscribed repo | Start the issue through the project's normal workflow. A repeat import keeps existing work. |
+| 🛠️ | One PR link in a subscribed repo | Work locally on the PR, carrying existing review findings forward when available. |
+| 🛠️ | Your own `demo: fix the flaky test` | Start work in the matching subscribed project. An exact `owner/repo: request` works too. |
+| 🛠️ | Plain text | Start a private scratch task. Another author's plain text gets a tool-free answer. Your own scratch task can run tools on the host. |
+
+React to one unambiguous message, including a thread reply. Work on a busy or changed review waits for you to inspect it. No reaction authorizes publication. Removing an emoji leaves existing work alone. Use the Inbox to stop it. To test, send the bot a DM with the URL of an open PR, then react to that message with 👀. Watch **Workgraph · Status** for the last reaction and **Inbox** for the result. A real reaction can incur model charges. Reaction status carries the action, time and outcome without the message text.
 
 If something looks wrong, run `workg doctor` to check the service and `workg rex doctor` to check the palette. If a submission loses its response, use `workg command UUID` with the printed command ID before trying again.
 

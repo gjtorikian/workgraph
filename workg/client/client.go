@@ -29,13 +29,14 @@ type Profile struct {
 	TokenPath string `json:"tokenPath"`
 }
 type Meta struct {
-	HostID        string   `json:"hostId"`
-	InstanceID    string   `json:"instanceId"`
-	APIMajor      int      `json:"apiMajor"`
-	ServerVersion string   `json:"serverVersion"`
-	SlackLastSeen string   `json:"slackLastSeen,omitempty"`
-	Commands      []string `json:"commands"`
-	Capabilities  []string `json:"capabilities"`
+	HostID         string   `json:"hostId"`
+	InstanceID     string   `json:"instanceId"`
+	APIMajor       int      `json:"apiMajor"`
+	ServerVersion  string   `json:"serverVersion"`
+	SlackLastSeen  string   `json:"slackLastSeen,omitempty"`
+	SlackReactions Object   `json:"slackReactions,omitempty"`
+	Commands       []string `json:"commands"`
+	Capabilities   []string `json:"capabilities"`
 }
 type Project struct {
 	ID          string `json:"projectId"`
@@ -67,9 +68,21 @@ type Attention struct {
 	Plan     string `json:"planId,omitempty"`
 }
 type PR struct {
-	URL   string `json:"url"`
-	Head  string `json:"headSha,omitempty"`
-	State string `json:"state"`
+	URL            string `json:"url"`
+	Head           string `json:"headSha,omitempty"`
+	State          string `json:"state"`
+	GitHubHead     string `json:"githubHead,omitempty"`
+	Changed        bool   `json:"changed,omitempty"`
+	CheckedAt      string `json:"checkedAt,omitempty"`
+	MergedAt       string `json:"mergedAt,omitempty"`
+	Checks         string `json:"checks,omitempty"`
+	ChecksFailed   int    `json:"checksFailed,omitempty"`
+	ChecksTotal    int    `json:"checksTotal,omitempty"`
+	ReviewDecision string `json:"reviewDecision,omitempty"`
+	MergeState     string `json:"mergeState,omitempty"`
+	Draft          bool   `json:"draft,omitempty"`
+	Comments       int    `json:"comments,omitempty"`
+	Reviews        int    `json:"reviews,omitempty"`
 }
 type Task struct {
 	State string   `json:"state"`
