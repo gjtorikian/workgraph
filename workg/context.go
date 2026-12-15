@@ -111,6 +111,19 @@ func (m model) backgroundLines(i client.Issue, w int) []string {
 	return lines
 }
 
+func activityHint(i client.Issue) string {
+	if i.Status != "in_progress" || i.Attention != nil || i.State == "done" {
+		return ""
+	}
+	switch val(i.Current, "state") {
+	case "quiet":
+		return "No update for at least 90 seconds. A command or model may still be running."
+	case "unknown":
+		return "No worker report for this attempt. Check Runs for the last recorded activity before retrying."
+	}
+	return ""
+}
+
 func activityLines(i client.Issue, d detail, loaded bool, w int) []string {
 	if i.Current == nil || repeatedActivity(i, d, loaded) {
 		return nil
@@ -125,8 +138,8 @@ func activityLines(i client.Issue, d detail, loaded bool, w int) []string {
 		label += " · last update " + shortTime(when)
 	}
 	lines := append([]string{""}, wrap(label, w)...)
-	if state == "quiet" && i.Status == "in_progress" && i.Attention == nil {
-		lines = append(lines, wrap("No recent update. A command or model may still be running.", w)...)
+	if hint := activityHint(i); hint != "" {
+		lines = append(lines, wrap(hint, w)...)
 	}
 	if loaded && clippedCompletion(summary) {
 		lines = append(lines, wrap("Activity preview · full report unavailable", w)...)

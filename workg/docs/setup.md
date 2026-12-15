@@ -134,6 +134,10 @@ This registry enables the Pi subagents executor for the headless coordinator. Ru
 
 **For .NET projects**, check `"$HOME/.dotnet/dotnet" --list-sdks` first. If it lists the SDK you need, include `--dotnet-root "$HOME/.dotnet"` in the `launch-agent.py` command below. Use your SDK's directory if you installed it elsewhere. The service checks for an SDK at setup and uses that installation for all projects. This avoids a runtime-only `dotnet` earlier on the Mac's default search path.
 
+**For Rust projects**, include `--rustup-bin "$HOME/.cargo/bin"` when rendering the LaunchAgent if that directory contains rustup, cargo and rustc. For Homebrew’s rustup, use `--rustup-bin "$(brew --prefix rustup)/bin"`. This lets Workgraph honor the checkout’s `rust-toolchain.toml` even if another Cargo is on the system path. Test with `PATH="$(brew --prefix rustup)/bin:$PATH" cargo --version` inside the checkout if using Homebrew.
+
+**Queue settings** are automatic. Run `workg status` for CPU, memory and active tasks. Set `WORKGRAPHD_REVIEW_CONCURRENCY` or `WORKGRAPHD_SCRATCH_CONCURRENCY` in the service environment only if you want smaller limits for those tasks. See [Why a task is queued](daily-use.md#why-a-task-is-queued).
+
 ```sh
 cfg="${XDG_CONFIG_HOME:-$HOME/.config}/workgraphd"
 state="${XDG_STATE_HOME:-$HOME/.local/state}/workgraphd"

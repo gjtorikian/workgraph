@@ -30,6 +30,21 @@ func plannedTask(t *testing.T) *model {
 	m.section = "issue"
 	return m
 }
+func TestActivityHintExplainsMissingAndQuietReports(t *testing.T) {
+	i := client.Issue{Status: "in_progress", State: "working", Current: obj{"state": "unknown"}}
+	if humanState(i) != "no worker report" || !strings.Contains(activityHint(i), "Check Runs") {
+		t.Fatal(humanState(i), activityHint(i))
+	}
+	i.Current["state"] = "quiet"
+	if humanState(i) != "quiet 90s+" || !strings.Contains(activityHint(i), "90 seconds") {
+		t.Fatal(humanState(i), activityHint(i))
+	}
+	i.State = "done"
+	if activityHint(i) != "" {
+		t.Fatal("old activity should stay in history")
+	}
+}
+
 func TestPlanAndRequestReaders(t *testing.T) {
 	m := plannedTask(t)
 	m.w, m.h = 142, 36

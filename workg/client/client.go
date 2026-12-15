@@ -85,6 +85,12 @@ type PR struct {
 	Reviews        int    `json:"reviews,omitempty"`
 }
 type Task struct {
+	QueueReason   string         `json:"queueReason,omitempty"`
+	QueueLimit    int            `json:"queueLimit,omitempty"`
+	RunningTasks  []string       `json:"runningTasks,omitempty"`
+	BatchID       string         `json:"batchId,omitempty"`
+	WaitingFor    []string       `json:"waitingFor,omitempty"`
+	QueuePosition int            `json:"queuePosition,omitempty"`
 	State         string         `json:"state"`
 	Mode          string         `json:"mode"`
 	Paths         []string       `json:"paths"`
@@ -142,14 +148,24 @@ func (i Issue) Label() string {
 	return i.State
 }
 
+type TaskCapacity struct {
+	Maximum   int      `json:"maximum"`
+	Running   int      `json:"running"`
+	Budget    int      `json:"budgetPercent"`
+	Resume    int      `json:"resumePercent"`
+	CPU       *int     `json:"cpuPercent,omitempty"`
+	Memory    *int     `json:"memoryPercent,omitempty"`
+	PausedFor []string `json:"pausedFor,omitempty"`
+}
 type Snapshot struct {
-	HostID     string    `json:"hostId"`
-	InstanceID string    `json:"instanceId"`
-	AsOf       string    `json:"asOf"`
-	Projects   []Project `json:"projects"`
-	Issues     []Issue   `json:"issues"`
-	Notices    []Object  `json:"notices"`
-	Demo       bool      `json:"demo,omitempty"`
+	Capacity   *TaskCapacity `json:"taskCapacity,omitempty"`
+	HostID     string        `json:"hostId"`
+	InstanceID string        `json:"instanceId"`
+	AsOf       string        `json:"asOf"`
+	Projects   []Project     `json:"projects"`
+	Issues     []Issue       `json:"issues"`
+	Notices    []Object      `json:"notices"`
+	Demo       bool          `json:"demo,omitempty"`
 }
 
 func (s Snapshot) Name(id string) string {

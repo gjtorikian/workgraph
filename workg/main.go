@@ -105,6 +105,10 @@ func (d detail) text() string {
 			lines = append(lines, prFacts(i.PR))
 		}
 	}
+	lines = append(lines, queueLines(i)...)
+	if hint := activityHint(i); hint != "" {
+		lines = append(lines, hint)
+	}
 	if d.Planning != "" {
 		lines = append(lines, d.Planning)
 	}

@@ -234,6 +234,26 @@ func projectList(projects []client.Project, ids bool) string {
 	return strings.Join(lines, "\n")
 }
 
+func taskCapacityLines(c *client.TaskCapacity, issues []client.Issue) []string {
+	if c == nil {
+		return nil
+	}
+	queued := 0
+	for _, i := range issues {
+		if i.Task != nil && i.Task.State == "queued" {
+			queued++
+		}
+	}
+	lines := []string{fmt.Sprintf("Host tasks · %d/%d running · %d queued", c.Running, c.Maximum, queued)}
+	if c.CPU != nil && c.Memory != nil {
+		lines = append(lines, fmt.Sprintf("CPU %d%% · memory %d%% · target %d%%", *c.CPU, *c.Memory, c.Budget))
+	}
+	if len(c.PausedFor) > 0 {
+		reason := strings.ReplaceAll(strings.Join(c.PausedFor, " and "), "cpu", "CPU")
+		lines = append(lines, fmt.Sprintf("New tasks waiting for %s to fall to %d%%", reason, c.Resume))
+	}
+	return lines
+}
 func hostStatus() error {
 	s, e := cli.Work(ctx, false)
 	if e != nil {
@@ -284,6 +304,7 @@ func hostStatus() error {
 		fmt.Sprintf("Inbox · %d items · %d need you", len(s.Issues), attention),
 		fmt.Sprintf("%d notices", len(s.Notices)), "Rex · " + rexState, "Slack bot · " + slack,
 	}
+	lines = append(lines, taskCapacityLines(s.Capacity, s.Issues)...)
 	lines = append(lines, reactionStatus(cli.Meta.SlackReactions, cli.Meta.SlackLastSeen, time.Now())...)
 	if slices.Contains(cli.Meta.Capabilities, "slack-review-links") {
 		lines = append(lines, "Slack links · Pi MCP on demand")
@@ -292,6 +313,7 @@ func hostStatus() error {
 		"hostId": s.HostID, "mode": mode, "projects": len(s.Projects),
 		"running": running, "paused": paused, "unavailable": stale,
 		"items": len(s.Issues), "attention": attention, "notices": len(s.Notices),
+		"hostNotices": s.Notices, "taskCapacity": s.Capacity,
 		"rex": rexState, "slackLastSeen": cli.Meta.SlackLastSeen, "slackReactions": cli.Meta.SlackReactions, "lines": lines,
 	}, strings.Join(lines, "\n"))
 }

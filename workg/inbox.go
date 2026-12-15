@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -34,6 +35,22 @@ func groups(rows []client.Issue) []client.Issue {
 	return out
 }
 func humanState(i client.Issue) string {
+	if i.Task != nil {
+		switch i.Task.State {
+		case "queued":
+			if len(i.Task.WaitingFor) > 0 {
+				return "waiting for " + inboxTitle(i.Task.WaitingFor[0])
+			}
+			if i.Task.QueuePosition > 0 {
+				return "queued #" + strconv.Itoa(i.Task.QueuePosition)
+			}
+			return "queued"
+		case "working":
+			if i.PR != nil && i.PR.Changed {
+				return "working on " + i.PR.Head[:min(8, len(i.PR.Head))]
+			}
+		}
+	}
 	if i.PR != nil && i.PR.Changed && i.PR.State == "OPEN" && (i.Attention == nil || i.Attention.Kind == "review-ready") {
 		return "new commits"
 	}
@@ -41,6 +58,7 @@ func humanState(i client.Issue) string {
 	if name, ok := map[string]string{
 		"decision": "question", "review-ready": "review ready", "review-failed": "review failed",
 		"verified": "verified locally", "plan": "check plan", "ready": "queued",
+		"quiet": "quiet 90s+", "unknown": "no worker report",
 		"delivered": "result ready", "escalated": "needs help", "unreviewed": "needs review",
 	}[label]; ok {
 		return name
@@ -282,6 +300,32 @@ func (m model) field(w, h int) []string {
 
 // Detail keeps the current question, output and findings above the original
 // request. Full identifiers and evidence stay available through workg show.
+func queueLines(i client.Issue) []string {
+	t := i.Task
+	if t == nil || t.State != "queued" {
+		return nil
+	}
+	if len(t.WaitingFor) > 0 {
+		return []string{"Waiting for " + inboxTitle(strings.Join(t.WaitingFor, ", "))}
+	}
+	if t.QueuePosition == 0 {
+		return []string{"Queued"}
+	}
+	name := "Task"
+	if i.PR != nil && t.Mode == "inspect" {
+		name = "Private review"
+	} else if t.Mode == "standalone" && len(t.Paths) == 0 {
+		name = "Standalone task"
+	}
+	lines := []string{fmt.Sprintf("%s · queue position %d", name, t.QueuePosition)}
+	if t.QueueReason != "" {
+		lines = append(lines, t.QueueReason)
+	}
+	if len(t.RunningTasks) > 0 {
+		lines = append(lines, "Running now · "+inboxTitle(strings.Join(t.RunningTasks, ", ")))
+	}
+	return lines
+}
 func (m model) contextLines(i client.Issue, w int) []string {
 	links := taskLinks(i, m.detail)
 	lines := wrap(linkedTitle(i.Title, links), w)
@@ -296,7 +340,11 @@ func (m model) contextLines(i client.Issue, w int) []string {
 		}
 		lines = append(lines, markdownLines(content, w)...)
 	}
-	if m.section == "inbox" {
+	if i.Task != nil && i.Task.State == "queued" {
+		for _, line := range queueLines(i) {
+			plain(line)
+		}
+	} else if m.section == "inbox" {
 		plain(humanState(i))
 	}
 	d := m.detail

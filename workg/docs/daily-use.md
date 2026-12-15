@@ -63,7 +63,7 @@ workg run --cwd ../api --cwd ../web "Compare login flows"
 workg run --read-only --cwd . "Explain the build"
 ```
 
-- **Scratch** creates a private directory under the host's state directory. It survives for follow-ups. Use `workg show REF` to find it.
+- **Scratch** gives a standalone task its own directory on the work host. The name describes where it runs. The result, files and conversation survive for follow-ups. Use `workg show REF` to find them.
 - **One unsubscribed Git checkout** gets a private copy of the selected commit for this task. Your staged, untracked and uncommitted files stay in the source checkout. The task appears as `tasks/ID`. No subscription or store is added to your repo.
 - **A folder outside Git** runs Pi directly in the selected directory. Like scratch work, it has no Git review or PR step.
 - **One subscribed checkout** sends changes through the usual Pi Workgraph workflow, with its planning, review and check rules.
@@ -130,6 +130,10 @@ The detail pane shows **PR** for the linked pull request and **Source** for the 
 In Rex, choose **Workgraph · Inspect run**, pick the task, then choose **Open pull request** or **Open original link**. The link opens on the device you’re using. If the client can’t open it, copy the URL from the field. In a shell, `workg show REF` prints the PR URL near the top.
 
 Press **Enter** on an item. **Tab** focuses the field below the details. Its label shows whether you're answering a decision, asking Pi about review findings, suggesting a plan change or requesting follow-up work. Use **Ctrl-J** for a newline and **Esc** to discard. Press **?** for actions available on that item. **More options** includes filters, host status and administrative actions.
+
+For an explanation of a failure, run `workg why REF`. Pi reads the card and its timeline without tools and can only return an explanation. This uses model credits. Use `workg show REF` to read the saved evidence directly. On an implementation card, **Follow up** can start another worker and change the checkout, even when you phrase the request as a question.
+
+When a plan is waiting for you, use **p** to read it. Choose **Approve plan** or press **Tab** and type `approve` to accept the displayed version. Other feedback requests a revised plan. In the Rex palette use **Workgraph · Inspect run → Approve plan**.
 
 On a reviewed PR, **Ask Pi about this review** requests another private review of that revision with your feedback. **Start local edits** asks the implementation workflow to make changes. From the phone's palette, **Workgraph · Inspect run** offers those actions after you pick the PR. A changed head needs a fresh review. The host checks the commit before it accepts feedback.
 
