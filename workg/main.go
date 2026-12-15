@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -650,15 +649,9 @@ func rootCommand() *cobra.Command {
 		}
 	}
 	add(root, "command UUID", "Recover a submission", 1, 1, func(a []string) error {
-		var r obj
-		if e := cli.Get(ctx, "/commands/"+url.PathEscape(a[0]), &r); e != nil {
+		r, e := cli.Command(ctx, a[0])
+		if e != nil {
 			return e
-		}
-		if r["hostId"] != cli.Meta.HostID || r["commandId"] != a[0] {
-			return fail(5, "Wrong receipt")
-		}
-		if r["state"] == "applied" && len(a[0]) == 36 && !strings.ContainsAny(a[0], "/.") {
-			os.Remove(filepath.Join(client.State(), "pending", a[0]))
 		}
 		return receipt(r)
 	})

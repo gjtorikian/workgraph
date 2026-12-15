@@ -183,6 +183,7 @@ type sent struct {
 type model struct {
 	review                                                                     bool
 	editor                                                                     reviewEditor
+	mergeResult                                                                string
 	retry                                                                      chan struct{}
 	refreshing                                                                 bool
 	s                                                                          client.Snapshot
@@ -437,6 +438,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.selectFirst()
 		}
+		if m.editor.confirm != nil && !m.busy && !m.canConfirm() {
+			m.editor = reviewEditor{}
+			m.notice = "Merge canceled. Recheck the PR."
+		}
 		if m.publish {
 			next := badges(m.s, m.offline)
 			fmt.Print(changes(m.badges, next))
@@ -484,6 +489,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case sent:
 		m.busy = false
+		if m.editor.confirm != nil {
+			m.finishMerge(v)
+			return m, nil
+		}
 		if v.err != nil {
 			m.notice = v.err.Error()
 			return m, nil

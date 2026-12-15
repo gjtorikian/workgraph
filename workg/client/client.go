@@ -351,6 +351,21 @@ func (c *Client) Send(ctx context.Context, envelope Object) (Object, error) {
 	return result, nil
 }
 
+// Command recovers a receipt without resubmitting its action.
+func (c *Client) Command(ctx context.Context, id string) (Object, error) {
+	var r Object
+	if err := c.Get(ctx, "/commands/"+url.PathEscape(id), &r); err != nil {
+		return nil, err
+	}
+	if r["hostId"] != c.Meta.HostID || r["commandId"] != id {
+		return nil, Fail(5, "Wrong receipt")
+	}
+	if r["state"] == "applied" && len(id) == 36 && !strings.ContainsAny(id, "/.\\") {
+		os.Remove(filepath.Join(State(), "pending", id))
+	}
+	return r, nil
+}
+
 // Changes are hints. A fresh HTTP read is always the source of truth.
 func (c *Client) Changes(ctx context.Context, ch chan<- struct{}) {
 	signal := func() {

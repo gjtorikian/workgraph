@@ -17,7 +17,12 @@ Demo is local, disposable and independent of Pi, GitHub and the daemon. Try Ente
 
 While your usual daemon is an observer, test one real PR with `workgraphd review-pr "$pr" --check` and then `workgraphd review-pr "$pr" --rex` where `pr` is the full GitHub PR URL. The second command runs `workg review` against a temporary host with your Pi credentials. Read the findings in the new Rex session or the launching terminal. The review stays off GitHub.
 
-In a single-PR session, type directly below the findings. **Enter** asks Pi for a revised review at the same commit. Each submission uses your model provider. **Esc** clears your draft. **↑↓** scroll the findings. **Tab** shows reviewer runs and takes you back to the findings without losing your draft. From a run, press **Enter** to inspect tool calls.
+In a single-PR Rex session, type directly below the findings.
+
+- **Ask Pi** by typing a question or suggestion and pressing **Enter**. Pi revisits the same commit using your model provider. **Esc** clears the draft.
+- **Approve & Merge** by typing `/merge` or `merge` and pressing **Enter**. This opens a confirmation for the displayed PR and commit. **Esc** cancels. Type `yes` and press **Enter** to use your GitHub account to approve if needed and squash-merge. This requires passing checks. An approval can remain if GitHub blocks the merge.
+
+Use **↑↓** to scroll. **Tab** shows reviewer runs and takes you back to the findings without losing your draft. From a run, press **Enter** to inspect tool calls.
 
 ## Navigate
 
