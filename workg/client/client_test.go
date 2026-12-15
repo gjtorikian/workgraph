@@ -3,12 +3,61 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
+
+func TestWorkTimeoutBeforeAndAfterResponseHeaders(t *testing.T) {
+	for _, status := range []int{0, 200, 503} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if status != 0 {
+				w.WriteHeader(status)
+				w.(http.Flusher).Flush()
+			}
+			<-r.Context().Done()
+		}))
+		c := Client{Profile: Profile{Endpoint: srv.URL}, http: srv.Client()}
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		_, err := c.Work(ctx, false)
+		cancel()
+		srv.Close()
+		var failure *Failure
+		if !errors.Is(err, context.DeadlineExceeded) || !errors.As(err, &failure) || failure.Exit != 5 || failure.Problem["code"] != "unavailable" {
+			t.Fatalf("status %d lost timeout: %v", status, err)
+		}
+		_, err = c.Work(context.Background(), false)
+		if err == nil || errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("connection refused: %v", err)
+		}
+	}
+}
+
+func TestCommandTimeoutStillRequiresReceipt(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body Object
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	c := Client{Profile: Profile{Endpoint: srv.URL}, Meta: Meta{HostID: "h", Commands: []string{"answer"}}, http: srv.Client()}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	id := UUID()
+	_, err := c.Send(ctx, Object{"hostId": "h", "commandId": id, "action": Object{"kind": "answer"}})
+	var failure *Failure
+	if !errors.As(err, &failure) || failure.Exit != 6 || failure.Problem["code"] != "uncertain" {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(State(), "pending", id)); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestArchiveLabelUsesIssueOutcome(t *testing.T) {
 	phase := "escalated"

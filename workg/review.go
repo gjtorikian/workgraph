@@ -325,7 +325,13 @@ func (m model) reviewView(w, h int) string {
 		state += fmt.Sprintf("  ·  %d–%d of %d", start+1, start+space, len(lines))
 	}
 	if m.offline {
-		state = "Offline · draft kept"
+		state = "Offline"
+		if m.timedOut {
+			state = "Refresh timed out"
+		}
+		if len(m.editor.text) > 0 {
+			state += " · draft kept"
+		}
 	} else if m.busy {
 		state = "Sending to Pi…"
 	}

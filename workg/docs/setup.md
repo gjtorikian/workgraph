@@ -142,7 +142,7 @@ JSON
 )
 ```
 
-Once validation passes, load the job. The daemon creates a private host ID, token and profile on first startup. Give it a few seconds.
+Once validation passes, load the job. The daemon creates a private host ID, token and profile on first startup. Give it a few seconds. The LaunchAgent runs at standard priority so the Inbox can refresh while the workers run builds.
 
 ```sh
 launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.workgraph.workgraphd.plist"

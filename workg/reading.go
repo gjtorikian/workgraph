@@ -59,6 +59,8 @@ func (m model) readingPage(i client.Issue, w, h int) readingPage {
 
 	var keys []string
 	switch {
+	case m.offline && m.timedOut:
+		keys = []string{"Last known status", "Ctrl-R retry"}
 	case m.offline:
 		keys = []string{"Offline", "Ctrl-R retry"}
 	case m.inline():

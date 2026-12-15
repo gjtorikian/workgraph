@@ -156,11 +156,22 @@ func (s Snapshot) Name(id string) string {
 type Failure struct {
 	Exit    int
 	Problem Object
+	cause   error
 }
 
+func (e *Failure) Unwrap() error { return e.cause }
 func (e *Failure) Error() string { return fmt.Sprint(e.Problem["message"]) }
 func Fail(n int, msg string) *Failure {
-	return &Failure{n, Object{"code": []string{"", "failed", "invalid_input", "not_found", "conflict", "unavailable", "uncertain"}[n], "message": msg}}
+	return &Failure{Exit: n, Problem: Object{"code": []string{"", "failed", "invalid_input", "not_found", "conflict", "unavailable", "uncertain"}[n], "message": msg}}
+}
+
+func readFailure(err error, fallback string) *Failure {
+	if errors.Is(err, context.DeadlineExceeded) {
+		f := Fail(5, "Timed out waiting for workgraphd")
+		f.cause = context.DeadlineExceeded
+		return f
+	}
+	return Fail(5, fallback)
 }
 func (s Snapshot) Project(ref string) (Project, error) {
 	var matches []Project
@@ -317,14 +328,14 @@ func (c *Client) request(ctx context.Context, path string, body []byte, dest any
 	req.Header = c.headers()
 	res, err := c.http.Do(req)
 	if err != nil {
-		return Fail(5, "Cannot reach workgraphd at "+c.Profile.Endpoint)
+		return readFailure(err, "Cannot reach workgraphd at "+c.Profile.Endpoint)
 	}
 	defer res.Body.Close()
 	dec := json.NewDecoder(io.LimitReader(res.Body, 32<<20))
 	if res.StatusCode/100 != 2 {
 		var problem Object
-		if dec.Decode(&problem) != nil || problem["message"] == nil {
-			return Fail(5, "Invalid service response")
+		if err := dec.Decode(&problem); err != nil || problem["message"] == nil {
+			return readFailure(err, "Invalid service response")
 		}
 		n := map[int]int{400: 2, 401: 5, 403: 5, 404: 3, 409: 4, 410: 6, 422: 1, 503: 5}[res.StatusCode]
 		if n == 0 {
@@ -333,10 +344,10 @@ func (c *Client) request(ctx context.Context, path string, body []byte, dest any
 		if r, ok := problem["receipt"].(Object); ok && (r["state"] == "unknown" || r["state"] == "partial") {
 			n = 6
 		}
-		return &Failure{n, problem}
+		return &Failure{Exit: n, Problem: problem}
 	}
-	if dec.Decode(dest) != nil {
-		return Fail(5, "Unreadable service response")
+	if err := dec.Decode(dest); err != nil {
+		return readFailure(err, "Unreadable service response")
 	}
 	return nil
 }

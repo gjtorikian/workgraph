@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -112,7 +113,11 @@ func watch(isDemo bool) error {
 		previous := ""
 		print := func(r refresh) {
 			if r.err != nil {
-				fmt.Fprintln(os.Stderr, "Offline · showing last known snapshot")
+				if errors.Is(r.err, context.DeadlineExceeded) {
+					fmt.Fprintln(os.Stderr, "Refresh timed out · showing last known snapshot")
+				} else {
+					fmt.Fprintln(os.Stderr, "Offline · showing last known snapshot")
+				}
 				previous = ""
 				if opt.json {
 					emit(obj{"offline": true})
@@ -201,6 +206,7 @@ type diffPreview struct {
 	err  error
 }
 type model struct {
+	timedOut                                                                   bool
 	report                                                                     report
 	draftCursor, reportPos, issuePos                                           int
 	feedback, fromReport, moreOptions                                          bool
@@ -553,6 +559,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		wasOffline := m.offline
 		m.refreshing = false
 		m.offline = v.err != nil
+		m.timedOut = errors.Is(v.err, context.DeadlineExceeded)
 		if wasOffline != m.offline && m.section == "palette" {
 			// A changed list must never move an action under the cursor.
 			m.section = m.returnTo
@@ -1267,6 +1274,9 @@ func (m model) View() string {
 	}
 	if m.offline {
 		title = "OFFLINE  ·  retrying automatically"
+		if m.timedOut {
+			title = "Refresh timed out · retrying"
+		}
 	}
 	status := m.notice
 	if status == "" {
@@ -1362,9 +1372,20 @@ func (m model) View() string {
 	}
 	if m.offline {
 		status = "Cannot reach workgraphd"
+		if m.timedOut {
+			status = "Waiting for workgraphd"
+		}
+		if asOf, err := time.Parse(time.RFC3339, m.s.AsOf); err == nil {
+			last := "Last update " + asOf.Local().Format("15:04:05")
+			if ansi.StringWidth(last+" · "+status) <= w {
+				status = last + " · " + status
+			} else {
+				status = last
+			}
+		}
 		hints = "r retry  ·  Esc back  ·  q quit"
 		if m.section == "compose" {
-			status = "Offline · draft kept"
+			status = "Draft kept · waiting for workgraphd"
 			hints = "↵ retry connection  ·  Esc discard"
 		} else if m.filter {
 			hints = "Ctrl-R retry  ·  Esc back"

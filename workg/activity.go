@@ -39,7 +39,7 @@ func badges(s client.Snapshot, offline bool) records {
 	type entry struct{ key, title, label, state string }
 	var priority, regular []entry
 	if offline {
-		priority = append(priority, entry{"offline", "Workgraph", "Offline · stale snapshot", "error"})
+		priority = append(priority, entry{"offline", "Workgraph", "Waiting for refresh · stale snapshot", "error"})
 	}
 	for _, i := range s.Issues {
 		label, state, key := i.Label(), "", i.Target.Ref()

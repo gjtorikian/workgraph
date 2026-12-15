@@ -325,7 +325,11 @@ func readDetail(name, ref string) error {
 			if !opt.follow || ctx.Err() != nil {
 				return e
 			}
-			fmt.Fprintln(os.Stderr, "Offline · retrying")
+			if errors.Is(e, context.DeadlineExceeded) {
+				fmt.Fprintln(os.Stderr, "Refresh timed out · retrying")
+			} else {
+				fmt.Fprintln(os.Stderr, "Offline · retrying")
+			}
 			time.Sleep(2 * time.Second)
 			continue
 		}

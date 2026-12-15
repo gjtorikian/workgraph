@@ -242,6 +242,12 @@ workg follow demo/api-42 "Check old callers"
 
 For a dedicated PR screen with feedback input, run `workgraphd review-pr "PR_URL" --rex`. Keep the launcher open and join its separate **Review** session. That session uses a temporary store. Closing the launcher removes its temporary history. Confirming `/merge` there can publish an approval and squash-merge on GitHub.
 
+## If the Inbox stops updating
+
+**Refresh timed out** means the host didn't return a snapshot within five seconds. **Offline** means the refresh failed for another reason. The time of the last successful update is shown in the host's local time. Tasks can still be running. The Inbox retries automatically and keeps your draft. Press **Ctrl-R** to retry immediately.
+
+On the host, run `workg status` to check active workers. If a response to a submitted command was lost, check `workg command UUID` before trying again. Restarting the daemon interrupts active workers. On macOS, check `~/Library/LaunchAgents/com.workgraph.workgraphd.plist` and look for timer delays in `~/.local/state/workgraphd/service.err`.
+
 ## Status and Slack
 
 `workg status` and **Workgraph · Status** show projects, Inbox counts, Rex session state and the Slack adapter's last contact since the daemon started. An open session can have zero connected devices. The Slack timestamp records a successful Inbox read. It can't verify delivery to Slack.

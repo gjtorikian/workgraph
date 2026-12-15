@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -56,6 +57,10 @@ func TestFeedbackInReviewSession(t *testing.T) {
 	update(refresh{err: client.Fail(5, "disconnected")})
 	if key(tea.KeyEnter) != nil || len(m.editor.text) == 0 {
 		t.Fatal("offline draft lost or sent")
+	}
+	update(refresh{err: context.DeadlineExceeded})
+	if !strings.Contains(m.reviewView(38, 18), "Refresh timed out · draft kept") || key(tea.KeyEnter) != nil {
+		t.Fatal("timed out review should keep the draft and block sending")
 	}
 	changed := i
 	changed.Target.Version = "v2"

@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -176,6 +178,44 @@ func TestRecoveryExit(t *testing.T) {
 	}
 	if receiptStatus("applied") != nil || receiptStatus("pending") != nil || receiptStatus("rejected") != receiptExit(1) {
 		t.Fatal("Bad receipt status")
+	}
+}
+
+func TestRefreshTimeoutPreservesTaskAndDraft(t *testing.T) {
+	m := phone(t)
+	m.retry = make(chan struct{}, 1)
+	selected := m.selected
+	asOf, err := time.Parse(time.RFC3339, m.s.AsOf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update := func(msg refresh) {
+		next, cmd := m.Update(msg)
+		if cmd != nil {
+			t.Fatal("unexpected command")
+		}
+		*m = next.(model)
+	}
+	update(refresh{err: context.DeadlineExceeded})
+	v := ansi.Strip(m.View())
+	if !m.offline || !strings.Contains(v, "Refresh timed out") || !strings.Contains(v, "Last update "+asOf.Local().Format("15:04:05")) || strings.Contains(v, "OFFLINE") || m.selected != selected {
+		t.Fatal(v)
+	}
+	fits(t, *m)
+	update(refresh{err: fmt.Errorf("refused")})
+	if m.timedOut || !strings.Contains(m.View(), "OFFLINE") {
+		t.Fatal(m.View())
+	}
+	update(refresh{s: m.s})
+	press(m, "a")
+	press(m, "Keep this draft")
+	update(refresh{err: context.DeadlineExceeded})
+	if cmd := press(m, "enter"); cmd != nil || m.busy || m.draft != "Keep this draft" || len(m.retry) != 1 {
+		t.Fatal(m.View())
+	}
+	update(refresh{s: m.s})
+	if m.offline || m.timedOut || m.draft != "Keep this draft" || m.busy || m.selected != selected {
+		t.Fatal(m.View())
 	}
 }
 
