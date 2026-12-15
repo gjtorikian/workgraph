@@ -246,17 +246,23 @@ For a dedicated PR screen with feedback input, run `workgraphd review-pr "PR_URL
 
 `workg status` and **Workgraph · Status** show projects, Inbox counts, Rex session state and the Slack adapter's last contact since the daemon started. An open session can have zero connected devices. The Slack timestamp records a successful Inbox read. It can't verify delivery to Slack.
 
-For just reactions, run **one** `npm run reactions` process in `gjt-bot-ian` on the work Mac. Use `npm run reactions -- --preview` instead for a read-only test. Configure the emoji and your own Slack member ID as described in `workg guide setup`. The listener handles your new reactions on messages the app can see. It sends no reply, DM or acknowledgment emoji. The full `npm start` also starts chat, watchers and schedules. Keep it stopped while running the separate listener.
+**React right in the channel.** Find an existing post or thread reply with one open GitHub PR link in a channel the app has joined. Add your review reaction to that exact message, even if a teammate or the GitHub app wrote it. You don't need to copy the link, DM the bot or @mention it. Check **Rex → Workgraph → Inbox** or `workg inbox`. The reaction handler stays silent in Slack.
+
+On the work host, run **one** listener in `gjt-bot-ian`. The full `npm start` handles reactions alongside chat, notifications and scheduled jobs. For reactions alone, use `npm run reactions`. Its preview mode (`npm run reactions -- --preview`) shows the command without starting work. See `workg guide setup` for the Slack app and your member ID.
+
+The bot's private `.env` sets `BOT_BOARD_REVIEW_EMOJI` and `BOT_BOARD_WORK_EMOJI`. Neither has a default. Restart the listener after edits. Both listeners log accepted work and refusal reasons in the terminal. The standalone listener also reports active emoji and the last reaction outcome to `workg status`.
+
+The full bot's board watcher sends a short private alert such as `The board needs you: Review example/demo#91 (demo-9xc)`. Open **Rex → Workgraph → Inbox** for details. Press **/** and search for the ID in parentheses or a reference like `example/demo#91`. The watcher batches up to five task names and counts any others.
 
 | Your reaction | Message | Result |
 | --- | --- | --- |
-| 👀 | One GitHub PR link | Private review of the current commit. Outside subscriptions, a patch-only review. |
-| 🛠️ | One issue link in a subscribed repo | Start the issue through the project's normal workflow. A repeat import keeps existing work. |
-| 🛠️ | One PR link in a subscribed repo | Work locally on the PR, carrying existing review findings forward when available. |
-| 🛠️ | Your own `demo: fix the flaky test` | Start work in the matching subscribed project. An exact `owner/repo: request` works too. |
-| 🛠️ | Plain text | Start a private scratch task. Another author's plain text gets a tool-free answer. Your own scratch task can run tools on the host. |
+| Review | One GitHub PR link | Private review of the current commit. A subscribed project or unique named checkout provides local context. |
+| Work | One issue link in a subscribed repo | Start the issue through the project's normal workflow. A repeat import keeps existing work. |
+| Work | One PR link in a subscribed repo | Work locally on the PR, carrying existing review findings forward when available. |
+| Work | Your own `demo: fix the flaky test` | Start work in the matching subscribed project. An exact `owner/repo: request` works too. |
+| Work | Plain text | Start a private scratch task. Another author's plain text gets a tool-free answer. Your own scratch task can run tools on the host. |
 
-React to one unambiguous message, including a thread reply. Work on a busy or changed review waits for you to inspect it. No reaction authorizes publication. Removing an emoji leaves existing work alone. Use the Inbox to stop it. To test, send the bot a DM with the URL of an open PR, then react to that message with 👀. Watch **Workgraph · Status** for the last reaction and **Inbox** for the result. A real reaction can incur model charges. Reaction status carries the action, time and outcome without the message text.
+Choose a message with one clear target. Work on a busy or changed review waits for you to inspect it. A live reaction can incur model charges. No reaction authorizes publication. Removing an emoji leaves existing work alone. Use the Inbox to stop it.
 
 If something looks wrong, run `workg doctor` to check the service and `workg rex doctor` to check the palette. If a submission loses its response, use `workg command UUID` with the printed command ID before trying again.
 

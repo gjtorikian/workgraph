@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -64,6 +65,26 @@ func TestPhoneProjects(t *testing.T) {
 		}
 	}
 }
+func TestStandaloneReactionStatus(t *testing.T) {
+	at := time.Date(2026, 12, 15, 14, 12, 0, 0, time.UTC)
+	seen := at.Format(time.RFC3339)
+	a := obj{"seenAt": seen, "mode": "live", "review": "custom", "last": obj{"action": "review", "outcome": "accepted", "at": seen}}
+	lines := reactionStatus(a, seen, at.Add(time.Minute))
+	if len(lines) != 3 || !strings.Contains(lines[0], "live") || !strings.Contains(lines[1], ":custom:") || !strings.Contains(lines[2], "review accepted") {
+		t.Fatal(lines)
+	}
+	now := at.Add(150 * time.Second)
+	if lines := reactionStatus(a, seen, now); len(lines) != 1 || !strings.Contains(lines[0], "Standalone listener") {
+		t.Fatal(lines)
+	}
+	// A fresh Slack read does not prove which triggers the current bot has.
+	for _, status := range []obj{nil, a} {
+		if lines := reactionStatus(status, now.Format(time.RFC3339), now); len(lines) != 0 {
+			t.Fatal(lines)
+		}
+	}
+}
+
 func TestGuideOffline(t *testing.T) {
 	for _, cmd := range []string{"projects add", "projects remove", "workspaces add", "workspaces remove", "discover --reviews", "discover --assigned", "status", "guide setup", "inbox --all"} {
 		if !strings.Contains(dailyGuide, "workg "+cmd) {

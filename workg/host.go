@@ -284,27 +284,39 @@ func hostStatus() error {
 		fmt.Sprintf("Inbox · %d items · %d need you", len(s.Issues), attention),
 		fmt.Sprintf("%d notices", len(s.Notices)), "Rex · " + rexState, "Slack · " + slack,
 	}
-	if a := cli.Meta.SlackReactions; a != nil {
-		if at, err := time.Parse(time.RFC3339, val(a, "seenAt")); err == nil && time.Since(at) < 150*time.Second {
-			lines = append(lines, "Reactions · "+val(a, "mode")+" · no Slack replies")
-			for _, name := range []string{"review", "work"} {
-				if emoji := val(a, name); emoji != "" {
-					lines = append(lines, "  :"+emoji+":  "+name)
-				}
-			}
-		} else {
-			lines = append(lines, "Reaction listener · no recent contact")
-		}
-		if last, ok := a["last"].(obj); ok {
-			lines = append(lines, "Last reaction · "+val(last, "action")+" "+val(last, "outcome")+" · "+shortTime(val(last, "at")))
-		}
-	}
+	lines = append(lines, reactionStatus(cli.Meta.SlackReactions, cli.Meta.SlackLastSeen, time.Now())...)
 	return listResult(obj{
 		"hostId": s.HostID, "mode": mode, "projects": len(s.Projects),
 		"running": running, "paused": paused, "unavailable": stale,
 		"items": len(s.Issues), "attention": attention, "notices": len(s.Notices),
 		"rex": rexState, "slackLastSeen": cli.Meta.SlackLastSeen, "slackReactions": cli.Meta.SlackReactions, "lines": lines,
 	}, strings.Join(lines, "\n"))
+}
+
+// Only the standalone listener reports trigger names and outcomes. The full
+// bot also reads the Inbox, so a later Slack read can outlive that listener.
+func reactionStatus(a obj, lastSeen string, now time.Time) []string {
+	if a == nil {
+		return nil
+	}
+	const recent = 150 * time.Second
+	at, err := time.Parse(time.RFC3339, val(a, "seenAt"))
+	if err != nil || now.Sub(at) >= recent {
+		if read, err := time.Parse(time.RFC3339, lastSeen); err == nil && read.After(at) && now.Sub(read) < recent {
+			return nil
+		}
+		return []string{"Standalone listener · no recent contact"}
+	}
+	lines := []string{"Reactions · " + val(a, "mode") + " · no Slack replies"}
+	for _, name := range []string{"review", "work"} {
+		if emoji := val(a, name); emoji != "" {
+			lines = append(lines, "  :"+emoji+":  "+name)
+		}
+	}
+	if last, ok := a["last"].(obj); ok {
+		lines = append(lines, "Last reaction · "+val(last, "action")+" "+val(last, "outcome")+" · "+shortTime(val(last, "at")))
+	}
+	return lines
 }
 
 type discovery struct {

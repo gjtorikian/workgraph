@@ -169,14 +169,18 @@ The daemon keeps names and optional search roots in `workspaces.json` beside `pr
 
 ### Optional Slack
 
-On the work host, follow the bot's [connection instructions](https://github.com/gjtorikian/gjt-bot-ian#connect-to-workgraphd). Run `npm ci` in that checkout. Configure the Slack app from its manifest, enable Socket Mode, subscribe to `reaction_added` and invite the bot to channels you want to use. Keep Slack tokens in a private `.env` (mode 600). Set `SLACK_ALLOWED_USERS` to your own member ID and `WORKG_PROFILE` to the absolute path to the host's `profile.json`. Set the following emoji names in that file.
+On the work host, follow the bot's [connection instructions](https://github.com/gjtorikian/gjt-bot-ian#connect-to-workgraphd). Run `npm ci` in that checkout. Configure the Slack app from its manifest, enable Socket Mode, subscribe to `reaction_added` and invite the bot to channels you want to use. Keep Slack tokens in a private `.env` (mode 600). Set `SLACK_ALLOWED_USERS` to your own member ID and `WORKG_PROFILE` to the absolute path to the host's `profile.json`. Set at least one trigger in that file. Use a Slack emoji name with or without colons.
 
-```sh
-BOT_BOARD_REVIEW_EMOJI=eyes
-BOT_BOARD_WORK_EMOJI=hammer_and_wrench
-```
+| Variable | Trigger |
+| --- | --- |
+| `BOT_BOARD_REVIEW_EMOJI` | Review a PR privately |
+| `BOT_BOARD_WORK_EMOJI` | Start work |
 
-Run `npm run reactions -- --preview`. React to a PR link in a DM to the bot. Confirm the intent in the terminal, then stop the preview with Ctrl-C. Start `npm run reactions` for live private intake. Keep that process running on the host and start it again after login. Use `workg status` to check last contact and the last reaction. Use one listener. The full `npm start` also resumes scheduled work, notifications and chat. Rex works while the bot is stopped.
+There are no default emoji. A blank or missing variable disables that trigger. Choose different names when using both. Restart the listener after changes.
+
+Run only one listener. For an optional preview, start `npm run reactions -- --preview`. In a channel the bot has joined, add your review reaction directly to an existing message or thread reply containing one open GitHub PR link. A teammate or the GitHub app can have posted it. No DM or @mention is needed. Confirm the proposed command in the terminal and stop the preview with Ctrl-C.
+
+For live use, run `npm start` for the full bot with chat, notifications and schedules, or `npm run reactions` for reactions only. If the full bot is already configured and running, just add a fresh reaction. Check **Rex → Workgraph → Inbox** or `workg inbox` for the result and the listener terminal for a receipt or refusal. The standalone listener also reports the active triggers and last outcome to `workg status`. Keep the chosen listener running on the host and start it again after login. Rex works while the bot is stopped.
 
 ## Replacing a host
 
