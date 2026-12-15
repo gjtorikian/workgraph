@@ -65,9 +65,28 @@ func TestPhoneProjects(t *testing.T) {
 	}
 }
 func TestGuideOffline(t *testing.T) {
-	for _, cmd := range []string{"projects add", "projects remove", "discover --reviews", "discover --assigned", "status", "guide"} {
+	for _, cmd := range []string{"projects add", "projects remove", "discover --reviews", "discover --assigned", "status", "guide setup", "inbox --all"} {
 		if !strings.Contains(dailyGuide, "workg "+cmd) {
 			t.Fatal("Missing daily command", cmd)
+		}
+	}
+	saved := opt
+	t.Cleanup(func() { opt = saved })
+	t.Setenv("WORKG_PROFILE", t.TempDir()+"/missing")
+	root := rootCommand()
+	guide, args, err := root.Find([]string{"guide", "setup"})
+	if err != nil || guide.Name() != "guide" || guide.ValidateArgs(args) != nil {
+		t.Fatal("missing setup guide", err, args)
+	}
+	if err := root.PersistentPreRunE(guide, args); err != nil {
+		t.Fatal("guide should be available without a profile", err)
+	}
+	if guide.ValidateArgs(nil) != nil || guide.ValidateArgs([]string{"typo"}) == nil || guide.ValidateArgs([]string{"setup", "setup"}) == nil {
+		t.Fatal("expected either the daily guide or a single setup argument")
+	}
+	for _, step := range []string{"Connect another device", "After a restart", "Fresh Mac host", "workgraphd config export", "--active --port 4517", "workg rex open", "Replacing a host"} {
+		if !strings.Contains(setupGuide, step) {
+			t.Fatal("missing setup step", step)
 		}
 	}
 }

@@ -16,10 +16,11 @@ for shell in bash zsh fish powershell; do
   "$stage/workg" completion "$shell" >"$stage/completions/workg.$shell"
 done
 cp LICENSE.txt README.md "$stage/"
+cp -R docs "$stage/"
 for os in darwin linux; do
   for arch in arm64 amd64; do
     CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -buildvcs=false -trimpath -ldflags="-s -w" -o "$stage/workg" .
-    COPYFILE_DISABLE=1 tar -C "$stage" -czf "$out/workg-$os-$arch.tar.gz" workg README.md LICENSE.txt completions
+    COPYFILE_DISABLE=1 tar -C "$stage" -czf "$out/workg-$os-$arch.tar.gz" workg README.md LICENSE.txt completions docs
   done
 done
 cd "$out"

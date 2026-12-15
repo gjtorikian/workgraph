@@ -1,6 +1,6 @@
 # Workgraph daily guide
 
-Run `workg guide` to read this on the work host, even when the service is offline.
+Run `workg guide` to read this offline. **New machine?** See [Set up Workgraph](setup.md) or run `workg guide setup` on a machine with the CLI.
 
 ## Start here
 
@@ -18,6 +18,8 @@ workg inbox
 ```
 
 **Opening Workgraph** creates or reuses a Rex session. Run `workg rex open` on the host or choose **Workgraph · Inbox** from the palette. Closing the window leaves the daemon running. Open the palette with ⇧⌘P on Mac or from the session on iPhone.
+
+**After a reboot**, log in to the work Mac, open Rex and run `workg status`. If the daemon is active, `workg rex open` brings back the Inbox. For a stopped service or a replacement Mac, see `workg guide setup`.
 
 ## Start a task anywhere
 

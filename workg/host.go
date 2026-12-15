@@ -16,6 +16,9 @@ import (
 //go:embed docs/daily-use.md
 var dailyGuide string
 
+//go:embed docs/setup.md
+var setupGuide string
+
 func registerHostCommands(root *cobra.Command) {
 	var ids, reviews, assigned bool
 	var filter, query string
@@ -74,9 +77,19 @@ func registerHostCommands(root *cobra.Command) {
 	discover.Flags().BoolVar(&assigned, "assigned", false, "open issues assigned to you")
 	root.AddCommand(projects, discover,
 		&cobra.Command{Use: "status", Short: "Summarize this host, Inbox, Rex and Slack activity", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return hostStatus() }},
-		&cobra.Command{Use: "guide", Short: "Read the daily-use guide offline", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error {
-			return listResult(obj{"markdown": dailyGuide}, strings.TrimSpace(dailyGuide))
-		}})
+		&cobra.Command{
+			Use:       "guide [setup]",
+			Short:     "Read the daily guide or new machine setup offline",
+			ValidArgs: []string{"setup"},
+			Args:      cobra.MatchAll(cobra.MaximumNArgs(1), cobra.OnlyValidArgs),
+			RunE: func(_ *cobra.Command, args []string) error {
+				guide := dailyGuide
+				if len(args) == 1 {
+					guide = setupGuide
+				}
+				return listResult(obj{"markdown": guide}, strings.TrimSpace(guide))
+			},
+		})
 }
 
 func projectState(p client.Project) string {
