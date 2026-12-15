@@ -1,0 +1,238 @@
+package main
+
+import (
+	_ "embed"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/x/ansi"
+	"github.com/gjtorikian/workg/client"
+	"github.com/spf13/cobra"
+)
+
+//go:embed docs/daily-use.md
+var dailyGuide string
+
+func registerHostCommands(root *cobra.Command) {
+	var ids, reviews, assigned bool
+	var filter, query string
+	projects := &cobra.Command{Use: "projects", Short: "List or manage registered checkouts", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error {
+		s, e := cli.Work(ctx, false)
+		if e != nil {
+			return e
+		}
+		matches := filterProjects(s.Projects, filter)
+		return listResult(matches, projectList(matches, ids))
+	}}
+	projects.Flags().BoolVar(&ids, "ids", false, "show full project IDs")
+	projects.Flags().StringVarP(&filter, "filter", "f", "", "match a name, group or GitHub repository")
+	projects.AddCommand(&cobra.Command{Use: "add PATH", Short: "Register a trusted Git checkout on this host", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, a []string) error {
+		path, e := filepath.Abs(a[0])
+		if e != nil || a[0] == "" {
+			return fail(2, "Expected a checkout path")
+		}
+		return send(envelope(obj{"kind": "project-add", "path": path}))
+	}}, &cobra.Command{Use: "remove PROJECT", Short: "Unregister a project and keep the checkout and store", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, a []string) error {
+		s, e := cli.Work(ctx, false)
+		if e != nil {
+			return e
+		}
+		p, e := s.Project(a[0])
+		if e != nil {
+			return e
+		}
+		if !confirm("Unregister " + flat(p.Name) + " and forget its check override? Files and history stay on disk.") {
+			return fail(2, "Removal cancelled. For scripts confirm with --yes.")
+		}
+		return send(envelope(obj{"kind": "project-remove", "projectId": p.ID, "version": p.Version, "confirmed": true}))
+	}})
+	discover := &cobra.Command{Use: "discover", Short: "Find GitHub requests in registered projects without starting work", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error {
+		kind := "all"
+		if reviews != assigned {
+			if reviews {
+				kind = "reviews"
+			} else {
+				kind = "assigned"
+			}
+		}
+		return discoverWork(kind, query)
+	}}
+	discover.Flags().StringVarP(&query, "filter", "f", "", "match a project, title or GitHub URL")
+	discover.Flags().BoolVar(&reviews, "reviews", false, "open PRs requesting your review")
+	discover.Flags().BoolVar(&assigned, "assigned", false, "open issues assigned to you")
+	root.AddCommand(projects, discover,
+		&cobra.Command{Use: "status", Short: "Summarize this host, Inbox, Rex and Slack activity", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return hostStatus() }},
+		&cobra.Command{Use: "guide", Short: "Read the daily-use guide offline", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error {
+			return listResult(obj{"markdown": dailyGuide}, strings.TrimSpace(dailyGuide))
+		}})
+}
+
+func projectState(p client.Project) string {
+	switch {
+	case p.Stale:
+		return "unavailable"
+	case p.Paused:
+		return "paused"
+	case p.Coordinator == "stopped":
+		return "idle"
+	default:
+		return p.Coordinator
+	}
+}
+func filterProjects(in []client.Project, query string) []client.Project {
+	query = strings.ToLower(strings.TrimSpace(query))
+	out := make([]client.Project, 0, len(in))
+	for _, p := range in {
+		if strings.Contains(strings.ToLower(p.Name+" "+p.Group+" "+p.Repository), query) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+func projectList(projects []client.Project, ids bool) string {
+	if len(projects) == 0 {
+		return "No matching projects."
+	}
+	groups := map[string][]client.Project{}
+	var order []string
+	names := map[string]int{}
+	width := 0
+	for _, p := range projects {
+		group := flat(p.Group)
+		if group == "" {
+			group = "Other"
+		}
+		if _, ok := groups[group]; !ok {
+			order = append(order, group)
+		}
+		groups[group] = append(groups[group], p)
+		names[flat(p.Name)]++
+		width = max(width, min(25, ansi.StringWidth(flat(p.Name))))
+	}
+	lines := []string{}
+	for _, g := range order {
+		lines = append(lines, fmt.Sprintf("%s · %d", g, len(groups[g])))
+		for _, p := range groups[g] {
+			name := flat(p.Name)
+			state := flat(projectState(p))
+			// Trim padding before letting a longer state wrap on a phone.
+			column := min(width, 32-ansi.StringWidth(state))
+			line := "  " + name + strings.Repeat(" ", max(2, column-ansi.StringWidth(name)+2)) + state
+			if ids || names[name] > 1 {
+				line += "  " + p.ID
+			}
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func hostStatus() error {
+	s, e := cli.Work(ctx, false)
+	if e != nil {
+		return e
+	}
+	mode := "active"
+	if slices.Contains(cli.Meta.Capabilities, "observer") {
+		mode = "observer"
+	}
+	if slices.Contains(cli.Meta.Capabilities, "review-session") {
+		mode = "PR session"
+	}
+	running, paused, stale, attention := 0, 0, 0, 0
+	for _, p := range s.Projects {
+		if p.Coordinator == "running" || p.Coordinator == "starting" {
+			running++
+		}
+		if p.Paused {
+			paused++
+		}
+		if p.Stale {
+			stale++
+		}
+	}
+	for _, i := range s.Issues {
+		if i.Attention != nil {
+			attention++
+		}
+	}
+	rexState := "unavailable"
+	if b, _, err := rexBinding(); err == nil {
+		rexState = "no Workgraph session"
+		if b.Session != "" {
+			rexState = "Workgraph session open"
+		}
+	}
+	slack := "no contact since startup"
+	if !slices.Contains(cli.Meta.Capabilities, "slack-last-seen") {
+		slack = "unknown"
+	}
+	if at, err := time.Parse(time.RFC3339, cli.Meta.SlackLastSeen); err == nil {
+		slack = "last seen " + max(time.Duration(0), time.Since(at).Round(time.Second)).String() + " ago"
+	}
+	lines := []string{
+		"workgraphd · " + mode,
+		fmt.Sprintf("%d projects · %d unavailable", len(s.Projects), stale),
+		fmt.Sprintf("%d running · %d paused", running, paused),
+		fmt.Sprintf("Inbox · %d items · %d need you", len(s.Issues), attention),
+		fmt.Sprintf("%d notices", len(s.Notices)), "Rex · " + rexState, "Slack · " + slack,
+	}
+	return listResult(obj{
+		"hostId": s.HostID, "mode": mode, "projects": len(s.Projects),
+		"running": running, "paused": paused, "unavailable": stale,
+		"items": len(s.Issues), "attention": attention, "notices": len(s.Notices),
+		"rex": rexState, "slackLastSeen": cli.Meta.SlackLastSeen, "lines": lines,
+	}, strings.Join(lines, "\n"))
+}
+
+type discovery struct {
+	HostID   string           `json:"hostId"`
+	Items    []discoveredItem `json:"items"`
+	Warnings []string         `json:"warnings"`
+}
+type discoveredItem struct {
+	Kind      string `json:"kind"`
+	ProjectID string `json:"projectId"`
+	Project   string `json:"project"`
+	Title     string `json:"title"`
+	URL       string `json:"url"`
+}
+
+func (d *discovery) filter(query string) {
+	q := strings.ToLower(strings.TrimSpace(query))
+	d.Items = slices.DeleteFunc(d.Items, func(i discoveredItem) bool {
+		return !strings.Contains(strings.ToLower(i.Project+" "+i.Title+" "+i.URL), q)
+	})
+}
+
+func discoverWork(kind, query string) error {
+	if !slices.Contains(cli.Meta.Capabilities, "discover") {
+		return fail(4, "Discovery requires an active workgraphd with GitHub discovery support.")
+	}
+	var data discovery
+	if e := cli.Get(ctx, "/discover?kind="+kind, &data); e != nil {
+		return e
+	}
+	if data.HostID != cli.Meta.HostID {
+		return fail(4, "Workgraph host changed")
+	}
+	data.filter(query)
+	lines := []string{}
+	for _, item := range data.Items {
+		label := "Review"
+		if item.Kind == "assigned" {
+			label = "Assigned"
+		}
+		lines = append(lines, label+" · "+flat(item.Project)+"  "+flat(item.Title), "  "+item.URL)
+	}
+	if len(lines) == 0 {
+		lines = append(lines, "No matches in registered projects.")
+	}
+	for _, w := range data.Warnings {
+		lines = append(lines, "! "+flat(w))
+	}
+	return listResult(data, strings.Join(lines, "\n"))
+}

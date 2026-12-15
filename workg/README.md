@@ -1,5 +1,7 @@
 # workg
 
+**[Daily guide](docs/daily-use.md)** · Run `workg guide` offline. Start with `workg status` or the **Workgraph · Status** palette action.
+
 Manage work from a terminal or the Workgraph palette in Rex. Go 1.26 builds one standalone binary. The API client is in `client`. The Lua integration is embedded and checksum-pinned. The server owns execution and keeps running when a terminal closes.
 
 ## Start here
@@ -31,6 +33,9 @@ Run `workg` or `workg watch` in a terminal. Use ↑ and ↓ or j and k, Enter to
 ```sh
 workg inbox --all
 workg projects
+workg projects -f demo
+workg discover --reviews
+workg discover --assigned
 workg show api/api-42
 workg runs api/api-42
 workg logs api/api-42 --role implementer --follow

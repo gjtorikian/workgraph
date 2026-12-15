@@ -19,7 +19,7 @@ import (
 //go:embed assets/workgraph.lua
 var lua string
 
-const pin = "b8f8bd4cb68c07258a91eab7508d373dcee42711d86021dc90bc80a76b1b83ab"
+const pin = "43dc5fa194ea01be22158bfa769e9e579a6f38859d86c374c3d4ff2fb34c22c4"
 const begin = "-- >>> workg managed >>>"
 const end = "-- <<< workg managed <<<"
 
@@ -532,9 +532,11 @@ func rexCommands(root *cobra.Command) {
 				return choices()
 			default:
 				var req struct {
-					Host   string `json:"hostId"`
-					Target client.Target
-					Trace  string
+					Host      string `json:"hostId"`
+					Target    client.Target
+					Trace     string
+					URL       string
+					ProjectID string
 				}
 				if json.NewDecoder(os.Stdin).Decode(&req) != nil || req.Host != cli.Meta.HostID {
 					return fail(4, "Host or input changed")
@@ -542,6 +544,19 @@ func rexCommands(root *cobra.Command) {
 				s, e := cli.Work(ctx, true)
 				if e != nil {
 					return e
+				}
+				if name == "resolve" && req.URL != "" {
+					if !strings.HasPrefix(req.URL, "https://github.com/") {
+						return fail(2, "Expected a GitHub PR URL")
+					}
+					a, err := reviewTarget(s, req.URL, false)
+					if err != nil {
+						return err
+					}
+					if a["projectId"] != req.ProjectID {
+						return fail(4, "Project changed. Discover again.")
+					}
+					return emit(obj{"hostId": cli.Meta.HostID, "action": a})
 				}
 				i, e := s.Resolve(req.Target.Ref())
 				if e != nil || i.Target != req.Target {

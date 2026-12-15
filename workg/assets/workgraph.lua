@@ -33,9 +33,73 @@ local function forHost(binary, profile, host, rehearsal)
     if ref then table.insert(args, ref) end
     return cli(args)
   end
+  local function confirm(data, action, title, button, preview)
+    if not enabled(data.commands,action.kind) then return skip("Unavailable on this host") end
+    local selected, why=pick(title,{
+      {id="cancel",title="Cancel"},
+      {id="send",title=button,subtitle=preview},
+    })
+    if selected~="send" then return skip(why) end
+    return cli({"submit"},{hostId=host,commandId=data.commandId,action=action})
+  end
+  local function projects(data)
+    local rows={}
+    if enabled(data.commands,"project-add") then
+      table.insert(rows,{id="add",title="Register a checkout…",subtitle="On the work host"})
+    end
+    for j,p in ipairs(data.projects) do
+      local state=p.stale and "unavailable" or p.autoPaused and "paused" or p.coordinator=="stopped" and "idle" or p.coordinator
+      table.insert(rows,{id=tostring(j),title=p.name,subtitle=state,detail=p.githubRepository or p.group})
+    end
+    local choice,why=pick("Projects",rows)
+    if choice=="add" then
+      local path,reason=input("Trusted checkout · /path or ~/path")
+      if not path then return skip(reason) end
+      return confirm(data,{kind="project-add",path=path},"Existing work may start","Register checkout",path)
+    end
+    local p=data.projects[tonumber(choice)]
+    if not p then return skip(why) end
+    return confirm(data,{kind="project-remove",projectId=p.projectId,version=p.version,confirmed=true},
+      p.name.." · keep files and history","Unregister and forget check override",p.projectId)
+  end
+  local function discover(data)
+    local category,why=pick("Find GitHub work",{
+      {id="all",title="Reviews and assigned issues"},
+      {id="reviews",title="Review requests"},
+      {id="assigned",title="Assigned issues"},
+    })
+    if not category then return skip(why) end
+    local args={"discover"}
+    if category~="all" then table.insert(args,"--"..category) end
+    local result=cli(args)
+    local rows={}
+    for j,w in ipairs(result.warnings or {}) do
+      table.insert(rows,{id="warning"..j,title=w})
+    end
+    for j,item in ipairs(result.items) do
+      local label=item.kind=="reviews" and "Review" or "Assigned"
+      table.insert(rows,{id=tostring(j),title=item.title,subtitle=label.." · "..item.project,detail=item.url})
+    end
+    if #result.items==0 then table.insert(rows,{id="empty",title="No matches in registered projects"}) end
+    local key,reason=pick("GitHub · select to preview",rows)
+    local item=result.items[tonumber(key)]
+    if not item then return skip(reason) end
+    if item.kind=="reviews" then
+      local match=cli({"rex","resolve"},{hostId=host,url=item.url,projectId=item.projectId})
+      return confirm(data,match.action,item.project.." · "..match.action.headSha:sub(1,8),"Queue private review",item.url)
+    end
+    return confirm(data,{kind="import",projectId=item.projectId,urls={item.url}},item.project,"Import and start work",item.url)
+  end
   local perform
   perform = function(ctx, kind, selected_ref)
     if kind == "inbox" then return open() end
+    if kind == "status" then
+      local report=cli({"status"})
+      local rows={}
+      for j,line in ipairs(report.lines) do table.insert(rows,{id=tostring(j),title=line}) end
+      pick("Workgraph status",rows)
+      return report
+    end
     if kind == "sample" then
       local x, why = pick("Sample only", {{id="demo",title="Demo · test prompts"}})
       if not x then return skip(why) end
@@ -48,6 +112,8 @@ local function forHost(binary, profile, host, rehearsal)
     if rehearsal and ctx.session_id ~= data.session then return skip("Rehearsal session changed") end
     if not inspect then
       if not data.session or data.session=="" or ctx.session_id ~= data.session then return skip("Open the Workgraph session first") end
+      if kind=="projects" then return projects(data) end
+      if kind=="discover" then return discover(data) end
       if not enabled(data.commands,kind) then return skip("Read-only host or unavailable command") end
     end
     local choices, by_id = {}, {}
@@ -125,12 +191,7 @@ local function forHost(binary, profile, host, rehearsal)
         if kind=="answer" then action.decisionId=v.attention.decisionId end
       end
     end
-    local confirm, why=pick(kind.." · "..label, {
-      {id="cancel",title="Cancel"},
-      {id="send",title="Send "..kind,subtitle=preview},
-    })
-    if confirm~="send" then return skip(why) end
-    return cli({"submit"},{hostId=host,commandId=data.commandId,action=action})
+    return confirm(data,action,kind.." · "..label,"Send "..kind,preview)
   end
   return perform
 end
@@ -138,6 +199,7 @@ end
 return function(binary, profile, host)
   local perform=forHost(binary,profile,host)
   for _, row in ipairs({
+    {"status","Status"}, {"projects","Projects"}, {"discover","Discover"},
     {"inbox","Inbox"}, {"create","New work"}, {"import","Import"},
     {"review","Review this"}, {"inspect","Inspect run"},
     {"answer","Answer decision"}, {"follow-up","Follow up"},

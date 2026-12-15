@@ -33,6 +33,7 @@ type Meta struct {
 	InstanceID    string   `json:"instanceId"`
 	APIMajor      int      `json:"apiMajor"`
 	ServerVersion string   `json:"serverVersion"`
+	SlackLastSeen string   `json:"slackLastSeen,omitempty"`
 	Commands      []string `json:"commands"`
 	Capabilities  []string `json:"capabilities"`
 }

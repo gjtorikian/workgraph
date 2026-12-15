@@ -803,14 +803,7 @@ func (m model) pane(w, h int) []string {
 			l = append(l, wrap(m.s.Name(val(n, "projectId"))+" · "+val(n, "summary"), w)...)
 		}
 		for _, p := range m.s.Projects {
-			state := p.Coordinator
-			if p.Paused {
-				state = "manually stopped"
-			}
-			if p.Stale {
-				state = "unavailable"
-			}
-			l = append(l, flat(p.Name+"  "+state))
+			l = append(l, flat(p.Name+"  "+projectState(p)))
 		}
 	case "palette":
 		idx = m.choice

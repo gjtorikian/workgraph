@@ -206,7 +206,7 @@ func readDetail(name, ref string) error {
 	}
 	switch name {
 	case "show":
-		return printResult(d, d.text())
+		return listResult(d, d.text())
 	case "why":
 		return interpret("Explain the evidence, linking run IDs and times. Do not propose actions.", &d)
 	case "runs":
@@ -217,7 +217,7 @@ func readDetail(name, ref string) error {
 		if len(lines) == 0 {
 			lines = append(lines, "No recorded executions. See workg show "+i.Target.Ref())
 		}
-		return printResult(d.Executions, strings.Join(lines, "\n"))
+		return listResult(d.Executions, strings.Join(lines, "\n"))
 	case "diff", "artifact":
 		for _, a := range d.Artifacts {
 			if name == "diff" && a["kind"] == "patch" || name == "artifact" && a["artifactId"] == opt.id {
@@ -225,7 +225,7 @@ func readDetail(name, ref string) error {
 				if e = cli.Get(ctx, "/artifacts/"+url.PathEscape(val(a, "artifactId")), &out); e != nil {
 					return e
 				}
-				return printResult(out, val(out, "text"))
+				return listResult(out, val(out, "text"))
 			}
 		}
 		return fail(3, "No matching artifact for this issue")
@@ -240,7 +240,7 @@ func readDetail(name, ref string) error {
 	if selected == nil {
 		return fail(3, "No matching execution. See workg show "+i.Target.Ref())
 	}
-	if !opt.json {
+	if opt.follow && !opt.json {
 		fmt.Println(safe(summary(selected)))
 	}
 	after := 0
@@ -265,6 +265,7 @@ func readDetail(name, ref string) error {
 		}
 		after = p.NextAfter
 		items := []obj{}
+		var lines []string
 		for _, ev := range p.Events {
 			if name == "tools" && !strings.HasPrefix(val(ev, "kind"), "tool-") {
 				continue
@@ -272,14 +273,19 @@ func readDetail(name, ref string) error {
 			items = append(items, ev)
 			if opt.json && opt.follow {
 				emit(obj{"traceId": selected["traceId"], "event": ev})
-			} else if !opt.json {
+			} else if !opt.json && opt.follow {
 				fmt.Println(safe(eventText(ev)))
+			} else if !opt.json {
+				lines = append(lines, eventText(ev))
 			}
 		}
 		if opt.json && !opt.follow {
 			return emit(obj{"execution": selected, "events": items, "nextAfter": after, "settled": p.Settled})
 		}
-		if !opt.follow || p.Settled {
+		if !opt.follow {
+			return listResult(nil, strings.Join(append([]string{summary(selected)}, lines...), "\n"))
+		}
+		if p.Settled {
 			return nil
 		}
 		select {
@@ -319,6 +325,9 @@ func receipt(r obj) error {
 	if results, ok := r["results"].([]any); ok {
 		for _, item := range results {
 			if row, ok := item.(obj); ok {
+				if row["outcome"] == "registered" || row["outcome"] == "unregistered" {
+					continue
+				}
 				lines = append(lines, strings.TrimRight(val(row, "projectId")+"/"+val(row, "issueId"), "/")+"  "+val(row, "outcome"))
 			}
 		}
@@ -542,7 +551,7 @@ func rootCommand() *cobra.Command {
 				return nil
 			}
 		}
-		if c.Name() == "demo" || c.Parent() != nil && c.Parent().Name() == "completion" || c.Name() == "workg" && !tty() {
+		if c.Name() == "guide" || c.Name() == "demo" || c.Parent() != nil && c.Parent().Name() == "completion" || c.Name() == "workg" && !tty() {
 			return nil
 		}
 		var e error
@@ -565,30 +574,13 @@ func rootCommand() *cobra.Command {
 	add(root, "doctor", "Verify profile and daemon", 0, 0, func([]string) error {
 		return printResult(cli.Meta, "workg "+version+" · workgraphd "+cli.Meta.ServerVersion+" · "+cli.Meta.HostID+"\n"+strings.Join(cli.Meta.Capabilities, " · "))
 	})
-	add(root, "projects", "List registered projects", 0, 0, func([]string) error {
-		s, e := cli.Work(ctx, false)
-		if e != nil {
-			return e
-		}
-		var lines []string
-		for _, p := range s.Projects {
-			state := p.Coordinator
-			if p.Paused {
-				state = "manually stopped"
-			}
-			if p.Stale {
-				state = "unavailable"
-			}
-			lines = append(lines, p.Name+"  "+state+"  "+p.Group+"  "+p.ID)
-		}
-		return printResult(s.Projects, strings.Join(lines, "\n"))
-	})
+	registerHostCommands(root)
 	add(root, "inbox", "Show work and notices", 0, 0, func([]string) error {
 		s, e := cli.Work(ctx, opt.all)
 		if e != nil {
 			return e
 		}
-		return printResult(s, inbox(s))
+		return listResult(s, inbox(s))
 	})
 	w := add(root, "watch", "Follow changes or open a selected issue", 0, 1, func(a []string) error {
 		if len(a) > 0 {
