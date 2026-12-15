@@ -10,6 +10,35 @@ import (
 	"testing"
 )
 
+func TestArchiveLabelUsesIssueOutcome(t *testing.T) {
+	phase := "escalated"
+	for _, state := range []string{"", "unknown", "finished", "failed", "working"} {
+		i := Issue{State: "done", Phase: &phase, PR: &PR{State: "MERGED"}}
+		if state != "" {
+			i.Current = Object{"state": state}
+		}
+		if got := i.Label(); got != "merged" {
+			t.Fatalf("archived merge with attempt %q was labeled %q", state, got)
+		}
+		i.PR = nil
+		if got := i.Label(); got != "done" {
+			t.Fatalf("archived result with attempt %q was labeled %q", state, got)
+		}
+	}
+	i := Issue{State: "working", PR: &PR{State: "MERGED"}, Current: Object{"state": "working"}}
+	if got := i.Label(); got != "working" {
+		t.Fatal("active follow-up hidden", got)
+	}
+	i.State, i.Attention = "done", &Attention{Kind: "decision"}
+	if got := i.Label(); got != "decision" {
+		t.Fatal("pending decision hidden", got)
+	}
+	i.Unconfirmed = true
+	if got := i.Label(); got != "halt unconfirmed" {
+		t.Fatal("unconfirmed stop hidden", got)
+	}
+}
+
 func TestBindingAndRecovery(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", dir)

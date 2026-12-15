@@ -33,6 +33,22 @@ func TestDemoAndIdentity(t *testing.T) {
 		t.Fatal("Contract drift")
 	}
 }
+
+func TestMergedHistoryStaysOutOfInboxAndActivity(t *testing.T) {
+	s := demo()
+	s.Issues = s.Issues[len(s.Issues)-1:]
+	s.Notices = nil
+	s.Issues[0].Current = obj{"state": "unknown"}
+	m := model{s: s}
+	if len(m.rows()) != 0 || len(badges(s, false)) != 0 {
+		t.Fatal("old run resurfaced in live work")
+	}
+	m.archive, m.query = true, "merged"
+	m.s.Issues[0].Title = "Old review"
+	if rows := m.rows(); len(rows) != 1 || rows[0].Label() != "merged" || rows[0].Current["state"] != "unknown" {
+		t.Fatal("archive must show the merge while preserving attempt history", rows)
+	}
+}
 func TestReviewPrecedesImportedBody(t *testing.T) {
 	d := detail{Issue: demo().Issues[0], Review: "Check the migration", Description: strings.Repeat("Long PR body ", 100)}
 	output := d.text()

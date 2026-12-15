@@ -99,10 +99,18 @@ func (i Issue) Label() string {
 	if i.Attention != nil {
 		return i.Attention.Kind
 	}
+	// The last recorded attempt can predate a merge or have an incomplete
+	// trace. Keep its state in the run history, separate from the issue.
+	if i.State == "done" {
+		if i.PR != nil && i.PR.State == "MERGED" {
+			return "merged"
+		}
+		return i.State
+	}
 	if s, ok := i.Current["state"].(string); ok {
 		return s
 	}
-	if i.Phase != nil && i.State != "done" {
+	if i.Phase != nil {
 		return *i.Phase
 	}
 	return i.State

@@ -85,6 +85,14 @@ Results stay in the Inbox until you close them. **Enter** opens the result and e
 
 Use `--after` with a standalone task ID to wait for its result. Repeat the flag to combine prerequisites. A task waiting for a decision must receive an answer first. History is stored on the host. Closed tasks are visible with **h** or `workg inbox --all`.
 
+## Why keep finished issues?
+
+The normal Inbox hides completed items with no outstanding request. Press **h** to include them and **h** again to hide them. `workg inbox --all` includes that same history. **Merged** means the host recorded a merge on GitHub. The PR tracker skips merged links. An older attempt can still show an unknown outcome in its run history.
+
+The issue keeps the source ID so a repeated import can find the existing record. Use `workg show REF` for the findings or plan, `workg runs REF` for attempts and `workg tools REF` for recorded events. A follow-up can use that context. Detailed event previews age out after 30 days or sooner at the 1 GiB limit.
+
+Closing a verified result keeps it local. Deleting a project issue loses its comments and duplicate-import protection. It leaves any separate Git worktrees on disk. If space is the concern, inspect those checkouts separately. They may contain the only copy of an unpublished change.
+
 ## Reading on a phone
 
 Long lists open a page at a time. Press **Return** or **Space** for more, **b** to go back, **j** or **k** for one line and **q** to quit. Return at the end closes the list. Short results stay in terminal history. Use `--plain` for scrollback or `--json` for scripts. Piped output never opens a pager.
