@@ -178,7 +178,7 @@ func (m *model) reviewKey(k tea.KeyMsg) tea.Cmd {
 		if k.Type == tea.KeyPgDown {
 			step = max(1, space-1)
 		}
-		m.scroll = min(m.scroll+step, max(0, len(wrap(m.detail.Review, m.w))-space))
+		m.scroll = min(m.scroll+step, max(0, len(markdownLines(m.detail.Review, m.w))-space))
 	case "left":
 		e.cursor = max(0, e.cursor-1)
 	case "right":
@@ -315,7 +315,7 @@ func (m model) reviewView(w, h int) string {
 	if i.PR != nil && i.PR.State == "MERGED" || m.mergeResult == "Merged on GitHub" {
 		state = "Merged"
 	}
-	lines := wrap(m.detail.Review, w)
+	lines := markdownLines(m.detail.Review, w)
 	if m.detail.Review == "" {
 		lines = wrap(i.Title, w)
 	}
