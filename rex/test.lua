@@ -4,7 +4,7 @@ local ctx={session_id="session:1",block_id="block:1"}
 local stale_delivery=false
 local named_url="https://github.com/example/platform/pull/17"
 local slack_link="review https://example.slack.com/archives/C0123/p1700000000000001"
-local last_picker,host_notices,batch_plan,latest_action
+local last_picker,host_notices,batch_plan,latest_action,edit_action,previous_request
 local task_links, url_opened, open_error, copied, example_plan
 local marked,opened=0,0
 local target={projectId="demo",issueId="i",version="v1"}
@@ -38,12 +38,12 @@ rex={
     if batch_plan then return {ok=true,stdout=batch_plan} end
     if opts.stdin==slack_link then
       assert(not table.concat(argv," "):match("slack.com"))
-      return {ok=true,stdout={hostId="h",via="slack",choices={{label="Private review · read-only named checkout",
+      return {ok=true,stdout={hostId="h",via="slack",choices={{label="Private review · read-only checkout",
         location="example/platform#17 · bbbbbbbb · via Slack",
         action={kind="review",url=named_url,projectId="tasks",headSha=string.rep("b",40),workspaceVersion="workspace-1"}}}}}
     end
     if opts.stdin==named_url then
-      return {ok=true,stdout={hostId="h",choices={{label="Private review · read-only named checkout",location=named_url,
+      return {ok=true,stdout={hostId="h",choices={{label="Private review · read-only checkout",location=named_url,
         action={kind="review",url=named_url,projectId="tasks",headSha="abc",workspaceVersion="workspace-1"}}}}}
     end
     assert(opts.stdin=="private")
@@ -67,10 +67,13 @@ rex={
     marked=marked+1
     data={hostId="h",marked=true}
   elseif argv[6]=="open" then
-    assert(argv[7]=="demo/i")
+    assert(argv[7]==(view.issues[1].related and view.issues[1].related.ref or "demo/i"))
     opened=opened+1
+  elseif argv[6]=="edit-preview" then
+    assert(opts.stdin.hostId=="h" and opts.stdin.target==view.issues[1].target)
+    data={hostId="h",action=edit_action,location="/repos/docs",askOnly=not edit_action,headSha=view.issues[1].pullRequest.headSha,url=view.issues[1].pullRequest.url,startLocal=not opts.stdin.explicit}
   elseif argv[6]=="details" then
-    data={hostId="h",links=task_links,plan=example_plan,runs={{traceId="t",role="tester",state="failed"}},events={{kind="tool-end",tool="read",summary="Missing file"}}}
+    data={hostId="h",editRequest=previous_request,links=task_links,plan=example_plan,runs={{traceId="t",role="tester",state="failed"}},events={{kind="tool-end",tool="read",summary="Missing file"}}}
   elseif argv[6]=="resolve" then data={hostId="h",action=latest_action or {kind="review",projectId="demo",url="https://github.com/example/demo/pull/1",headSha="abc"}}
   end
   return {ok=true,stdout=data}
@@ -241,6 +244,54 @@ picks={"1","push","cancel"}
 assert(actions.workgraph_inspect(ctx).skipped and #sent==19)
 picks={"1","push","send"}
 assert(actions.workgraph_inspect(ctx).state=="applied" and sent[20].action.kind=="follow-up" and sent[20].action.instructions=="push")
+private.pullRequest={url=named_url,headSha=string.rep("e",40)}
+private.reviewTask=true
+table.insert(private.actions,"review-edits")
+table.insert(view.commands,"review-edits")
+view.issues[1]=private
+private.related={ref="tasks/t-edit",state="verified locally",title="View edits"}
+picks={"1"}
+assert(actions.workgraph_inspect(ctx).skipped and last_picker.items[2].title=="View edits")
+for _,item in ipairs(last_picker.items) do assert(item.id~="review-edits") end
+picks={"1","related"}
+actions.workgraph_inspect(ctx)
+assert(opened==2 and #sent==20)
+private.related={ref="tasks/t-edit",title="View saved edit",state="Verified locally",archived=true}
+picks={"1"}
+assert(actions.workgraph_inspect(ctx).skipped and last_picker.items[2].title=="View saved edit")
+local can_start=false
+for _,item in ipairs(last_picker.items) do if item.id=="review-edits" then can_start=true end end
+assert(can_start and #sent==20)
+private.related=nil
+previous_request="Handle all the MEDIUM/LOW work"
+edit_action={kind="review-edits",instructions=previous_request,headSha=private.pullRequest.headSha,url=named_url,target=private.target,workspaceVersion="v1"}
+picks={"1","review-edits","cancel"};prompts={previous_request}
+assert(actions.workgraph_inspect(ctx).skipped and copied==previous_request and #sent==20)
+picks={"1","review-edits","send"};prompts={previous_request}
+assert(actions.workgraph_inspect(ctx).state=="applied" and sent[21].action.kind=="review-edits")
+picks={"1"};prompts={previous_request}
+assert(actions.workgraph_follow_up(ctx).state=="applied" and sent[22].action.kind=="review-edits" and sent[22].action.instructions==previous_request)
+edit_action.headSha=string.rep("a",40)
+picks={"1","review-edits","send"};prompts={previous_request}
+assert(actions.workgraph_inspect(ctx).skipped and #sent==22)
+edit_action=nil
+picks={"1","send"};prompts={"Why?"}
+assert(actions.workgraph_follow_up(ctx).state=="applied" and sent[23].action.kind=="follow-up")
+first.canSuggest=true
+first.pullRequest.changed=false
+view.issues[1]=first
+edit_action={kind="follow-up",target=first.target,instructions=previous_request}
+picks={"1","follow-up","cancel"};prompts={previous_request}
+assert(actions.workgraph_inspect(ctx).skipped and last_picker.items[2].title=="Start local edits" and #sent==23)
+picks={"1","review-again"};prompts={previous_request}
+assert(actions.workgraph_inspect(ctx).state=="applied" and sent[24].action.kind=="follow-up")
+picks={"1"};prompts={previous_request}
+assert(actions.workgraph_follow_up(ctx).state=="applied" and sent[25].action.kind=="follow-up" and sent[25].action.instructions==previous_request)
+edit_action={kind="follow-up",target=private.target,instructions=previous_request}
+picks={"1","follow-up","send"};prompts={previous_request}
+assert(actions.workgraph_inspect(ctx).skipped and #sent==25)
+first.canSuggest=nil
+edit_action=nil
 view.issues[1]=prev
 latest_action=nil
 local rehearsal=actions.workgraph_rehearsal
