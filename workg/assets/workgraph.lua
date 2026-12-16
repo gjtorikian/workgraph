@@ -23,8 +23,8 @@ local function forHost(binary, profile, host, rehearsal)
     return rex.ui.pick{title=title, items=options}
   end
   local function skip(reason) return {skipped=reason or "cancelled"} end
-  local function input(title)
-    local t, reason = rex.ui.input{title=title, placeholder="Enter text", confirm="Preview"}
+  local function input(title, value)
+    local t, reason = rex.ui.input{title=title, value=value, placeholder="Enter text", confirm="Preview"}
     if not t or not t:match("%S") then return nil, reason or "empty" end
     return t
   end
@@ -97,6 +97,38 @@ local function forHost(binary, profile, host, rehearsal)
     return words:match("^make a pr$") or words:match("^create a pr$") or words:match("^open a pr$")
       or words:match("^make pr$") or words:match("^create pr$") or words:match("^open pr$")
       or words:match("^make the pr$") or words:match("^create the pr$") or words:match("^open the pr$")
+  end
+  local function review_reply(data, v, text, explicit)
+    local request=text:match("^%s*(.-)%s*$")
+    local result=cli({"rex","edit-preview"},{hostId=host,target=v.target,instructions=request,explicit=explicit})
+    local a,pr=result.action,v.pullRequest
+    if result.askOnly and not explicit then
+      if v.canSuggest then
+        if not pr or not pr.headSha or pr.changed then return skip("Review the latest commit first") end
+        local feedback={kind="review-again",target=v.target,projectId=v.target.projectId,
+          headSha=pr.headSha,url=pr.url,instructions=request}
+        return confirm(data,feedback,v.title,"Ask (read-only)",request)
+      end
+      return confirm(data,{kind="follow-up",target=v.target,instructions=request},v.title,"Ask (read-only)",request)
+    end
+    if not a or not a.target or not enabled(v.actions,a.kind)
+        or a.target.projectId~=v.target.projectId or a.target.issueId~=v.target.issueId or a.target.version~=v.target.version
+        or a.instructions~=request or not pr or pr.changed or not pr.headSha or not result.location then
+      return skip("Review changed. Preview again.")
+    end
+    local title="Local edits · "..(v.label or v.ref).." · "..pr.headSha:sub(1,8)
+    local function start(preview)
+      if not explicit and result.startLocal==true and enabled(data.commands,a.kind) then
+        return cli({"submit"},{hostId=host,commandId=data.commandId,action=a})
+      end
+      return confirm(data,a,title,"Start local edits",preview)
+    end
+    if v.canSuggest and a.kind=="follow-up" and result.headSha==pr.headSha and result.url==pr.url then
+      return start(request.." · Project worktree · "..v.ref)
+    end
+    if not v.reviewTask or a.kind~="review-edits" or a.headSha~=pr.headSha or a.url~=pr.url
+        or not a.workspaceVersion then return skip("Review changed. Preview again.") end
+    return start(request.." · Separate copy of "..result.location.." · No push or PR")
   end
   local function delivery(data,v)
     if not enabled(data.commands,"deliver") or not enabled(v.actions,"deliver") then return skip("No verified change for a new PR") end
@@ -245,6 +277,10 @@ local function forHost(binary, profile, host, rehearsal)
         local label = project and v.name or v.title
         local detail = project and (v.githubRepository or v.name) or (v.label or v.ref)
         local subtitle = v.attention and v.attention.summary or v.displayState
+        if not project and v.group then
+          subtitle = v.group.." · "..(v.displayState or v.ref)
+          if v.related then subtitle = subtitle.." · "..v.related.title end
+        end
         table.insert(choices,{id=id,title=label,detail=detail,subtitle=subtitle})
       end
     end
@@ -264,6 +300,10 @@ local function forHost(binary, profile, host, rehearsal)
     if inspect then
       local report=cli({"rex","details"},{hostId=host,target=v.target})
       local runs=rehearsal and {} or {{id="open",title="Open terminal",subtitle=v.ref}}
+      local related=not rehearsal and v.related
+      if related then
+        table.insert(runs,{id="related",title=related.title,subtitle=related.state.." · "..related.ref})
+      end
       local links={}
       if not rehearsal then
         for j, link in ipairs(report.links or {}) do
@@ -283,13 +323,18 @@ local function forHost(binary, profile, host, rehearsal)
         table.insert(runs,{id="push",title="Push verified change…",subtitle=v.pullRequest.url})
       end
       if not rehearsal and enabled(v.actions,"review-again") and v.canSuggest then
-        table.insert(runs,{id="review-again",title="Ask Pi about this review…",subtitle="Private feedback"})
+        table.insert(runs,{id="review-again",title="Ask or request edits…",subtitle="Edit requests start local work"})
       end
       if not rehearsal and (enabled(v.actions,"review") or enabled(v.actions,"review-again")) and not v.canSuggest then
         table.insert(runs,{id="review",title="Review latest commit…"})
       end
+      local editable=enabled(v.actions,"review-edits") and enabled(data.commands,"review-edits")
+      if not rehearsal and editable and (not related or related.archived) then
+        table.insert(runs,{id="review-edits",title="Start local edits…",subtitle="Separate checkout · no push or PR"})
+      end
       if not rehearsal and enabled(v.actions,"follow-up") then
-        table.insert(runs,{id="follow-up",title=enabled(v.actions,"review") and "Start local edits…" or "Follow up…"})
+        local title=v.reviewTask and (editable and "Ask or request edits…" or "Ask about this review…") or (v.canSuggest or enabled(v.actions,"review")) and "Start local edits…" or "Follow up…"
+        table.insert(runs,{id="follow-up",title=title,subtitle=editable and "Edit requests start local work" or nil})
       end
       if enabled(v.actions,"deliver") and not rehearsal then table.insert(runs,{id="deliver",title="Make a PR…",subtitle=v.ref}) end
       local can_answer=enabled(v.actions,"answer")
@@ -310,11 +355,18 @@ local function forHost(binary, profile, host, rehearsal)
         return result
       end
       if chosen=="open" then return open(v.ref) end
+      if chosen=="related" and related then return open(related.ref) end
       if chosen=="approve-plan" and plan then
         return confirm(data,{kind="approve-plan",target=v.target,planId=v.attention.planId},v.title,"Approve plan",plan)
       end
       if chosen=="push" and can_push then
         return confirm(data,{kind="follow-up",target=v.target,instructions="push"},v.title,"Push verified change",v.pullRequest.url)
+      end
+      if chosen=="review-edits" and not rehearsal and enabled(v.actions,"review-edits") then
+        if not data.session or data.session=="" or ctx.session_id~=data.session then return skip("Open the Workgraph session first") end
+        local value,reason=input("What should change?",report.editRequest)
+        if not value then return skip(reason) end
+        return review_reply(data,v,value,true)
       end
       if chosen=="deliver" then return perform(ctx,"deliver",v) end
       if chosen=="answer" then return perform(ctx,"answer",v) end
@@ -342,13 +394,9 @@ local function forHost(binary, profile, host, rehearsal)
     if kind=="review-again" then
       local pr=v.pullRequest
       if not v.canSuggest or not pr or not pr.headSha or pr.changed then return skip("Review the latest commit first") end
-      local value,why=input("Ask Pi about this private review")
+      local value,why=input("Ask about this review or request edits")
       if not value then return skip(why) end
-      action.projectId=v.target.projectId
-      action.headSha=pr.headSha
-      action.url=pr.url
-      action.instructions=value
-      return confirm(data,action,v.title,"Send privately to Pi",value)
+      return review_reply(data,v,value,false)
     elseif kind=="review" then
       local match=cli({"rex","resolve"}, {hostId=host,target=v.target})
       action=match.action
@@ -356,9 +404,14 @@ local function forHost(binary, profile, host, rehearsal)
       if action.kind=="review-again" then return confirm(data,action,"Review latest commit","Start private review",preview) end
     else
       local question=kind=="answer" and v.attention.summary or kind=="import" and "Import HTTPS links" or kind=="create" and "What needs doing?" or "Follow-up instructions"
+      local explicit_edit=v.canSuggest==true and selected_ref~=nil
+      if kind=="follow-up" and (v.reviewTask or v.canSuggest) then
+        question=explicit_edit and "What should change?" or "Ask about this review or request edits"
+      end
       local value, why=input(question)
       if not value then return skip(why) end
       if kind=="follow-up" and wants_pr(value) then return delivery(data,v) end
+      if kind=="follow-up" and (v.reviewTask or v.canSuggest) then return review_reply(data,v,value,explicit_edit) end
       preview=value
       if kind=="create" then action.description=value
       elseif kind=="import" then

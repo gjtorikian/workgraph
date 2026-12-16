@@ -19,7 +19,7 @@ import (
 //go:embed assets/workgraph.lua
 var lua string
 
-const pin = "e69fd869b23c409cfaf5fffdfeeee37d3378905efc0b640fe719a638a29ad5d6"
+const pin = "ab948b4c362d0cb4a1772c723a0a2b25295ab11898b59d1d8339ab4970c62357"
 const begin = "-- >>> workg managed >>>"
 const end = "-- <<< workg managed <<<"
 
@@ -440,7 +440,13 @@ func choices() error {
 		if group(i) == "Archive" {
 			continue
 		}
-		rows = append(rows, obj{"title": flat(i.Title), "target": i.Target, "ref": i.Target.Ref(), "label": flat(refLabel(s, i)), "actions": i.Actions, "displayState": humanState(i), "attention": i.Attention, "pullRequest": i.PR, "canSuggest": canSuggest(i), "pushStatus": i.PushStatus})
+		row := obj{"group": group(i), "title": flat(i.Title), "target": i.Target, "ref": i.Target.Ref(), "label": flat(refLabel(s, i)), "actions": i.Actions, "displayState": humanState(i), "attention": i.Attention, "pullRequest": i.PR, "canSuggest": canSuggest(i), "reviewTask": reviewTask(i), "pushStatus": i.PushStatus}
+		if linked, title := (model{s: s}).linkedCard(i); title != "" {
+			row["related"] = obj{"title": title, "ref": linked.Target.Ref(), "state": humanState(linked)}
+		} else if saved, ok := (model{s: s}).savedEdit(i); ok {
+			row["related"] = obj{"title": "View saved edit", "ref": saved.Target.Ref(), "state": "Verified locally", "archived": true}
+		}
+		rows = append(rows, row)
 	}
 	focused := obj{}
 	if b.Session != "" {
@@ -523,7 +529,7 @@ func rexCommands(root *cobra.Command) {
 	rexReports(r)
 	r.AddCommand(&cobra.Command{Use: "rehearsal SESSION", Hidden: true, Args: cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, a []string) error { return rexRehearsal(a[0]) }})
-	for _, name := range []string{"install", "uninstall", "doctor", "open", "choices", "resolve", "details"} {
+	for _, name := range []string{"install", "uninstall", "doctor", "open", "choices", "resolve", "details", "edit-preview"} {
 		c := &cobra.Command{Use: name, Args: cobra.NoArgs, RunE: func(_ *cobra.Command, a []string) error {
 			switch name {
 			case "install", "uninstall":
@@ -536,11 +542,13 @@ func rexCommands(root *cobra.Command) {
 				return choices()
 			default:
 				var req struct {
-					Host      string `json:"hostId"`
-					Target    client.Target
-					Trace     string
-					URL       string
-					ProjectID string
+					Host         string `json:"hostId"`
+					Target       client.Target
+					Trace        string
+					URL          string
+					ProjectID    string
+					Instructions string
+					Explicit     bool
 				}
 				if json.NewDecoder(os.Stdin).Decode(&req) != nil || req.Host != cli.Meta.HostID {
 					return fail(4, "Host or input changed")
@@ -566,6 +574,20 @@ func rexCommands(root *cobra.Command) {
 				if e != nil || i.Target != req.Target {
 					return fail(4, "Issue changed")
 				}
+				if name == "edit-preview" {
+					request := strings.TrimSpace(req.Instructions)
+					if !(reviewTask(i) || canSuggest(i)) || !supports(i, "follow-up") || request == "" {
+						return fail(4, "Choose the completed PR review first.")
+					}
+					if !req.Explicit && !requestsEdits(request) {
+						return emit(obj{"hostId": cli.Meta.HostID, "askOnly": true})
+					}
+					c, err := reviewEditChoice(i, request)
+					if err != nil {
+						return err
+					}
+					return emit(obj{"hostId": cli.Meta.HostID, "action": c.Action, "location": c.Location, "headSha": i.PR.Head, "url": i.PR.URL, "startLocal": !req.Explicit && localEditRequest(request)})
+				}
 				if name == "details" {
 					var d detail
 					if err := cli.Get(ctx, i.Target.Path(), &d); err != nil {
@@ -576,6 +598,9 @@ func rexCommands(root *cobra.Command) {
 					}
 					if req.Trace == "" {
 						report := obj{"hostId": cli.Meta.HostID, "runs": d.Executions, "links": taskLinks(i, d)}
+						if canEditReview(i) {
+							report["editRequest"] = priorEditRequest(i, d)
+						}
 						if supports(i, "approve-plan") && d.Plan != "" {
 							report["plan"] = planText(d.Plan)
 						}
@@ -611,7 +636,7 @@ func rexCommands(root *cobra.Command) {
 			c.Use = "open [REF]"
 			c.Args = cobra.MaximumNArgs(1)
 		}
-		if name == "details" || name == "choices" || name == "resolve" {
+		if name == "details" || name == "choices" || name == "resolve" || name == "edit-preview" {
 			c.Hidden = true
 		}
 		if name == "install" || name == "uninstall" {
