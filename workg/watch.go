@@ -193,9 +193,13 @@ type replay struct {
 	p     page
 	err   error
 }
+type taskLookup struct {
+	cancel context.CancelFunc
+}
 type planned struct {
-	plans taskPlans
-	err   error
+	lookup *taskLookup
+	plans  taskPlans
+	err    error
 }
 type sent struct {
 	r   obj
@@ -217,6 +221,8 @@ type model struct {
 	delivery                                                                   deliveryPlan
 	diff                                                                       localDiff
 	taskChoices                                                                []taskChoice
+	lookup                                                                     *taskLookup
+	planError                                                                  string
 	review                                                                     bool
 	editor                                                                     reviewEditor
 	mergeResult                                                                string
@@ -443,9 +449,14 @@ func (m *model) submit() tea.Cmd {
 			if slackReviewText.MatchString(description) {
 				m.notice = "Finding PR in Slack…"
 			}
+			lookupCtx, cancel := context.WithCancel(ctx)
+			lookup := &taskLookup{cancel: cancel}
+			m.lookup = lookup
+			m.planError = ""
 			return func() tea.Msg {
-				p, err := resolveTask(obj{"hostId": cli.Meta.HostID, "description": description})
-				return planned{p, err}
+				defer cancel()
+				p, err := resolveTaskContext(lookupCtx, obj{"hostId": cli.Meta.HostID, "description": description})
+				return planned{lookup, p, err}
 			}
 		}
 		action := m.taskChoices[m.choice].Action
@@ -685,9 +696,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.draft = ""
 		m.notice = ""
 	case planned:
+		if m.lookup == nil || v.lookup != m.lookup {
+			return m, nil
+		}
+		m.lookup.cancel()
+		m.lookup = nil
 		m.busy = false
 		if v.err != nil {
 			m.notice = v.err.Error()
+			m.planError = m.notice
 			return m, nil
 		}
 		m.choice = 0
@@ -750,7 +767,21 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		key := v.String()
 		if key == "ctrl+c" {
+			if m.lookup != nil {
+				m.lookup.cancel()
+			}
 			return m, tea.Quit
+		}
+		if m.lookup != nil {
+			// Edits invalidate just this read. An actual submission remains
+			// locked until we get its receipt.
+			before := m.draft
+			m.edit(v)
+			if before != m.draft || key == "esc" && !v.Paste {
+				m.lookup.cancel()
+				m.lookup, m.busy, m.notice = nil, false, ""
+			}
+			return m, nil
 		}
 		if m.busy {
 			return m, nil

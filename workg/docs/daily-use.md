@@ -52,7 +52,15 @@ workg run "Fix the flaky test in demo"
 workg run --preview "Compare demo and demo-js"
 ```
 
-A preview can use your configured Pi model to identify repository names. The host looks them up locally. Only the text of your request goes into that model prompt. Your checkout inventory stays local. An unknown workspace name stops the request. A preview starts no work. Both inference and execution may incur model charges.
+For a question about a PR, try typing this in **New task**.
+
+> Why is https://github.com/example/platform/pull/17 failing?
+
+The host matches the GitHub owner and repository against subscribed checkouts and named workspaces. The folder can have any name. To specify a folder yourself, append `dir is at ~/src/platform` or `--cwd ~/src/platform`. Quote paths with spaces. Use a path on the work host. In the Inbox, changing the draft clears its old lookup error and cancels a lookup in progress. Press **Enter** to preview the new destination, then **Enter** to start.
+
+**Read-only inspection · GitHub checks and failure excerpts** means that starting the task reads the PR's check status and short error excerpts from up to three failed GitHub Actions jobs. This requires one matching GitHub checkout. The preview reads no logs. Pi can inspect local files and receives the checked commit ID when available. Your checkout can be on a different commit.
+
+For other requests a preview can use your configured Pi model to identify repository names. The host looks them up locally. Only the text of your request goes into that model prompt. Your checkout inventory stays local. An unknown workspace name stops the request. A preview starts no work. Both inference and execution may incur model charges.
 
 **For an exact destination**, use the following forms. They skip inference and begin immediately. Use `--preview` first to see the destination without starting.
 

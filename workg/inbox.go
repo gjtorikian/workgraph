@@ -215,6 +215,7 @@ func (m model) menuName(k string) string {
 }
 func (m *model) newTask() {
 	m.editing = "run"
+	m.planError = ""
 	m.draft = ""
 	m.taskChoices = nil
 	m.returnTo = "inbox"
@@ -285,7 +286,11 @@ func (m *model) edit(k tea.KeyMsg) {
 		text = slices.Insert(text, cursor, []rune(add)...)
 		cursor += utf8.RuneCountInString(add)
 	}
-	m.draft = string(text)
+	next := string(text)
+	if m.draft != next && m.editing == "run" && m.notice == m.planError {
+		m.notice, m.planError = "", ""
+	}
+	m.draft = next
 	m.draftCursor = cursor
 }
 func (m model) field(w, h int) []string {

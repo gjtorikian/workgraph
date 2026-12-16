@@ -33,7 +33,7 @@ func TestTaskFromEmptyInbox(t *testing.T) {
 	if update(tea.KeyMsg{Type: tea.KeyEnter}) == nil || !m.busy {
 		t.Fatal("No preview")
 	}
-	update(planned{plans: taskPlans{Choices: []taskChoice{{Location: "/first"}, {Location: "/second"}}}})
+	update(planned{lookup: m.lookup, plans: taskPlans{Choices: []taskChoice{{Location: "/first"}, {Location: "/second"}}}})
 	update(tea.KeyMsg{Type: tea.KeyRight})
 	if !strings.Contains(m.View(), "/second") {
 		t.Fatal(m.View())
@@ -77,6 +77,22 @@ func TestSubscriptionAliases(t *testing.T) {
 		cmd, _, err := root.Find(strings.Fields(input))
 		if err != nil || cmd.Name() != want {
 			t.Fatalf("%s: %v %v", input, cmd, err)
+		}
+	}
+}
+
+func TestSingleReviewFilesTabKeepsExactPR(t *testing.T) {
+	plan := slackPlan()
+	plan.Via = ""
+	planHost(t, plan)
+	for _, request := range []string{githubPR, "review " + githubPR, "can you review " + githubPR + "/changes ?", "Please review " + githubPR + "/files?"} {
+		if _, err := resolveTask(obj{"hostId": "local", "description": request}); err != nil {
+			t.Errorf("%q: %v", request, err)
+		}
+	}
+	for _, request := range []string{"review " + githubPR + "9/changes?", "fix " + githubPR, "review " + githubPR + "/files and push", "review " + githubPR + " and " + githubPR + "1"} {
+		if _, err := resolveTask(obj{"hostId": "local", "description": request}); err == nil {
+			t.Errorf("unexpected review for %q", request)
 		}
 	}
 }

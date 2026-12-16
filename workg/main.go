@@ -32,7 +32,7 @@ var opt struct {
 	json, plain, follow, all, again, force, yes, activity, dry, interactive, preview  bool
 }
 var cli *client.Client
-var ctx context.Context
+var ctx = context.Background()
 
 const version = "0.1.0"
 

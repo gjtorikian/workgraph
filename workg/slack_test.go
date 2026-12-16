@@ -38,6 +38,12 @@ func planHost(t *testing.T, response taskPlans) *atomic.Int32 {
 			http.NotFound(w, r)
 		}
 	}))
+	connectTestHost(t, server)
+	return &calls
+}
+
+func connectTestHost(t *testing.T, server *httptest.Server) {
+	t.Helper()
 	t.Cleanup(server.Close)
 	dir := t.TempDir()
 	profile := filepath.Join(dir, "profile.json")
@@ -57,12 +63,11 @@ func planHost(t *testing.T, response taskPlans) *atomic.Int32 {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &calls
 }
 
 func slackPlan() taskPlans {
 	return taskPlans{HostID: "local", Via: "slack", Choices: []taskChoice{{
-		Label: "Private review · read-only named checkout", Location: "unchecked text",
+		Label: "Private review · read-only checkout", Location: "unchecked text",
 		Action: obj{"kind": "review", "projectId": "tasks", "url": githubPR, "headSha": strings.Repeat("b", 40), "workspaceVersion": "commit-v1"},
 	}}}
 }

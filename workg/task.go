@@ -2,7 +2,9 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -29,6 +31,10 @@ type taskPlans struct {
 // the permalink, reads the exact message and verifies the PR through GitHub.
 var slackReviewText = regexp.MustCompile(`(?i)^(?:review(?:\s+this)?(?:\s+pr)?\s+)?https?://(?:[^\s/]*\.)?slack\.com(?:[/:?#]|$)`)
 var reviewURL = regexp.MustCompile(`^https://github\.com/[\w-]+/[\w.-]+/pull/[1-9]\d*$`)
+
+// A review request copied from a browser can end in the PR's files tab.
+// Check the whole request before accepting the host's canonical URL.
+var singleReview = regexp.MustCompile(`(?i)^(?:(?:(?:can|could|would) you )?(?:please )?review\s+)?(https://github\.com/[\w-]+/[\w.-]+/pull/[1-9]\d*)(?:/(?:changes|files))?/?\s*[?!.]?$`)
 var reviewHead = regexp.MustCompile(`^[a-f0-9]{40}([a-f0-9]{24})?$`)
 
 func taskCommand() *cobra.Command {
@@ -119,11 +125,46 @@ func taskCommand() *cobra.Command {
 }
 
 func resolveTask(req obj) (taskPlans, error) {
+	return resolveTaskContext(ctx, req)
+}
+
+// A directory supplied by the operator is a host path, not a name for Pi
+// to guess. Preserve the original text so Rex can check the returned plan.
+// Only accept a labelled suffix or an explicit --cwd. Never evaluate shell
+// syntax or treat a path mentioned in an issue as a workspace by itself.
+const workspaceLiteral = `("(?:~/|/)[^"\r\n]*"|'(?:~/|/)[^'\r\n]*'|(?:~/|/)[^\s"']*)`
+
+var workspaceSuffix = regexp.MustCompile(`(?i)(?:^|\s)(?:(?:dir(?:ectory)?|cwd|workspace|checkout|repo(?:sitory)?)(?:\s+is)?(?:\s+at\s+|\s*[:=]\s*|\s+)|--cwd(?:=|\s+))` + workspaceLiteral + `$`)
+var workspacePrefix = regexp.MustCompile(`^--cwd(?:=|\s+)` + workspaceLiteral + `\s+`)
+var diagnosticQuestion = regexp.MustCompile(`(?i)^why\s+(?:is|are|did|does|do|has|have|was|were)\b`)
+
+func workspaceHint(description string) (string, string) {
+	for _, re := range []*regexp.Regexp{workspaceSuffix, workspacePrefix} {
+		if m := re.FindStringSubmatchIndex(description); m != nil {
+			return strings.Trim(description[m[2]:m[3]], "'\""), strings.TrimSpace(description[:m[0]] + description[m[1]:])
+		}
+	}
+	return "", description
+}
+
+func resolveTaskContext(ctx context.Context, req obj) (taskPlans, error) {
 	var plans taskPlans
 	description := strings.TrimSpace(val(req, "description"))
 	slack := req["scratch"] != true && req["paths"] == nil && req["after"] == nil && slackReviewText.MatchString(description)
 	if slack && !slices.Contains(cli.Meta.Capabilities, "slack-review-links") {
 		return plans, fail(4, "Update workgraphd for Slack links or paste the GitHub PR URL.")
+	}
+	if !slack && req["scratch"] != true && req["paths"] == nil {
+		if path, rest := workspaceHint(description); path != "" {
+			if rest == "" {
+				return plans, fail(2, "Describe what to do in this workspace.")
+			}
+			req = maps.Clone(req)
+			req["paths"] = []string{path}
+			if diagnosticQuestion.MatchString(rest) {
+				req["readOnly"] = true
+			}
+		}
 	}
 	if err := cli.Post(ctx, "/task-plans", req, &plans); err != nil {
 		return plans, err
@@ -157,7 +198,8 @@ func resolveTask(req obj) (taskPlans, error) {
 		switch c.Action["kind"] {
 		case "review":
 			url := val(c.Action, "url")
-			if url == "" || !strings.HasSuffix(strings.ToLower(description), strings.ToLower(url)) || val(c.Action, "headSha") == "" {
+			match := singleReview.FindStringSubmatch(strings.TrimSpace(description))
+			if match == nil || !strings.EqualFold(match[1], url) || val(c.Action, "headSha") == "" {
 				return plans, fail(4, "Review target changed.")
 			}
 		case "run":
