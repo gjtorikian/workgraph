@@ -37,7 +37,7 @@ func TestReadDecisionOnceWithActions(t *testing.T) {
 			}
 		}
 	}
-	check("a Answer", "↵ Open task")
+	check("a Answer", "↵ Focus")
 	press(m, "enter")
 	check("Tab › Answer this question", "↵ Inspect run", "Esc back")
 	m.detail.Executions = nil

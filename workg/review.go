@@ -29,7 +29,7 @@ func (e *reviewEditor) insert(text string) {
 func (e reviewEditor) lines(w, h int, enabled bool) []string {
 	field := string(e.text[:e.cursor]) + "▏" + string(e.text[e.cursor:])
 	if len(e.text) == 0 {
-		field = "▏Ask Pi or suggest a change…"
+		field = "▏Ask Pi about the review…"
 		if !enabled {
 			field = "Waiting for Pi…"
 		}
@@ -221,10 +221,12 @@ func (m *model) reviewKey(k tea.KeyMsg) tea.Cmd {
 			*e = reviewEditor{target: i.Target, confirm: &pr}
 		case !ok || i.PR == nil || !slices.Contains(i.Actions, "review-again"):
 			m.notice = "Wait for Pi to finish first"
+		case requestsEdits(text):
+			// A restricted review-session host exposes no editing action.
+			m.notice = "This session can’t edit files. Open the PR in the Workgraph Inbox to start local edits."
 		default:
-			action := obj{"kind": "review-again", "projectId": i.Target.ProjectID, "target": i.Target, "url": i.PR.URL, "headSha": i.PR.Head, "instructions": text}
 			m.busy = true
-			return sendReview(action)
+			return sendReview(projectQuestion(i, text))
 		}
 	default:
 		if k.Type != tea.KeyRunes && k.Type != tea.KeySpace && k.Type != tea.KeyCtrlJ {

@@ -128,14 +128,25 @@ func (r *report) brief(b briefData, hours int) {
 	} else {
 		r.Cursor = &b.Cursor
 	}
-	r.line(since + fmt.Sprintf(" · %d working", b.Working))
+	r.line(since + fmt.Sprintf(" · %d in progress or queued", b.Working))
 	r.warning(b.Stale, b.Unavailable)
 	if b.Notices > 0 {
 		r.line(fmt.Sprintf("%d host notices · see Inbox", b.Notices))
 	}
-	r.line(fmt.Sprintf("Needs you · %d", len(b.Needs)))
+	bySection := map[string][]briefItem{}
 	for _, item := range b.Needs {
-		r.item(item.label(), item.Summary, item.ref())
+		section := attentionGroup(item.Kind)
+		bySection[section] = append(bySection[section], item)
+	}
+	for _, section := range []string{"Needs you", "Ready"} {
+		items := bySection[section]
+		if len(items) == 0 {
+			continue
+		}
+		r.line(fmt.Sprintf("%s · %d", section, len(items)))
+		for _, item := range items {
+			r.item(item.label(), item.Summary, item.ref())
+		}
 	}
 	if len(b.Updates) == 0 {
 		r.line("No new changes")
@@ -189,37 +200,52 @@ func (r *report) stats(s statsData) {
 	r.line(spendLine(s.Cost))
 	r.line("Includes recorded agent usage only.")
 }
+
+// The terminal gives each check, review decision and merge blocker its own
+// line. Plain-text reports still use the same facts in a single summary.
+type pullInfo struct {
+	state, status, activity []string
+}
+
 func prFacts(pr *client.PR) string {
+	f := pullDetails(pr)
+	return strings.Join(append(append(f.state, f.status...), f.activity...), " · ")
+}
+
+func pullDetails(pr *client.PR) (f pullInfo) {
 	if pr == nil {
-		return ""
+		return f
 	}
 	if pr.State == "UNKNOWN" && pr.CheckedAt == "" {
-		return "GitHub status pending"
+		f.state = []string{"GitHub status pending"}
+		return f
 	}
-	facts := []string{strings.ToLower(pr.State)}
+	f.state = []string{strings.ToLower(pr.State)}
 	if pr.State == "OPEN" && pr.Draft {
-		facts = append(facts, "draft")
+		f.state = append(f.state, "draft")
 	}
 	if pr.Changed && pr.State == "OPEN" {
-		facts = append(facts, "new commits · review again")
+		f.status = append(f.status, "new commits · review again")
 	}
-	if pr.Checks == "failing" && pr.ChecksFailed > 0 {
-		facts = append(facts, fmt.Sprintf("%d checks failing", pr.ChecksFailed))
+	if pr.Checks == "failing" && pr.ChecksFailed == 1 {
+		f.status = append(f.status, "1 check failing")
+	} else if pr.Checks == "failing" && pr.ChecksFailed > 1 {
+		f.status = append(f.status, fmt.Sprintf("%d checks failing", pr.ChecksFailed))
 	} else if pr.Checks != "" {
-		facts = append(facts, "checks "+pr.Checks)
+		f.status = append(f.status, "checks "+pr.Checks)
 	}
 	// GitHub may still report REVIEW_REQUIRED after the PR has merged.
 	if pr.State == "OPEN" {
 		if pr.ReviewDecision != "" {
-			facts = append(facts, strings.ToLower(strings.ReplaceAll(pr.ReviewDecision, "_", " ")))
+			f.status = append(f.status, strings.ToLower(strings.ReplaceAll(pr.ReviewDecision, "_", " ")))
 		}
 		switch pr.MergeState {
 		case "DIRTY":
-			facts = append(facts, "conflicts")
+			f.status = append(f.status, "conflicts")
 		case "BEHIND":
-			facts = append(facts, "behind base")
+			f.status = append(f.status, "behind base")
 		case "BLOCKED":
-			facts = append(facts, "merge blocked")
+			f.status = append(f.status, "merge blocked")
 		}
 	}
 	addCount := func(n int, noun string) {
@@ -227,17 +253,17 @@ func prFacts(pr *client.PR) string {
 			if n != 1 {
 				noun += "s"
 			}
-			facts = append(facts, fmt.Sprintf("%d %s", n, noun))
+			f.activity = append(f.activity, fmt.Sprintf("%d %s", n, noun))
 		}
 	}
 	addCount(pr.Comments, "comment")
 	addCount(pr.Reviews, "review")
 	if pr.CheckedAt != "" {
-		facts = append(facts, "checked "+shortTime(pr.CheckedAt))
+		f.activity = append(f.activity, "checked "+shortTime(pr.CheckedAt))
 	} else {
-		facts = append(facts, "awaiting GitHub")
+		f.activity = append(f.activity, "awaiting GitHub")
 	}
-	return strings.Join(facts, " · ")
+	return f
 }
 func (r *report) pulls(s client.Snapshot, all bool) {
 	var issues []client.Issue

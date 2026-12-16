@@ -10,33 +10,123 @@ import (
 	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/gjtorikian/workg/client"
 )
 
-func group(i client.Issue) string {
-	switch {
-	case i.Attention != nil:
-		return "Needs you"
-	case i.State == "done":
-		return "Archive"
+var inboxGroups = [...]string{"Needs you", "Ready", "Reviewing", "Working", "Queued", "Archive"}
+
+func attentionGroup(kind string) string {
+	switch kind {
+	case "review-ready", "verified", "delivered":
+		return "Ready"
 	default:
-		return "Working"
+		return "Needs you"
 	}
 }
-func groups(rows []client.Issue) []client.Issue {
-	out := make([]client.Issue, 0, len(rows))
-	for _, name := range []string{"Needs you", "Working", "Archive"} {
-		for _, i := range rows {
-			if group(i) == name {
-				out = append(out, i)
+
+// The API reports both finished results and questions as attention events.
+// Only the latter block progress. A queued task also has displayState=ready,
+// which means it can start, not that it has produced a result.
+func group(i client.Issue) string {
+	if i.Unconfirmed {
+		return "Needs you"
+	}
+	if i.Attention != nil {
+		if i.PR != nil && i.PR.Changed && i.PR.State == "OPEN" {
+			return "Needs you"
+		}
+		return attentionGroup(i.Attention.Kind)
+	}
+	if i.State == "done" {
+		return "Archive"
+	}
+	if i.Task != nil {
+		switch i.Task.State {
+		case "queued":
+			return "Queued"
+		case "delivered", "verified":
+			return "Ready"
+		case "working":
+			// Older hosts stored a request ending in /changes as a plain
+			// read-only task. Keep its actual tools and permissions intact.
+			if reviewTask(i) || i.Task.Mode == "inspect" && singleReview.MatchString(strings.TrimSpace(i.Title)) {
+				return "Reviewing"
 			}
 		}
 	}
+	if i.State == "reviewing" || i.Phase != nil && (*i.Phase == "reviewing" || *i.Phase == "verifying") {
+		return "Reviewing"
+	}
+	if i.Task != nil && i.Task.State == "working" {
+		// Older hosts have no coordinator phase for one-off work.
+		if i.Phase == nil && (val(i.Current, "role") == "reviewer" || val(i.Current, "role") == "verifier") {
+			return "Reviewing"
+		}
+	} else if i.State == "ready" || i.Label() == "queued" {
+		return "Queued"
+	}
+	return "Working"
+}
+func groups(rows []client.Issue) []client.Issue {
+	buckets := make(map[string][]client.Issue)
+	for _, i := range rows {
+		name := group(i)
+		buckets[name] = append(buckets[name], i)
+	}
+	out := make([]client.Issue, 0, len(rows))
+	for _, name := range inboxGroups {
+		out = append(out, buckets[name]...)
+	}
 	return out
+}
+
+func inboxHeading(s client.Snapshot, w int) string {
+	counts := map[string]int{}
+	for _, i := range s.Issues {
+		counts[group(i)]++
+	}
+	parts := []string{}
+	for _, name := range inboxGroups {
+		if counts[name] == 0 || name == "Archive" {
+			continue
+		}
+		label := strings.ToLower(name)
+		if name == "Needs you" {
+			label = "need you"
+		}
+		parts = append(parts, fmt.Sprintf("%d %s", counts[name], label))
+	}
+	if n := len(s.Notices); n > 0 {
+		parts = append(parts, fmt.Sprintf("! %d", n))
+	}
+	if len(parts) == 0 {
+		return "Inbox"
+	}
+	summary := strings.Join(parts, " · ")
+	if ansi.StringWidth("Inbox · "+summary) <= w {
+		return "Inbox · " + summary
+	}
+	if ansi.StringWidth(summary) <= w {
+		return summary
+	}
+	// A narrow header must not cut a count or imply queued tasks are active.
+	label := fmt.Sprintf("Inbox · %d items", len(s.Issues)-counts["Archive"])
+	if counts["Needs you"] > 0 {
+		label = fmt.Sprintf("Inbox · %d need you", counts["Needs you"])
+	}
+	if n := len(s.Notices); n > 0 {
+		label += fmt.Sprintf(" · ! %d", n)
+	}
+	return label
 }
 func humanState(i client.Issue) string {
 	if i.Task != nil {
 		switch i.Task.State {
+		case "verified":
+			if i.Status == "closed" {
+				return "verified locally"
+			}
 		case "queued":
 			if len(i.Task.WaitingFor) > 0 {
 				return "waiting for " + inboxTitle(i.Task.WaitingFor[0])
@@ -46,15 +136,39 @@ func humanState(i client.Issue) string {
 			}
 			return "queued"
 		case "working":
+			if fetchingReview(i) {
+				return "fetching PR"
+			}
 			if i.PR != nil && i.PR.Changed {
 				return "working on " + i.PR.Head[:min(8, len(i.PR.Head))]
 			}
+			if i.Label() == "working" && val(i.Current, "state") == "working" {
+				switch val(i.Current, "role") {
+				case "planner":
+					return "planning"
+				case "implementer":
+					return "implementing"
+				case "reviewer":
+					return "reviewing"
+				case "verifier":
+					return "verifying"
+				}
+				if reviewTask(i) {
+					return "reviewing"
+				}
+				if group(i) == "Reviewing" && i.Task.Mode == "inspect" {
+					return "reading local files"
+				}
+			}
 		}
 	}
-	if i.PR != nil && i.PR.Changed && i.PR.State == "OPEN" && (i.Attention == nil || i.Attention.Kind == "review-ready") {
+	if i.PR != nil && i.PR.Changed && i.PR.State == "OPEN" && (i.Attention == nil || i.Attention.Kind == "review-ready" || i.Attention.Kind == "delivered") {
 		return "new commits"
 	}
 	label := i.Label()
+	if label == "delivered" && reviewTask(i) {
+		return "review ready"
+	}
 	if name, ok := map[string]string{
 		"decision": "question", "review-ready": "review ready", "review-failed": "review failed",
 		"verified": "verified locally", "plan": "check plan", "ready": "queued",
@@ -94,7 +208,7 @@ func (m model) prompt() (kind, placeholder string) {
 	switch m.section {
 	case "inbox":
 		if m.canRun() {
-			return "run", "What would you like to do?"
+			return "run", "New task…"
 		}
 	case "issue", "diff":
 		i, ok := m.current()
@@ -104,14 +218,22 @@ func (m model) prompt() (kind, placeholder string) {
 		switch {
 		case supports(i, "answer"):
 			return "answer", "Answer this question…"
+		case reviewTask(i) && supports(i, "follow-up"):
+			if canEditReview(i) {
+				return "follow-up", "Ask or request edits…"
+			}
+			return "follow-up", "Ask about this review (read-only)…"
 		case i.Task != nil && supports(i, "review-again") && supports(i, "follow-up"):
 			return "follow-up", "Ask about this review or type re-review now…"
 		case canSuggest(i):
-			return "suggest", "Ask Pi about this review…"
+			return "suggest", "Ask or request edits…"
 		case supports(i, "reject-plan"):
 			return "reject-plan", "Type approve or suggest changes…"
 		case supports(i, "follow-up") && !supports(i, "review") && !supports(i, "review-again"):
 			if i.Attention != nil && i.Attention.Kind == "verified" {
+				if i.Task != nil && !supports(i, "deliver") {
+					return "follow-up", "Suggest local changes…"
+				}
 				if i.PR != nil {
 					return "follow-up", "Type push or suggest changes…"
 				}
@@ -158,7 +280,10 @@ func (m model) menu(i client.Issue, selected, more bool) []string {
 	if canSuggest(i) {
 		out = append(out, "suggest")
 	}
-	if i.Attention != nil && i.Attention.Kind == "verified" {
+	if canEditReview(i) {
+		out = append(out, "review-edits")
+	}
+	if _, saved := m.savedEdit(i); saved || hasLocalDiff(i) {
 		out = append(out, "diff")
 	}
 	for _, k := range []string{"answer", "approve-plan", "reject-plan", "deliver", "review-again", "review", "follow-up", "resume", "close", "merge"} {
@@ -190,7 +315,16 @@ func (m model) menuName(k string) string {
 	if k == "needs attention" && m.attention {
 		return "Show all active work"
 	}
-	if k == "follow-up" && m.bound.Task != nil && supports(m.bound, "review-again") {
+	if k == "review-edits" {
+		return "Start local edits…"
+	}
+	if k == "suggest" && hasLocalEdits(m.bound) {
+		return "Ask or request edits…"
+	}
+	if k == "follow-up" && reviewTask(m.bound) {
+		if canEditReview(m.bound) {
+			return "Ask or request edits…"
+		}
 		return "Ask about this review…"
 	}
 	if k == "follow-up" && (supports(m.bound, "review") || supports(m.bound, "review-again")) {
@@ -200,7 +334,7 @@ func (m model) menuName(k string) string {
 		return "Keep local and archive…"
 	}
 	if name, ok := map[string]string{
-		"inspect": "Open details", "attempts": "Inspect runs and tools", "suggest": "Ask Pi about this review…",
+		"inspect": "Focus details", "attempts": "Inspect runs and tools", "suggest": "Ask about this review…",
 		"answer": "Answer question…", "deliver": "Make a PR…", "follow-up": "Send a follow-up…",
 		"diff": "Inspect local diff", "close": "Archive result…", "review": "Review privately…", "review-again": "Review latest commit…",
 		"merge": "Approve and merge…", "reject-plan": "Suggest a plan change…", "approve-plan": "Approve plan…",
@@ -226,10 +360,12 @@ func (m *model) newTask() {
 	m.bound, _ = m.current()
 }
 func (m model) inline() bool {
-	return m.section == "compose" && (m.editing == "answer" || m.editing == "follow-up" || m.editing == "reject-plan" || m.feedback || m.editing == "run" && len(m.taskChoices) == 0)
+	return m.section == "compose" && m.editChoice == nil && (m.editing == "review-edits" || m.editing == "answer" || m.editing == "follow-up" || m.editing == "reject-plan" || m.feedback || m.editing == "run" && len(m.taskChoices) == 0)
 }
 func (m model) inputTitle() string {
 	switch {
+	case m.offeringEdits(m.bound):
+		return "Local edits"
 	case m.feedback:
 		return "Private review"
 	case m.editing == "answer":
@@ -238,6 +374,8 @@ func (m model) inputTitle() string {
 		return "Plan reply"
 	case m.editing == "run":
 		return "New task"
+	case reviewTask(m.bound):
+		return "Read-only reply"
 	case m.bound.Task != nil && supports(m.bound, "review-again"):
 		return "Private review"
 	case supports(m.bound, "review") || supports(m.bound, "review-again"):
@@ -341,9 +479,8 @@ func queueLines(i client.Issue) []string {
 	}
 	return lines
 }
-func (m model) contextLines(i client.Issue, w int) []string {
-	links := taskLinks(i, m.detail)
-	lines := wrap(linkedTitle(i.Title, links), w)
+func (m model) issueBody(i client.Issue, w int) []string {
+	var lines []string
 	plain := func(value string) { lines = append(lines, wrap(value, w)...) }
 	section := func(label, content string) {
 		if content == "" {
@@ -355,6 +492,17 @@ func (m model) contextLines(i client.Issue, w int) []string {
 		}
 		lines = append(lines, markdownLines(content, w)...)
 	}
+	outcome := func(raw string) {
+		display := taskResult(i, raw)
+		if display != raw && ansi.StringWidth(display) > w {
+			lines = append(lines, "")
+			for _, fact := range strings.Split(display, " · ") {
+				plain(fact)
+			}
+			return
+		}
+		section("", display)
+	}
 	if i.PushStatus != "" {
 		plain(i.PushStatus)
 	}
@@ -362,29 +510,21 @@ func (m model) contextLines(i client.Issue, w int) []string {
 		for _, line := range queueLines(i) {
 			plain(line)
 		}
-	} else if m.section == "inbox" {
-		plain(humanState(i))
 	}
 	d := m.detail
 	loaded := d.Issue.Target == i.Target
-	lines = append(lines, linkLines(links, w)...)
-	if i.PR != nil {
-		if i.Task != nil && i.Task.Mode == "inspect" && i.PR.Head != "" {
-			head := i.PR.Head[:min(8, len(i.PR.Head))]
-			if len(i.Task.Paths) == 0 {
-				plain("Patch only · " + head + " · no checkout")
-			} else if c := i.Task.ReviewContext; c != nil {
-				where := map[string]string{"head": "PR head", "base": "PR base", "local": "local commit"}[c.Kind]
-				if where == "" {
-					where = "snapshot"
-				}
-				plain("Patch " + head + " · read-only")
-				plain("Source · " + where + " " + c.Commit[:min(8, len(c.Commit))])
-			} else {
-				plain("Patch " + head + " · read-only checkout")
+	active := i.Status == "in_progress" && i.Attention == nil
+	if i.Task != nil && active {
+		if loaded {
+			request := d.Description
+			if len(d.Turns) > 0 {
+				request = val(d.Turns[len(d.Turns)-1], "input")
+			}
+			if flat(request) != flat(i.Title) && !(reviewTask(i) && request == "Review "+i.PR.URL) {
+				section("Current request", request)
 			}
 		}
-		plain(prFacts(i.PR))
+		return append(lines, taskProgress(i, m.s.AsOf, w)...)
 	}
 	reason := ""
 	question := i.Task == nil && i.Attention != nil && i.Attention.Kind == "decision" && strings.TrimSpace(i.Attention.Summary) != ""
@@ -394,10 +534,11 @@ func (m model) contextLines(i client.Issue, w int) []string {
 	if reason != "" {
 		section("Why it stopped", reason)
 	} else if question {
-		section("", i.Attention.Summary)
-	} else if a := i.Attention; a != nil && a.Summary != "" && (!loaded ||
-		(d.Result == "" || i.Task == nil && a.Kind != "verified") && !strings.HasPrefix(a.Summary, "GitHub · ")) {
-		section("", a.Summary)
+		section("Question", i.Attention.Summary)
+	} else if a := i.Attention; a != nil && a.Summary != "" &&
+		(i.PR == nil || !strings.HasPrefix(a.Summary, "GitHub · ")) &&
+		(!loaded || d.Result == "" || i.Task == nil && a.Kind != "verified") {
+		outcome(a.Summary)
 	}
 	if reason == "" {
 		lines = append(lines, activityLines(i, d, loaded, w)...)
@@ -408,7 +549,6 @@ func (m model) contextLines(i client.Issue, w int) []string {
 		if planReview {
 			section("Plan for approval", planText(d.Plan))
 		}
-		active := i.Status == "in_progress" && i.Attention == nil
 		var shortcuts []string
 		if d.Plan != "" && !planReview {
 			plan, _ := parsePlan(d.Plan)
@@ -445,21 +585,50 @@ func (m model) contextLines(i client.Issue, w int) []string {
 			}
 			return lines
 		}
+		latestRequest := -1
 		if i.Task == nil {
 			section("Implementation report", d.Result)
+		} else if reviewTask(i) {
+			if n := len(d.Turns) - 1; n > 0 && val(d.Turns[n], "input") != d.Description {
+				latestRequest = n
+				msg := val(d.Turns[n], "input")
+				if !strings.Contains(msg, "\n") && ansi.StringWidth(msg)+11 <= w {
+					lines = append(lines, "", accent.Render("You asked  ")+safe(msg))
+				} else {
+					section("You asked", msg)
+				}
+			}
+			label := "Private review"
+			if _, shortcut := m.editShortcut(i); shortcut != "" {
+				// A review can still say "nothing changed" when its separate
+				// checkout already holds a verified fix.
+				label = "Private review · excludes local edits"
+				if ansi.StringWidth(label) > w {
+					label = "PR review only"
+				}
+			}
+			section(label, reviewBody(i, d.Result))
+			if request.text == "Review "+i.PR.URL {
+				request.text = ""
+			}
 		} else {
-			section("", d.Result)
+			outcome(d.Result)
+			section("", d.verifiedChange())
 		}
-		if d.Review != d.Result {
-			section("Review", d.Review)
+		if note := d.reviewNote(); note != d.Result {
+			section(d.reviewHeading(), note)
 		}
 		section("Request", request.text)
 		section("Acceptance", d.Acceptance)
 		for n := len(d.Turns) - 1; n >= 0; n-- {
 			if n < len(d.Turns)-1 {
-				section("", val(d.Turns[n], "output"))
+				label := "Earlier result"
+				if reviewTask(i) {
+					label = "Earlier review"
+				}
+				section(label, val(d.Turns[n], "output"))
 			}
-			if msg := val(d.Turns[n], "input"); msg != d.Description {
+			if msg := val(d.Turns[n], "input"); n != latestRequest && msg != d.Description {
 				section("Request", msg)
 			}
 		}

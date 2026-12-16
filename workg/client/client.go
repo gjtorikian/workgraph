@@ -96,6 +96,11 @@ type Task struct {
 	Paths         []string       `json:"paths"`
 	After         []string       `json:"after"`
 	ReviewContext *ReviewContext `json:"reviewContext,omitempty"`
+	EditSource    *EditSource    `json:"editSource,omitempty"`
+}
+type EditSource struct {
+	IssueID string `json:"issueId"`
+	Head    string `json:"headSha"`
 }
 type ReviewContext struct {
 	Kind   string `json:"kind"`
@@ -131,6 +136,20 @@ func (i Issue) Label() string {
 			return "merged"
 		}
 		return i.State
+	}
+	// Private workflows can move on while Current still describes the
+	// previous worker. Its result belongs in the run history.
+	if i.Task != nil && i.Task.State == "working" && i.Task.Mode == "workflow" {
+		s, _ := i.Current["state"].(string)
+		if s != "quiet" && s != "unknown" && i.Phase != nil {
+			switch *i.Phase {
+			case "planning", "implementing", "reviewing", "revising", "verifying":
+				return *i.Phase
+			}
+		}
+		if (s == "succeeded" || s == "finished" || s == "") && i.State == "working" {
+			return "working"
+		}
 	}
 	if s, ok := i.Current["state"].(string); ok {
 		// The implementer can finish before the coordinator checks its

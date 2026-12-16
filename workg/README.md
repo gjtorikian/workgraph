@@ -62,9 +62,15 @@ workg follow REF "make a PR"
 
 ## Navigate
 
-Run `workg` or `workg watch`. **Needs you** comes first, then **Working**. Use the arrows to move, **Enter** to open a task and **Esc** to go back. Press **Tab** to start typing. On an open item the field is for its question, review or follow-up. **?** shows relevant actions. **More options** has filters, host status and administrative commands. Use **/** to search, **!** for attention, **h** for the archive and **q** to exit.
+Run `workg` or `workg watch`. **Needs you** holds questions and blockers. **Ready** holds completed results and reviewed changes. **Reviewing**, **Working** and **Queued** show what’s in progress and what’s waiting. **↑↓** selects a task and shows its contents immediately. On a phone the details appear under the list. Press **Space** to page through the selection. **Enter** focuses it so the arrows scroll the text and **Tab** replies. **Esc** returns to the list. In the list, **Tab** or **n** starts a new task.
 
-The detail pane renders Markdown. Search with **/** and a PR reference such as `example/demo#91` from a Slack alert. Press **Enter** once to read the task and its saved implementation report, **Space** for the next page, **G** for the end or **g** for the top. Use `workg show REF --json` for source text.
+To act on a completed review, open it, press **Tab** and type `Handle all the MEDIUM/LOW work`. When the hint reads **Start local edits**, press **Enter** once. For a question such as `How should I handle the MEDIUM findings?`, the hint reads **Ask (read-only)**.
+
+Press **e** to find the edits for that review and commit. It opens an active edit first, then looks for a single verified result in the archive. Press **v** to see the saved diff. When there’s no matching task to open, **e** offers a preview of new edits.
+
+A one-off edit task uses the saved findings and an isolated copy of the reviewed commit from a [named checkout](docs/daily-use.md#name-a-checkout-without-subscribing). Edits stay local. See [Make changes after a review](docs/daily-use.md#make-changes-after-a-review) for Rex, shell commands and checks.
+
+The details render Markdown. Use **G** for the end, **g** for the top and `workg show REF --json` for source text. Search with **/** and a PR reference such as `example/demo#91` from a Slack alert. Press **?** for actions, **!** for attention, **h** for the archive and **q** to exit.
 
 Press **Ctrl-J** for a new line. The original target stays bound while typing. If the host goes offline, the monitor retries automatically. Press **r** to check now, or **Ctrl-R** while typing. Enter while offline only retries the connection. Review the draft after reconnecting and press Enter again to submit.
 

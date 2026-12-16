@@ -74,6 +74,10 @@ func TestHostQueueExplainsResourcePressure(t *testing.T) {
 			t.Fatalf("expected %q in %q", want, got)
 		}
 	}
+	got = strings.Join(taskCapacityLines(c, nil), "\n")
+	if strings.Contains(got, "tasks waiting") || !strings.Contains(got, "0 queued") || !strings.Contains(got, "New starts paused") {
+		t.Fatal(got)
+	}
 	got = strings.Join(queueLines(i), "\n")
 	for _, want := range []string{"Standalone task · queue position 2", "Waiting for memory use to fall to 70%", "Running now · t-one, example/platform#17"} {
 		if !strings.Contains(got, want) {

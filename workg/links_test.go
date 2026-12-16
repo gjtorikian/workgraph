@@ -29,7 +29,7 @@ func linkedTask(t *testing.T) *model {
 
 func TestLinkedTaskShowsDestinationAndSource(t *testing.T) {
 	m := linkedTask(t)
-	if got := ansi.Strip(m.View()); !strings.Contains(got, "Fix this example/demo#234") || strings.Contains(got, "https://") || strings.Contains(got, "discussion_r") {
+	if got := ansi.Strip(strings.Join(m.abovePreview(38, 13), "\n")); !strings.Contains(got, "Fix this example/demo#234") || strings.Contains(got, "https://") || strings.Contains(got, "discussion_r") {
 		t.Fatal(got)
 	}
 	m.w, m.h = 154, 32

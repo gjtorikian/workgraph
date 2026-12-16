@@ -59,7 +59,7 @@ func fits(t *testing.T, m model) {
 func TestInboxContextAtPhoneWidth(t *testing.T) {
 	m := phone(t)
 	view := m.View()
-	if !strings.Contains(view, "Needs you") || !strings.Contains(view, "Working") || !strings.Contains(view, "What would you like to do?") || strings.Contains(view, "Old merged") {
+	if !strings.Contains(view, "Needs you") || !strings.Contains(view, "1 working") || strings.Contains(view, "Working · 1") || !strings.Contains(view, "New task") || strings.Contains(view, "Old merged") {
 		t.Fatal(view)
 	}
 	t.Log("\n" + view)
@@ -86,7 +86,7 @@ func TestInboxContextAtPhoneWidth(t *testing.T) {
 	press(m, "j")
 	press(m, "enter")
 	m.detail = detail{Issue: m.s.Issues[1], Review: "Check the v1 example."}
-	if !strings.Contains(m.View(), "Ask Pi about this review") {
+	if !strings.Contains(m.View(), "Tab Ask") || !strings.Contains(m.View(), "e Local edits") {
 		t.Fatal(m.View())
 	}
 	press(m, "tab")
@@ -99,6 +99,133 @@ func TestInboxContextAtPhoneWidth(t *testing.T) {
 	m.s.Issues[1].Target.Version = "new-head"
 	if press(m, "enter") != nil || !strings.Contains(m.notice, "changed") {
 		t.Fatal(m.View())
+	}
+}
+
+func TestInboxSeparatesReviewResultsFromQueuedEdits(t *testing.T) {
+	m := reviewInbox(t)
+	result, review := m.s.Issues[0], m.s.Issues[1]
+	review.Attention, review.Status, review.State, review.Task.State = nil, "in_progress", "working", "working"
+	review.Current = obj{"state": "queued", "role": "agent"}
+	edit := client.Issue{
+		Target: client.Target{ProjectID: "tasks", IssueID: "t-edit"},
+		Title:  "Edit " + result.PR.URL + " · address those findings", State: "ready", Status: "in_progress",
+		Task: &client.Task{Mode: "workflow", State: "queued", QueuePosition: 1,
+			EditSource: &client.EditSource{IssueID: result.Target.IssueID, Head: result.PR.Head}},
+	}
+	working := client.Issue{Title: "Write docs", Target: client.Target{ProjectID: "project", IssueID: "worker"}, State: "working"}
+	blocked := client.Issue{Title: "Which branch?", Target: client.Target{ProjectID: "project", IssueID: "ask"}, Attention: &client.Attention{Kind: "decision"}}
+	m.s.Issues = []client.Issue{edit, working, review, result, blocked}
+	var got []string
+	for _, i := range m.rows() {
+		got = append(got, group(i))
+	}
+	if !slices.Equal(got, []string{"Needs you", "Ready", "Reviewing", "Working", "Queued"}) {
+		t.Fatal(got)
+	}
+	if title := inboxHeading(m.s, 120); title != "Inbox · 1 need you · 1 ready · 1 reviewing · 1 working · 1 queued" {
+		t.Fatal(title)
+	}
+	text := inbox(m.s)
+	for _, fragment := range []string{"Needs you\n", "Ready\n", "Reviewing\n", "Working\n", "Queued\n", "review ready", "queued #1"} {
+		if !strings.Contains(text, fragment) {
+			t.Errorf("missing %q in %s", fragment, text)
+		}
+	}
+	if humanState(result) != "review ready" || group(review) != "Reviewing" {
+		t.Fatal(text)
+	}
+	m.attention = true
+	if rows := m.rows(); len(rows) != 1 || rows[0].Target != blocked.Target {
+		t.Fatal(rows)
+	}
+	m.attention = false
+	m.s.Issues = []client.Issue{result, working, edit}
+	if title := inboxHeading(m.s, 38); !strings.Contains(title, "1 ready · 1 working · 1 queued") || strings.Contains(title, "need you") {
+		t.Fatal(title)
+	}
+	for _, w := range []int{38, 110, 170} {
+		m.w, m.h = w, 30
+		screen := ansi.Strip(m.View())
+		if strings.Contains(screen, "Needs you") || !strings.Contains(screen, "Ready · 1") || !strings.Contains(screen, "Queued · 1") {
+			t.Fatal(screen)
+		}
+	}
+	fits(t, *m)
+}
+
+func TestInboxLifecycleGroups(t *testing.T) {
+	verify := "verifying"
+	for _, tc := range []struct {
+		i    client.Issue
+		want string
+	}{
+		{client.Issue{State: "ready"}, "Queued"},
+		{client.Issue{State: "reviewing", Attention: &client.Attention{Kind: "plan"}}, "Needs you"},
+		{client.Issue{State: "working", Phase: &verify}, "Reviewing"},
+		{client.Issue{State: "reviewing", Current: obj{"state": "succeeded"}}, "Reviewing"},
+		{client.Issue{State: "working", Task: &client.Task{State: "working", Mode: "workflow"}, Current: obj{"role": "reviewer", "state": "quiet"}}, "Reviewing"},
+		{client.Issue{State: "working", Task: &client.Task{State: "working", Mode: "inspect"}}, "Working"},
+		{client.Issue{State: "done", Attention: &client.Attention{Kind: "review-ready"}}, "Ready"},
+		{client.Issue{State: "done", Attention: &client.Attention{Kind: "delivered"}, PR: &client.PR{State: "OPEN", Changed: true}}, "Needs you"},
+		{client.Issue{State: "ready", Attention: &client.Attention{Kind: "verified"}}, "Ready"},
+		{client.Issue{State: "done", Task: &client.Task{State: "verified"}}, "Archive"},
+	} {
+		if got := group(tc.i); got != tc.want {
+			t.Errorf("%+v in %s, want %s", tc.i, got, tc.want)
+		}
+	}
+}
+
+func TestWorkflowPhaseWinsBetweenWorkers(t *testing.T) {
+	i := client.Issue{
+		Target: client.Target{ProjectID: "tasks", IssueID: "t-docs"},
+		Status: "in_progress", State: "working",
+		Task:    &client.Task{State: "working", Mode: "workflow"},
+		Current: obj{"role": "implementer", "state": "succeeded"},
+	}
+	if humanState(i) != "working" || group(i) != "Working" {
+		t.Fatal("a finished worker marked a live task successful")
+	}
+	for _, step := range []struct{ phase, previous, section string }{
+		{"implementing", "planner", "Working"},
+		{"reviewing", "implementer", "Reviewing"},
+		{"revising", "reviewer", "Working"},
+		{"verifying", "implementer", "Reviewing"},
+	} {
+		i.Phase, i.Current["role"] = &step.phase, step.previous
+		if humanState(i) != step.phase || group(i) != step.section || len(badges(client.Snapshot{Issues: []client.Issue{i}}, false)) != 1 {
+			t.Errorf("phase %s reported as %s in %s", step.phase, humanState(i), group(i))
+		}
+		i.Current["lastTool"], i.Current["startedAt"] = "bash", "2026-01-01T01:02:03Z"
+		screen := strings.Join(taskProgress(i, "", 38), "\n")
+		if !strings.Contains(strings.ToLower(screen), step.phase) || !strings.Contains(screen, step.previous+" finished") || strings.Contains(screen, "bash") || strings.Contains(screen, "Started") {
+			t.Fatal(screen)
+		}
+	}
+}
+
+func TestArchivedVerifiedEditsAllowReadingOnlyTheDiff(t *testing.T) {
+	m := phone(t)
+	i := client.Issue{Title: "Docs fix", Target: client.Target{ProjectID: "tasks", IssueID: "t-edit"}, Status: "closed", State: "done", Task: &client.Task{State: "verified", Mode: "workflow"}, Actions: []string{"follow-up"}}
+	m.s.Issues = []client.Issue{i}
+	if len(m.rows()) != 0 {
+		t.Fatal("archived result in current Inbox")
+	}
+	m.archive = true
+	m.selectFirst()
+	if menu := m.menu(i, true, false); !slices.Contains(menu, "diff") || slices.Contains(menu, "deliver") {
+		t.Fatal(menu)
+	}
+	if text := (detail{Issue: i}).text(); !strings.Contains(text, "workg diff tasks/t-edit") || strings.Contains(text, "workg deliver") {
+		t.Fatal(text)
+	}
+	if cmd := press(m, "v"); cmd == nil || !m.busy {
+		t.Fatal("no diff request")
+	}
+	i.Task.State = "halted"
+	if hasLocalDiff(i) {
+		t.Fatal("halted task offered a diff")
 	}
 }
 func TestPasteAndStaleSelection(t *testing.T) {
@@ -193,5 +320,30 @@ func TestQuittingPagerIsNotAcknowledgement(t *testing.T) {
 	last, _ := next.(pager).Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if !last.(pager).complete {
 		t.Fatal("last page not marked complete")
+	}
+}
+
+func TestInboxNamesPhasesAndKeepsOlderInspectionsReadOnly(t *testing.T) {
+	i := client.Issue{State: "working", Status: "in_progress", Current: obj{"state": "working"}, Task: &client.Task{State: "working", Mode: "workflow"}}
+	for role, want := range map[string]string{"planner": "planning", "implementer": "implementing", "reviewer": "reviewing", "verifier": "verifying"} {
+		i.Current["role"] = role
+		if humanState(i) != want {
+			t.Errorf("%s: %s", role, humanState(i))
+		}
+	}
+	i.Current = obj{"role": "agent", "state": "working"}
+	i.Title = "can you review " + githubPR + "/changes ?"
+	i.Task.Mode = "inspect"
+	if group(i) != "Reviewing" || humanState(i) != "reading local files" || reviewTask(i) || canEditReview(i) {
+		t.Fatal(i)
+	}
+	i.Title = "why is " + githubPR + " failing?"
+	if group(i) != "Working" {
+		t.Fatal(i)
+	}
+	r := report{}
+	r.brief(briefData{Needs: []briefItem{{Kind: "verified", Title: "docs"}, {Kind: "decision", Title: "question"}}}, 0)
+	if text := r.text(); !strings.Contains(text, "Needs you · 1") || !strings.Contains(text, "Ready · 1") || strings.Index(text, "question") > strings.Index(text, "docs") {
+		t.Fatal(text)
 	}
 }

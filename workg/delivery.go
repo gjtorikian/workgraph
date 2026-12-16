@@ -64,6 +64,11 @@ type localDiff struct {
 	Diff   string        `json:"diff"`
 }
 
+func hasLocalDiff(i client.Issue) bool {
+	return i.Attention != nil && i.Attention.Kind == "verified" ||
+		i.Task != nil && i.Task.Mode == "workflow" && i.Task.State == "verified"
+}
+
 func readLocalDiff(t client.Target) (localDiff, error) {
 	var d localDiff
 	if err := cli.Get(ctx, t.Path()+"/diff", &d); err != nil {

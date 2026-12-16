@@ -98,12 +98,18 @@ func (d detail) text() string {
 	lines := []string{i.Target.Ref() + "  ·  " + i.Label(), i.Title, "Version " + i.Target.Version}
 	if i.Task != nil {
 		lines = lines[:1]
+		if source := i.Task.EditSource; source != nil {
+			lines = append(lines, "Original review  workg show tasks/"+source.IssueID+"  ·  "+source.Head[:min(8, len(source.Head))])
+		}
 	}
 	if i.PR != nil {
 		lines = append(lines, i.PR.URL+"  "+i.PR.State+" "+i.PR.Head)
 		if i.PR.CheckedAt != "" {
 			lines = append(lines, prFacts(i.PR))
 		}
+	}
+	if hasLocalEdits(i) {
+		lines = append(lines, "Local edits  workg fix "+i.Target.Ref()+" --preview")
 	}
 	lines = append(lines, queueLines(i)...)
 	if hint := activityHint(i); hint != "" {
@@ -115,7 +121,7 @@ func (d detail) text() string {
 	if d.Planning != "" {
 		lines = append(lines, d.Planning)
 	}
-	if i.Attention != nil && i.Attention.Kind == "verified" {
+	if hasLocalDiff(i) {
 		lines = append(lines, "Inspect  workg diff "+i.Target.Ref())
 		if slices.Contains(i.Actions, "deliver") {
 			lines = append(lines, "Make a PR  workg deliver "+i.Target.Ref())
@@ -140,11 +146,18 @@ func (d detail) text() string {
 			lines = append(lines, "After "+strings.Join(i.Task.After, ", "))
 		}
 		if d.Result != "" {
-			lines = append(lines, "", d.Result)
+			lines = append(lines, "", taskResult(i, d.Result))
+			if change := d.verifiedChange(); change != "" {
+				lines = append(lines, "", change)
+			}
 		}
 		for n := len(d.Turns) - 1; n >= 0; n-- {
 			if n < len(d.Turns)-1 {
-				lines = append(lines, "", val(d.Turns[n], "output"))
+				if earlier := val(d.Turns[n], "output"); earlier != "" {
+					lines = append(lines, "", "Earlier result", earlier)
+				} else if val(d.Turns[n], "input") == val(d.Turns[n+1], "input") {
+					continue
+				}
 			}
 			lines = append(lines, "", "Request  "+val(d.Turns[n], "input"))
 		}
@@ -157,13 +170,13 @@ func (d detail) text() string {
 	}
 	if a := i.Attention; a != nil {
 		if d.Result == "" || i.Task == nil && a.Kind != "verified" {
-			lines = append(lines, "", a.Summary)
+			lines = append(lines, "", taskResult(i, a.Summary))
 		}
 		if a.Decision != "" {
 			lines = append(lines, "Decision "+a.Decision)
 		}
 	}
-	for _, part := range []struct{ k, v string }{{"Review", d.Review}, {"Request", d.Description}, {"Acceptance", d.Acceptance}, {"Plan", planText(d.Plan)}} {
+	for _, part := range []struct{ k, v string }{{d.reviewHeading(), d.reviewNote()}, {"Request", d.Description}, {"Acceptance", d.Acceptance}, {"Plan", planText(d.Plan)}} {
 		if part.v != "" {
 			lines = append(lines, "", part.k, part.v)
 		}
@@ -228,8 +241,14 @@ type detail struct {
 }
 
 func inspect(t client.Target) (detail, error) {
+	return fetchDetail(ctx, t, true)
+}
+
+// Only the CLI history and the explanation for an escalated run need the
+// paginated timeline. Browsing a list should cost one read per selection.
+func fetchDetail(ctx context.Context, t client.Target, history bool) (detail, error) {
 	var d detail
-	if e := cli.Get(ctx, t.Path(), &d); e != nil {
+	if e := cli.Get(ctx, t.Path(), &d); e != nil || !history {
 		return d, e
 	}
 	cursor := ""
@@ -295,7 +314,7 @@ func readDetail(name, ref string) error {
 	if e != nil {
 		return e
 	}
-	if name == "diff" && d.Issue.Attention != nil && d.Issue.Attention.Kind == "verified" {
+	if name == "diff" && hasLocalDiff(d.Issue) {
 		d, err := readLocalDiff(d.Issue.Target)
 		if err != nil {
 			return err
@@ -653,21 +672,24 @@ func write(name string, args []string) error {
 			a["instructions"] = "push"
 		case "follow":
 			a["instructions"], e = input(args[1:], "Follow-up for "+ref)
-			if e == nil && wantsPR(val(a, "instructions")) {
-				return deliver(i, false)
+			if e != nil {
+				return e
+			}
+			request := val(a, "instructions")
+			if wantsPR(request) {
+				return deliver(i, opt.preview)
+			}
+			if (reviewTask(i) || canSuggest(i)) && requestsEdits(request) {
+				return fixReview(i, []string{request}, localEditRequest(request))
+			}
+			if canSuggest(i) && asksAboutReview(request) {
+				a = projectQuestion(i, request)
+			}
+			if opt.preview {
+				return listResult(obj{"hostId": cli.Meta.HostID, "action": a}, "Follow-up for "+ref+"\n"+request)
 			}
 		case "fix":
-			d, err := inspect(i.Target)
-			if err != nil {
-				return err
-			}
-			if d.Review == "" || d.Issue.Target != i.Target {
-				return fail(4, "No current review findings")
-			}
-			a["instructions"] = "Address each review finding and run checks. Do not merge, approve or post public comments."
-			if !confirm(d.Review + "\n" + val(a, "instructions") + " Proceed?") {
-				return fail(2, "Fix cancelled")
-			}
+			return fixReview(i, args[1:], false)
 		case "retry":
 			if i.Phase == nil || *i.Phase != "escalated" {
 				return fail(4, "Retry requires a failed issue")
@@ -778,7 +800,7 @@ func rootCommand() *cobra.Command {
 	for _, spec := range []struct {
 		use, desc string
 		max       int
-	}{{"add PROJECT [TEXT]", "Start work", 999}, {"import PROJECT URL...", "Import issues or pull requests", 101}, {"review URL|REF|this [URL...]", "Resolve and queue exact PRs", 20}, {"answer REF [TEXT]", "Answer a pending decision", 999}, {"follow REF [TEXT]", "Send a follow-up", 999}, {"push REF", "Push the verified change to its existing PR after checks and review", 1}, {"fix REF", "Start work from review findings", 1}, {"halt REF", "Fence and stop one issue", 1}, {"resume REF", "Resume eligible work", 1}, {"retry REF", "Retry failed work", 1}, {"close REF", "Archive a result or stopped task locally", 1}, {"merge REF", "Approve if needed and merge a reviewed PR", 1}, {"delete REF", "Cancel and remove an issue", 1}} {
+	}{{"add PROJECT [TEXT]", "Start work", 999}, {"import PROJECT URL...", "Import issues or pull requests", 101}, {"review URL|REF|this [URL...]", "Resolve and queue exact PRs", 20}, {"answer REF [TEXT]", "Answer a pending decision", 999}, {"follow REF [TEXT]", "Send a follow-up", 999}, {"push REF", "Push the verified change to its existing PR after checks and review", 1}, {"fix REF [TEXT]", "Start local edits from review findings", 999}, {"halt REF", "Fence and stop one issue", 1}, {"resume REF", "Resume eligible work", 1}, {"retry REF", "Retry failed work", 1}, {"close REF", "Archive a result or stopped task locally", 1}, {"merge REF", "Approve if needed and merge a reviewed PR", 1}, {"delete REF", "Cancel and remove an issue", 1}} {
 		name := strings.Fields(spec.use)[0]
 		n := 1
 		if name == "import" {
@@ -786,6 +808,8 @@ func rootCommand() *cobra.Command {
 		}
 		c := add(root, spec.use, spec.desc, n, spec.max, func(a []string) error { return write(name, a) })
 		switch name {
+		case "fix", "follow":
+			c.Flags().BoolVar(&opt.preview, "preview", false, "show the request without starting work")
 		case "close":
 			c.Aliases = []string{"archive"}
 		case "review":

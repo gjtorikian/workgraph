@@ -42,6 +42,11 @@ func TestFeedbackInReviewSession(t *testing.T) {
 	if key(tea.KeyEnter) != nil {
 		t.Fatal("blank submission")
 	}
+	typeText("Handle all the MEDIUM/LOW work")
+	if key(tea.KeyEnter) != nil || m.busy || !strings.Contains(m.notice, "Workgraph Inbox") {
+		t.Fatal("restricted review session sent an edit request as a question")
+	}
+	key(tea.KeyEsc)
 	typeText("qafjr? → 日本語")
 	key(tea.KeyLeft)
 	key(tea.KeyBackspace)

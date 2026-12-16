@@ -183,6 +183,7 @@ func TestRecoveryExit(t *testing.T) {
 
 func TestRefreshTimeoutPreservesTaskAndDraft(t *testing.T) {
 	m := phone(t)
+	m.detail = detail{Issue: m.s.Issues[0]} // already previewing this version
 	m.retry = make(chan struct{}, 1)
 	selected := m.selected
 	asOf, err := time.Parse(time.RFC3339, m.s.AsOf)
@@ -222,6 +223,7 @@ func TestRefreshTimeoutPreservesTaskAndDraft(t *testing.T) {
 func TestReconnectWithPhoneMenuOpen(t *testing.T) {
 	m := model{s: demo(), w: 38, h: 18, section: "inbox", retry: make(chan struct{}, 1)}
 	m.selectFirst()
+	m.detail = detail{Issue: m.s.Issues[0]} // unchanged on reconnect
 	update := func(msg tea.Msg) {
 		next, cmd := m.Update(msg)
 		if cmd != nil {

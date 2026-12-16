@@ -7,7 +7,7 @@ Run `workg guide` to read this offline. **New machine?** See [Set up Workgraph](
 One computer owns the checkouts, stores and running work. In this setup it's the MacBook. Keep it awake and reachable. The Mac's LaunchAgent starts `workgraphd` at login. A phone or another laptop only needs Rex and access to that host.
 
 1. Connect Rex to the work host. Join **Workgraph**.
-2. Open **Inbox** to see **Needs you** and **Working**. Press **Tab** to type, **Enter** to inspect an item or start a task in an empty Inbox, **Esc** to go back or **b** to catch up. Finished work stays in the archive under **h**.
+2. Open **Inbox**. Use **↑↓** to select a task and read it immediately. **Space** pages through the details while the arrows stay on the list. **Enter** moves into the details. **Esc** returns to the list. Use **n** for a new task, **b** to catch up and **h** to show the archive.
 3. Open **Command** for an ordinary shell. Try the commands below.
 
 ```sh
@@ -83,7 +83,7 @@ Writable standalone runs have the work host's permissions, including shell acces
 
 ### Why a task is queued
 
-Open the card or use `workg show REF` to see its position, prerequisites or reason for waiting. A worker is one running task. A standalone task can run alongside private reviews and other tasks in their own directories. Work using named workspaces shares a single worker to avoid overlapping edits. A task with `--after` waits for its prerequisite. Follow-ups join the queue at the time you send them.
+Open the card or use `workg show REF` to see its position, prerequisites or reason for waiting. A worker is one running task. A standalone task can run alongside private reviews and other tasks in their own directories. Read-only inspections share capacity with private reviews. Each one-off Git workflow has a private checkout. Edits for different PRs in the same repository can run together. Tasks that write directly to the same directory or a directory inside it take turns. A task with `--after` waits for its prerequisite. Follow-ups join the queue at the time you send them.
 
 **Quiet** means the worker has gone at least 90 seconds without reporting activity. A build or model call could still be running. **No worker report** (`unknown` in JSON) means the host has no report for this attempt. Neither state confirms a failure. Use **Enter** to inspect runs before deciding to retry.
 
@@ -139,19 +139,44 @@ workg run --scratch --after tasks/t-123 "Summarize the result"
 workg close tasks/t-123
 ```
 
-Results stay in the Inbox until you close them. **Enter** opens the result and earlier requests. Press **f** to follow up or **a** to answer a question. Use `workg halt REF` to stop an attempt and `workg resume REF` to run it again. Inspect changes before resuming. A daemon restart marks an active attempt interrupted. Queued work survives.
+Results stay in the Inbox until you close them. Highlight a task to read the result and earlier requests. Press **f** to follow up or **a** to answer a question. Use `workg halt REF` to stop an attempt and `workg resume REF` to run it again. Inspect changes before resuming. A daemon restart marks an active attempt interrupted. Queued work survives.
 
 Use `--after` with a standalone task ID to wait for its result. Repeat the flag to combine prerequisites. A task waiting for a decision must receive an answer first. History is stored on the host. Closed tasks are visible with **h** or `workg inbox --all`.
 
+### Read the Inbox
+
+The list in `workg` and the output of `workg inbox` use the same sections. Empty sections stay hidden.
+
+| Section | What it means |
+| --- | --- |
+| **Needs you** | A question, plan approval, failure, stale review or stopped task needs a decision. |
+| **Ready** | A review, answer or verified change is available to read. A PR can still have failing CI. |
+| **Reviewing** | A PR review, independent code review or verification is running. |
+| **Working** | A worker is planning, investigating or editing. |
+| **Queued** | The task has yet to start. Select it to see why. |
+| **Archive** | Press **h** to show completed or closed cards. |
+
+Read the section to see where the task is now. For example, **Reviewing changes** with **Last run · implementer finished** means the edit is waiting for its verdict. It moves to **Ready** once review and checks pass, or back to **Working** if it needs revisions.
+
+A review and the edits you request from it have separate histories. The review may be **Ready** while its edit is **Working**. Press **e** on the review to see the open edit task for that commit. With multiple edits, **e** cycles through them and back to the review. In Rex, select **Workgraph · Inspect run → View edits**.
+
+Press **v** on a verified edit to see the reviewed diff. If there is one verified edit for this review and commit in the archive and no open edit, **e** on the review opens that saved task. Press **e** again to return, or **v** on either card to read the diff. Neither shortcut starts work. For a new request, use **Tab** on the review or **? → Local edits** to preview it first.
+
+In Rex, select **View saved edit**. If you have several saved results, press **h** in the terminal and choose one. You can also use `workg diff tasks/ID`. Delivery stays disabled on archived tasks.
+
+If you pasted a GitHub files tab URL such as `can you review https://github.com/example/demo/pull/17/changes ?`, a new preview shows **Private review**, the canonical PR URL and the commit. Earlier read-only inspections keep their original access. **Reading local files** means the worker can inspect files in the selected directory and has no pinned PR patch.
+
 ### Ask about a specific item
 
-Open a task with **Enter** to see what the worker is doing and the latest request. **p** opens a numbered plan with the details, files, and risks below the outline. **o** opens the full context, including the original request and any saved reports. **Space** pages down, **g** jumps to the top, **G** jumps to the end, and **Esc** returns to your place. A plan waiting for your approval stays on the main screen. Pi may have shortened individual steps when saving the plan.
+Highlight a task to see the latest request and result. During a review, look for the start time, last update and tool count. To read the tool output, press **Enter** to focus the details and **Enter** again to choose a run.
+
+In the focused view, **p** opens the numbered plan. **o** opens the full context, including the original request and saved reports. **Space** pages down, **g** jumps to the top, **G** jumps to the end and **Esc** returns to your place. A plan awaiting approval stays on the main screen. Pi may have shortened individual steps when saving the plan.
 
 **Local work only** means the worker prepares changes and runs checks. The host handles any explicit request to publish after review.
 
 **Quiet** means the host has received no worker update for at least 90 seconds. A build, test suite or model request may still be running. Check the last update time and press **Enter** on the open task to see recorded activity.
 
-The detail pane shows **PR** for the linked pull request and **Source** for the original link when it differs. A task can start at a review comment on one PR and deliver a fix on another. The source link keeps the comment anchor. On a phone, press **Enter** on the task to see the links.
+The detail pane shows **PR** for the linked pull request and **Source** for the original link when it differs. A task can start at a review comment on one PR and deliver a fix on another. The source link keeps the comment anchor. On a narrow screen the list sits above the result. Press **G** to reach links and GitHub activity at the end.
 
 In Rex, choose **Workgraph · Inspect run**, pick the task, then choose **Open pull request** or **Open original link**. The link opens on the device you’re using. If the client can’t open it, copy the URL from the field. In a shell, `workg show REF` prints the PR URL near the top.
 
@@ -161,7 +186,28 @@ For an explanation of a failure, run `workg why REF`. Pi reads the card and its 
 
 When a plan is waiting for you, use **p** to read it. Choose **Approve plan** or press **Tab** and type `approve` to accept the displayed version. Other feedback requests a revised plan. In the Rex palette use **Workgraph · Inspect run → Approve plan**.
 
-On a reviewed PR, **Ask Pi about this review** requests another private review of that revision with your feedback. **Start local edits** asks the implementation workflow to make changes. From the phone's palette, **Workgraph · Inspect run** offers those actions after you pick the PR. A changed head needs a fresh review. The host checks the commit before it accepts feedback.
+If a diff guard asks you to accept a change after a revision, read the finding before answering. For example, a regression test added to an already fixed PR can pass on the PR head. Check that it fails on the earlier, broken code. Reply with just `allow` to accept the named guard exception for the rest of this task, or describe the revision you want. The verification command and independent review still run. Typing `allow` gives no permission to push.
+
+### Make changes after a review
+
+Open a completed review, press **Tab** and type what you want. Check the hint as you type. Press **Enter** once.
+
+| Your reply | What happens |
+| --- | --- |
+| `Handle all the MEDIUM/LOW work` | **Start local edits** sends that exact scope and the saved findings to the implementer. |
+| `Fix the failing test` | **Start local edits** starts a local task with checks and independent review. |
+| `How should I handle the MEDIUM findings?` | **Ask (read-only)** asks the reviewer to explain. |
+| `Review again` | Workgraph checks GitHub for the latest commit and starts a private review. |
+
+In the Rex palette, choose **Workgraph · Inspect run → Ask or request edits**. Sending an edit instruction starts work immediately. If no edit is open yet, choose **Start local edits** in the palette or press **e** from the Inbox to preview first. On a one-off review the preview can reuse your last edit request for this commit. Press **Esc** to revise it, **Enter** to start, or **a** to ask the reviewer instead.
+
+A one-off review needs a [named checkout](#name-a-checkout-without-subscribing) containing the reviewed PR commit. The original conversation stays read-only. Workgraph selects a separate task with a copy of that commit. Repeating the same request for the same review and commit returns to the existing open task, including one waiting for input or verified locally. After you archive that task, another request starts fresh. For a project PR, edits use that issue’s worktree and configured checks. Local edit requests leave GitHub alone.
+
+If a one-off review has no configured or root check, Workgraph looks for a test script in each changed package. It supports Rush projects and independent npm packages with lockfiles. If the file list is incomplete or any package lacks a usable check, answer with `/check COMMAND`. On older review edit tasks already waiting for a command, `/check auto` retries detection against the same PR commit and keeps your original instruction.
+
+In a shell, use `workg follow REF "Handle all the MEDIUM/LOW work"` to start directly. Add `--preview` to inspect the request without starting it. Use `workg fix REF "Fix the failing test"` to review and confirm any wording. With no text, `workg fix REF` uses the most recent matching edit request on a one-off review or asks for all findings to be addressed.
+
+If a PR changed, choose **Review latest commit**. A one-off review needs the reviewed commit in a trusted checkout. If the card says **Patch only** or shows an older source commit, name the checkout, fetch the PR head there and start a new review. The host rechecks the PR on GitHub when you confirm edits.
 
 ## Why keep finished issues?
 
@@ -179,18 +225,19 @@ Open the archived item in Rex or run `workg show REF` for the cleanup result. Th
 
 ## Answer a question in Rex
 
-Select the task in **Inbox** with **↑↓**. Press **a** to answer it directly, or **Enter** to read the whole question first. For a project decision, **o** shows the original request and earlier reviews. Press **Esc** to return to the question and **Tab** to answer.
+Use **↑↓** in **Inbox** to select the task. Read the question and press **a** to answer directly. For the original request and earlier reports, press **Enter** to focus the task and **o** to open full context. Press **Esc** to return to the question and **Tab** to answer.
 
 | To do this | Press |
 | --- | --- |
-| Read a long answer, question or review | **↑↓** or **j/k** for a line, **Space** for the next page, **g** for the top, **G** for the end. **Page Up**, **Page Down**, **Home** and **End** also work. |
+| Page through the selected task | **Space** or **Page Down**, **Page Up**, **g** for the top, **G** for the end |
+| Scroll a line at a time | **Enter** to focus, then **↑↓** or **j/k** |
 | Type an answer in the open task | **Tab** or **a** |
 | Read the numbered plan or full context | **p** for the plan, **o** for the request and saved reports. Press **Esc** to return to your place. |
 | Send the typed answer | **Enter**. Use **Ctrl-J** for a new line or **Esc** to cancel. |
 | Inspect recorded tool calls | **Enter** on the open task, then **Enter** on a run and again on an event |
 | Go back one level | **Esc** |
 
-The number at the top of a long task, for example `1–17/44`, means you're seeing lines 1 through 17 of 44. The Inbox only shows a preview. In the Inbox **Tab** starts a new task.
+The range at the top of a long task, for example `1–17/44`, means you're seeing lines 1 through 17 of 44. In the Inbox **Tab** starts a new task. In the focused details **Tab** replies to the selected task.
 
 ## Reading on a phone
 
@@ -231,7 +278,7 @@ If there is no match or several different named checkouts match, Pi gets the pin
 
 ## Subscribe to a repository
 
-Subscribe for ongoing monitoring, GitHub discovery, shared issue history and project check settings. A one-off task needs no subscription. Use **Workgraph · Subscriptions** in Rex, or run these commands in the shell. Replace `demo` with your checkout name.
+Subscribe for ongoing monitoring, GitHub discovery, shared issue history and project check settings. A one-off task needs no subscription. In Rex open the command palette, choose **Workgraph · Subscriptions → Subscribe to a checkout…**, enter the folder on the host, and confirm. From the shell, replace `demo` with your checkout name.
 
 ```sh
 cd ~/Developer/demo
@@ -322,6 +369,8 @@ Pi’s Slack MCP reads the linked message under your Slack account. The host res
 **Review several PRs.** Paste up to 20 distinct PR URLs into **New task** or use `workg review "$first" "$second" --preview`. Check the list and any dependencies, then run the same command with `--yes` to queue it. Each PR gets a separate private review. If one PR targets another PR’s branch, its review waits for the parent. A preview spends no model credits. A review can use credits for every PR.
 
 A “PR changed before review” message means the patch moved before Pi started. Retrying the old request would fetch the same outdated commit, so the card hides **Resume**. Your earlier results remain in the history.
+
+If Workgraph couldn’t verify the review workspace, run `workg workspaces` to check the named checkout and its GitHub repository. When the original checkout is available again, choose **Resume** on that card or run `workg resume tasks/t-123`. The host checks the workspace and PR commit again. To use a different checkout, preview a new review.
 
 When the PR changes, choose **Review latest commit** or run `workg review tasks/t-123 --again` with the card’s reference. You can also type `review again` in the follow-up field. An ordinary question still refers to the earlier findings. To require a specific commit, type a follow-up like `please re-review commit 0123456`. The host checks the prefix against the latest commit on GitHub before starting.
 

@@ -9,11 +9,20 @@ import (
 )
 
 func (m model) splitView() bool {
-	return !m.review && m.w >= 100 && m.h >= 30 && !(m.section == "inbox" && len(m.rows()) == 0) && !(m.inline() && m.editing == "run")
+	return !m.review && m.w >= 100 && m.h >= 14 && !(m.section == "inbox" && len(m.rows()) == 0) && !(m.inline() && m.editing == "run")
+}
+
+// A short, single-line list leaves most of a phone screen for the selection.
+// Use its actual height when there are only one or two items.
+func (m model) abovePreview(w, h int) []string {
+	if m.section != "inbox" || m.selected == "" || h < 6 {
+		return nil
+	}
+	return m.list(w, min(8, h/3), true)
 }
 
 func (m model) reading() bool {
-	return !m.review && (m.section == "issue" || m.section == "tool" || m.background() || m.inline() && m.editing != "run")
+	return !m.review && (m.section == "issue" || m.section == "tool" || m.background() || m.editChoice != nil || m.inline() && m.editing != "run")
 }
 
 func (m model) eventLines(w int) []string {
@@ -74,12 +83,18 @@ func (m model) readingPage(i client.Issue, w, h int) readingPage {
 		p.lines = wrap("The item changed. Your draft is kept. Esc to inspect.", w)
 	} else if i.Target.Ref() != m.selected || m.selected == "" {
 		p.lines = wrap("Selection resolved. Esc to return to Inbox.", w)
+	} else if m.editChoice != nil {
+		p.lines = m.editPreviewLines(min(w, 96))
 	} else if m.section == "tool" {
 		p.lines = m.eventLines(w)
 	} else if m.background() {
 		p.lines = m.backgroundLines(i, w)
 	} else {
 		p.lines = m.contextLines(i, w)
+	}
+	if m.editChoice != nil && len(p.lines) <= h {
+		p.room = h
+		return p
 	}
 	if h < 3 {
 		p.room = max(0, h)
@@ -98,17 +113,43 @@ func (m model) readingPage(i client.Issue, w, h int) readingPage {
 		keys = []string{"Last known status", "Ctrl-R retry"}
 	case m.offline:
 		keys = []string{"Offline", "Ctrl-R retry"}
+	case m.editChoice != nil:
+		if p.last() > 0 {
+			keys = []string{"Space page", "G end", "g top"}
+		}
 	case m.inline():
 		keys = []string{"↵ Send", "Esc cancel", "Ctrl-J new line"}
+		if m.startsEdits(i) {
+			keys[0] = "↵ Start local edits"
+		} else if m.offeringEdits(i) {
+			keys[0] = "↵ Preview edits"
+		} else if m.editing == "follow-up" && reviewTask(i) {
+			keys[0] = "↵ Ask (read-only)"
+		}
 	case m.section == "tool" || m.background():
 		keys = []string{"Esc back", "Space page", "G end"}
 	case m.section == "inbox":
+		if _, label := m.editShortcut(i); label != "" {
+			keys = append(keys, "e "+label)
+		} else if hasLocalEdits(i) {
+			keys = append(keys, "e Local edits")
+		}
 		if supports(i, "answer") {
 			keys = append(keys, "a Answer")
 		}
-		keys = append(keys, "↵ Open task", "↑↓ select")
+		if p.last() > 0 {
+			keys = append(keys, "Space page")
+		}
+		keys = append(keys, "↵ Focus")
 	default:
-		if _, placeholder := m.prompt(); placeholder != "" {
+		if _, label := m.editShortcut(i); label != "" {
+			keys = append(keys, "e "+label)
+			if _, placeholder := m.prompt(); placeholder != "" {
+				keys = append(keys, "Tab Reply")
+			}
+		} else if hasLocalEdits(i) {
+			keys = append(keys, "Tab Ask", "e Local edits")
+		} else if _, placeholder := m.prompt(); placeholder != "" {
 			keys = append(keys, "Tab › "+placeholder)
 		}
 		if n := len(m.detail.Executions); n > 0 && i.Target == m.detail.Issue.Target {
@@ -137,14 +178,23 @@ func (m model) readingPage(i client.Issue, w, h int) readingPage {
 		}
 	}
 	p.bar = label
-	if rangeText != "" {
+	if m.section == "inbox" && w-ansi.StringWidth(label)-ansi.StringWidth(rangeText) >= 5 {
+		span := w - ansi.StringWidth(label) - ansi.StringWidth(rangeText) - 2
+		p.bar += dim.Render(" "+strings.Repeat("─", span)+" ") + accent.Render(rangeText)
+	} else if rangeText != "" {
 		p.bar += strings.Repeat(" ", max(1, w-ansi.StringWidth(label)-ansi.StringWidth(rangeText))) + accent.Render(rangeText)
 	}
 	return p
 }
 
 func (m *model) scrollReading(key string) bool {
-	if !m.reading() {
+	if m.section == "inbox" {
+		switch key {
+		case "pgup", "pgdown", "home", "end", "g", "G", " ":
+		default:
+			return false // keep ↑/↓ and j/k on the list
+		}
+	} else if !m.reading() {
 		return false
 	}
 	switch key {
@@ -157,11 +207,18 @@ func (m *model) scrollReading(key string) bool {
 		return false
 	}
 	w := max(8, m.w)
+	h := m.layout(w, max(5, m.h)).body
 	if m.splitView() {
 		w -= min(w*2/5, 52) + 3
+	} else if m.section == "inbox" {
+		list := m.abovePreview(w, h)
+		if len(list) == 0 {
+			return false
+		}
+		h -= len(list)
 	}
 	i, _ := m.current()
-	page := m.readingPage(i, w, max(5, m.h)-4)
+	page := m.readingPage(i, w, h)
 	pos := page.start
 	switch key {
 	case "home", "g":

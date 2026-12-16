@@ -142,7 +142,7 @@ func TestPhoneTitleKeepsGitHubReferenceVisible(t *testing.T) {
 	m.s.Issues = []client.Issue{i}
 	m.selected = i.Target.Ref()
 	m.query = "acme/example#123"
-	if got := ansi.Strip(m.View()); !strings.Contains(got, "Get acme/example#123 green") || strings.Contains(got, "https://") {
+	if got := ansi.Strip(strings.Join(m.abovePreview(38, 13), "\n")); !strings.Contains(got, "Get acme/example#123 green") || strings.Contains(got, "https://") {
 		t.Fatal(got)
 	}
 	if len(m.rows()) != 1 || m.rows()[0].Title != i.Title {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/gjtorikian/workg/client"
@@ -124,6 +125,76 @@ func activityHint(i client.Issue) string {
 	return ""
 }
 
+// Fetching has taken a slot but the durable trace stays queued until
+// the reviewer starts, so a restart can repeat the fetch safely.
+func fetchingReview(i client.Issue) bool {
+	return reviewTask(i) && i.Task.State == "working" && val(i.Current, "state") == "queued"
+}
+
+// A task trace's summary may be the raw contents of a file, a tool result,
+// or an unfinished message. Only the run reader should display that stream.
+func taskProgress(i client.Issue, asOf string, w int) []string {
+	if i.Task.State == "queued" {
+		return nil
+	}
+	state := "Working"
+	if fetchingReview(i) {
+		state = "Fetching the PR from GitHub…"
+	} else if reviewTask(i) {
+		state = "Read-only review"
+	} else if i.Task.Mode == "workflow" && i.Phase != nil {
+		switch *i.Phase {
+		case "planning":
+			state = "Planning"
+		case "implementing":
+			state = "Implementing"
+		case "reviewing":
+			state = "Reviewing changes"
+		case "revising":
+			state = "Revising after review"
+		case "verifying":
+			state = "Verifying changes"
+		}
+	}
+	lines := []string{"", accent.Render(state)}
+	previous := val(i.Current, "state") == "succeeded" || val(i.Current, "state") == "finished"
+	if role := val(i.Current, "role"); previous && role != "" {
+		lines = append(lines, wrap("Last run     "+role+" finished", w)...)
+	}
+	now, _ := time.Parse(time.RFC3339, asOf)
+	for _, field := range []struct{ name, label string }{
+		{"startedAt", "Started      "}, {"lastActivityAt", "Last update  "},
+	} {
+		if previous && field.name == "startedAt" {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339, val(i.Current, field.name))
+		if err != nil {
+			continue
+		}
+		value := at.Local().Format("15:04:05")
+		if age := now.Sub(at); field.name == "lastActivityAt" && age >= 0 {
+			value += "  (" + age.Truncate(time.Second).String() + " ago)"
+		}
+		lines = append(lines, wrap(field.label+value, w)...)
+	}
+	if tool := val(i.Current, "lastTool"); !previous && tool != "" {
+		calls := val(i.Current, "toolCalls")
+		label := " calls"
+		if calls == "1" {
+			label = " call"
+		}
+		lines = append(lines, wrap("Last tool    "+tool+"  ("+calls+label+")", w)...)
+	}
+	if hint := activityHint(i); hint != "" {
+		lines = append(lines, wrap(hint, w)...)
+	}
+	if reviewTask(i) {
+		lines = append(lines, wrap("This reply can suggest changes. It cannot edit files or run tests.", w)...)
+	}
+	return lines
+}
+
 func activityLines(i client.Issue, d detail, loaded bool, w int) []string {
 	if i.Current == nil || repeatedActivity(i, d, loaded) {
 		return nil
@@ -145,7 +216,11 @@ func activityLines(i client.Issue, d detail, loaded bool, w int) []string {
 		lines = append(lines, wrap("Activity preview · full report unavailable", w)...)
 	}
 	if summary != "" && summary != "progress" {
-		lines = append(lines, markdownLines(summary, w)...)
+		if i.Status == "in_progress" && (len(summary) > 320 || strings.Count(summary, "\n") > 2) {
+			lines = append(lines, wrap("See Runs for tool output.", w)...)
+		} else {
+			lines = append(lines, markdownLines(summary, w)...)
+		}
 	}
 	return lines
 }

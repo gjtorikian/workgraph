@@ -250,7 +250,7 @@ func taskCapacityLines(c *client.TaskCapacity, issues []client.Issue) []string {
 	}
 	if len(c.PausedFor) > 0 {
 		reason := strings.ReplaceAll(strings.Join(c.PausedFor, " and "), "cpu", "CPU")
-		lines = append(lines, fmt.Sprintf("New tasks waiting for %s to fall to %d%%", reason, c.Resume))
+		lines = append(lines, fmt.Sprintf("New starts paused · waiting for %s to fall to %d%%", reason, c.Resume))
 	}
 	return lines
 }
@@ -267,6 +267,7 @@ func hostStatus() error {
 		mode = "PR session"
 	}
 	running, paused, stale, attention := 0, 0, 0, 0
+	needs, ready := 0, 0
 	for _, p := range s.Projects {
 		if p.Coordinator == "running" || p.Coordinator == "starting" {
 			running++
@@ -279,6 +280,12 @@ func hostStatus() error {
 		}
 	}
 	for _, i := range s.Issues {
+		switch group(i) {
+		case "Needs you":
+			needs++
+		case "Ready":
+			ready++
+		}
 		if i.Attention != nil {
 			attention++
 		}
@@ -300,8 +307,8 @@ func hostStatus() error {
 	lines := []string{
 		"workgraphd · " + mode,
 		fmt.Sprintf("%d projects · %d unavailable", len(s.Projects), stale),
-		fmt.Sprintf("%d running · %d paused", running, paused),
-		fmt.Sprintf("Inbox · %d items · %d need you", len(s.Issues), attention),
+		fmt.Sprintf("Project coordinators · %d running · %d paused", running, paused),
+		fmt.Sprintf("Inbox · %d items · %d need you · %d ready", len(s.Issues), needs, ready),
 		fmt.Sprintf("%d notices", len(s.Notices)), "Rex · " + rexState, "Slack bot · " + slack,
 	}
 	lines = append(lines, taskCapacityLines(s.Capacity, s.Issues)...)
@@ -312,7 +319,7 @@ func hostStatus() error {
 	return listResult(obj{
 		"hostId": s.HostID, "mode": mode, "projects": len(s.Projects),
 		"running": running, "paused": paused, "unavailable": stale,
-		"items": len(s.Issues), "attention": attention, "notices": len(s.Notices),
+		"items": len(s.Issues), "attention": attention, "needsYou": needs, "ready": ready, "notices": len(s.Notices),
 		"hostNotices": s.Notices, "taskCapacity": s.Capacity,
 		"rex": rexState, "slackLastSeen": cli.Meta.SlackLastSeen, "slackReactions": cli.Meta.SlackReactions, "lines": lines,
 	}, strings.Join(lines, "\n"))

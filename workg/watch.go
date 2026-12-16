@@ -40,7 +40,7 @@ func inbox(s client.Snapshot) string {
 	l = append(l, fmt.Sprintf("%s   %d projects   %d notices", prefix, len(s.Projects), len(s.Notices)))
 	last := ""
 	for _, i := range groups(s.Issues) {
-		if i.State == "done" && i.Attention == nil && !opt.all {
+		if group(i) == "Archive" && !opt.all {
 			continue
 		}
 		if group(i) != last {
@@ -49,7 +49,7 @@ func inbox(s client.Snapshot) string {
 		}
 		l = append(l, fmt.Sprintf("  %s/%s  ·  %s", flat(s.Name(i.Target.ProjectID)), flat(i.Target.IssueID), humanState(i)), "    "+flat(i.Title))
 		if i.Attention != nil {
-			l = append(l, "    "+flat(i.Attention.Summary))
+			l = append(l, "    "+flat(taskResult(i, i.Attention.Summary)))
 		}
 	}
 	if last == "" {
@@ -183,10 +183,15 @@ func watch(isDemo bool) error {
 	return err
 }
 
+type beginDetails struct{}
+type detailRequest struct {
+	target client.Target
+	cancel context.CancelFunc
+}
 type loaded struct {
-	ref string
-	d   detail
-	err error
+	request *detailRequest
+	d       detail
+	err     error
 }
 type replay struct {
 	trace string
@@ -214,6 +219,10 @@ type diffPreview struct {
 	err  error
 }
 type model struct {
+	editChoice                                                                 *taskChoice
+	queuedRef                                                                  string
+	pending, editPrefill                                                       *detailRequest
+	detailError                                                                string
 	timedOut                                                                   bool
 	report                                                                     report
 	draftCursor, reportPos, issuePos                                           int
@@ -244,7 +253,7 @@ type model struct {
 func (m model) rows() []client.Issue {
 	var rows []client.Issue
 	for _, i := range m.s.Issues {
-		if m.attention && i.Attention == nil || !m.archive && i.State == "done" && i.Attention == nil {
+		if m.attention && group(i) != "Needs you" || !m.archive && group(i) == "Archive" {
 			continue
 		}
 		if m.query != "" {
@@ -281,20 +290,49 @@ func (m model) current() (client.Issue, bool) {
 	}
 	return client.Issue{}, false
 }
-func (m model) load() tea.Cmd {
+func (m *model) load() tea.Cmd {
+	return m.loadAfter(0)
+}
+
+func (m *model) loadAfter(delay time.Duration) tea.Cmd {
 	i, ok := m.current()
-	if !ok {
+	if !ok || m.offline || m.pending != nil && m.pending.target == i.Target {
 		return nil
 	}
+	if m.pending != nil {
+		m.pending.cancel()
+	}
+	readCtx, cancel := context.WithCancel(ctx)
+	req := &detailRequest{i.Target, cancel}
+	m.pending, m.detailError = req, ""
+	demo := m.s.Demo
 	return func() tea.Msg {
-		if m.s.Demo {
-			d := detail{Issue: i, Description: "Sample request. Inspect the failed check or answer the decision.", Executions: []obj{{"runId": "run-1", "executionId": "attempt-1", "role": "implementer", "model": "sample", "state": "interrupted", "coverage": "partial", "traceId": "sample"}}}
-			return loaded{m.selected, d, nil}
+		defer cancel()
+		if delay > 0 {
+			select {
+			case <-readCtx.Done():
+				return nil
+			case <-time.After(delay):
+			}
 		}
-		d, e := inspect(i.Target)
-		return loaded{m.selected, d, e}
+		if demo {
+			d := detail{Issue: i, Description: "Sample request. Inspect the failed check or answer the decision.", Executions: []obj{{"runId": "run-1", "executionId": "attempt-1", "role": "implementer", "model": "sample", "state": "interrupted", "coverage": "partial", "traceId": "sample"}}}
+			return loaded{req, d, nil}
+		}
+		history := i.Attention != nil && i.Attention.Kind == "escalated"
+		d, err := fetchDetail(readCtx, i.Target, history)
+		return loaded{req, d, err}
 	}
 }
+
+func (m *model) focusIssue() tea.Cmd {
+	m.section = "issue"
+	if i, ok := m.current(); ok && i.Target == m.detail.Issue.Target {
+		return nil
+	}
+	return m.load()
+}
+
 func (m model) trace() obj {
 	if m.attempt >= len(m.detail.Executions) {
 		return nil
@@ -321,8 +359,8 @@ func (m *model) more() tea.Cmd {
 	}
 }
 func (m model) Init() tea.Cmd {
-	if m.section == "issue" && m.selected != "" {
-		return m.load()
+	if (m.section == "inbox" || m.section == "issue") && m.selected != "" {
+		return func() tea.Msg { return beginDetails{} }
 	}
 	return nil
 }
@@ -358,18 +396,23 @@ func (m *model) action(kind string) tea.Cmd {
 	}
 
 	if kind == "inspect" {
-		m.section = "issue"
-		m.scroll = 0
-		return m.load()
+		return m.focusIssue()
 	}
 	if kind == "attempts" {
 		m.section = "attempts"
 		m.attempt = 0
 		return m.load()
 	}
-	if kind == "diff" && i.Attention != nil && i.Attention.Kind == "verified" {
-		m.busy = true
-		return func() tea.Msg { d, e := readLocalDiff(i.Target); return diffPreview{d, e} }
+	if kind == "diff" {
+		var load tea.Cmd
+		if saved, found := m.savedEdit(i); found {
+			i = saved
+			load = m.focusLinkedCard(saved)
+		}
+		if hasLocalDiff(i) {
+			m.busy = true
+			return tea.Batch(load, func() tea.Msg { d, e := readLocalDiff(i.Target); return diffPreview{d, e} })
+		}
 	}
 	m.feedback = kind == "suggest"
 	if m.feedback {
@@ -409,6 +452,9 @@ func (m *model) action(kind string) tea.Cmd {
 		m.scroll = 0
 	}
 	m.section = "compose"
+	if kind == "review-edits" {
+		return m.beginReviewEdits(i)
+	}
 	if !m.inline() {
 		m.scroll = 0
 	}
@@ -474,11 +520,27 @@ func (m *model) submit() tea.Cmd {
 		m.notice = "Enter text first"
 		return nil
 	}
+	if m.editChoice != nil {
+		if !m.validEdit(i) {
+			m.editChoice = nil
+			m.notice = "Review changed. Preview again."
+			return nil
+		}
+		return m.startEdits(*m.editChoice)
+	}
 	switch k {
 	case "answer":
 		a["decisionId"] = i.Attention.Decision
 		a["instructions"] = t
+	case "review-edits":
+		return m.previewEdits(i, t)
 	case "follow-up":
+		if canSuggest(i) {
+			return m.previewEdits(i, t)
+		}
+		if reviewTask(i) && requestsEdits(t) {
+			return m.previewEdits(i, t)
+		}
 		if wantsPR(t) {
 			return m.action("deliver")
 		}
@@ -500,14 +562,14 @@ func (m *model) submit() tea.Cmd {
 			if mergeRequest(t) {
 				return m.action("merge")
 			}
+			if requestsEdits(t) {
+				return m.previewEdits(i, t)
+			}
 			if !canSuggest(i) || utf8.RuneCountInString(t) > 4000 {
 				m.notice = "Check the review and 4,000 character limit"
 				return nil
 			}
-			a["projectId"] = i.Target.ProjectID
-			a["url"] = i.PR.URL
-			a["headSha"] = i.PR.Head
-			a["instructions"] = t
+			a = projectQuestion(i, t)
 		} else if t != "yes" {
 			m.notice = "Type yes to confirm"
 			return nil
@@ -562,9 +624,45 @@ func typed(t string, k tea.KeyMsg) string {
 	}
 	return t
 }
+
+// Every path into the Inbox (cursor, search, archive or a host update)
+// follows the same selection. Don't read rows the cursor just passes over.
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := m.update(msg)
+	if next.section != "inbox" {
+		return next, cmd
+	}
+	i, ok := next.current()
+	if next.pending != nil && (!ok || next.pending.target != i.Target) {
+		next.pending.cancel()
+		next.pending = nil
+	}
+	changed := m.selected != next.selected
+	if changed {
+		next.scroll, next.detailError = 0, ""
+	}
+	if !ok || next.detail.Issue.Target == i.Target {
+		return next, cmd
+	}
+	next.detail = detail{}
+	if next.offline || next.refreshing || next.pending != nil || cmd != nil {
+		return next, cmd
+	}
+	if changed {
+		cmd = next.loadAfter(75 * time.Millisecond)
+	} else if _, refreshed := msg.(refresh); refreshed || m.section != next.section && next.detailError == "" {
+		cmd = next.load()
+	}
+	return next, cmd
+}
+
+func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	var cmd tea.Cmd
 	switch v := msg.(type) {
+	case beginDetails:
+		if m.section == "inbox" || m.section == "issue" {
+			cmd = m.load()
+		}
 	case reported:
 		m.busy = false
 		if v.err != nil {
@@ -599,6 +697,20 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if !m.offline {
 			m.s = v.s
+			if m.queuedRef != "" && m.section == "inbox" {
+				// A snapshot can race the receipt. Remove the queued
+				// confirmation only once we see the new revision.
+				for _, i := range m.s.Issues {
+					if i.Target.Ref() != m.queuedRef || i.Target == m.bound.Target {
+						continue
+					}
+					if m.queuedRef != m.selected {
+						m.selected, m.query, m.attention = m.queuedRef, "", false
+					}
+					m.notice, m.queuedRef = "", ""
+					break
+				}
+			}
 			if wasOffline && !m.busy {
 				m.notice = ""
 				if m.section == "compose" && m.editing != "run" {
@@ -614,6 +726,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.notice = "Selection resolved · choose new work"
 			}
 			m.selectFirst()
+		}
+		if m.editChoice != nil && !m.busy {
+			i, ok := m.current()
+			if m.offline || !ok || !m.validEdit(i) {
+				m.editChoice = nil
+				m.notice = "Preview canceled. Review the current PR."
+			}
 		}
 		if m.editor.confirm != nil && !m.busy && !m.canConfirm() {
 			m.editor = reviewEditor{}
@@ -633,21 +752,37 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case loaded:
-		if v.ref != m.selected {
+		// A → B → A can leave two replies for the same version of A.
+		if v.request != m.pending {
+			return m, nil
+		}
+		prefill := m.editPrefill != nil && m.editPrefill == v.request
+		if prefill {
+			m.busy, m.editPrefill = false, nil
+			m.notice = "Review changed. Select the current PR."
+		}
+		m.pending = nil
+		i, ok := m.current()
+		if !ok || i.Target != v.request.target {
 			return m, nil
 		}
 		if v.err != nil {
-			m.notice = v.err.Error()
-		} else {
-			if i, ok := m.current(); !ok || i.Target != v.d.Issue.Target {
-				return m, nil
+			if m.review || m.section == "attempts" {
+				m.notice = v.err.Error()
+			} else {
+				m.detailError = "Couldn’t load details. Ctrl-R to retry."
 			}
-			if m.review {
-				if v.d.Review != m.detail.Review {
-					m.scroll = 0
-				}
+		} else if i.Target != v.d.Issue.Target {
+			m.detailError = "Task changed. Refreshing details…"
+			m.refreshNow()
+		} else {
+			if m.review && v.d.Review != m.detail.Review {
+				m.scroll = 0
 			}
 			m.detail = v.d
+			if prefill && !m.offline && m.bound.Target == i.Target && canEditReview(i) {
+				cmd = m.beginReviewEdits(i)
+			}
 		}
 	case replay:
 		if v.trace != val(m.trace(), "traceId") {
@@ -677,6 +812,22 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.diff = v.data
 		m.section = "diff"
 		m.scroll = 0
+	case editPreview:
+		m.busy = false
+		if v.err != nil {
+			m.notice = v.err.Error()
+			return m, nil
+		}
+		i, ok := m.current()
+		if m.offline || !ok || m.editing != "review-edits" || i.Target != m.bound.Target || !matchesEdit(v.choice, i, strings.TrimSpace(m.draft)) {
+			m.notice = "Review changed. Preview again."
+			return m, nil
+		}
+		if v.start {
+			cmd = m.startEdits(v.choice)
+			return m, cmd
+		}
+		m.showEditChoice(v.choice)
 	case deliveryPreview:
 		m.busy = false
 		if v.err != nil {
@@ -718,6 +869,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.notice = "Check PR before starting"
 		}
 	case sent:
+		m.editChoice = nil
 		if m.editing == "run" {
 			m.taskChoices = nil
 		}
@@ -744,6 +896,19 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.notice = val(v.r, "state") + " · " + val(v.r, "summary")
+		if rows, ok := v.r["results"].([]any); ok && len(rows) == 1 && v.r["state"] == "applied" {
+			row, _ := rows[0].(obj)
+			existing := row["outcome"] == "existing" && m.editing == "review-edits"
+			if row["projectId"] == "tasks" && (row["outcome"] == "queued" || existing) && val(row, "issueId") != "" {
+				ref := "tasks/" + val(row, "issueId")
+				if m.editing == "review-edits" || m.editing == "run" || ref == m.bound.Target.Ref() {
+					m.queuedRef = ref
+				}
+				if m.editing == "review-edits" && !existing {
+					m.notice = "Local edits queued · " + val(row, "issueId")
+				}
+			}
+		}
 		if m.s.Demo {
 			for n, i := range m.s.Issues {
 				if i.Target.Ref() == m.selected {
@@ -786,6 +951,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.busy {
 			return m, nil
 		}
+		m.queuedRef = ""
 		if m.review && m.section == "issue" {
 			cmd = m.reviewKey(v)
 			return m, cmd
@@ -826,6 +992,37 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if m.section == "compose" {
+			if v.Paste && m.inline() {
+				m.edit(v)
+				return m, nil
+			}
+			if m.editChoice != nil {
+				if v.Paste {
+					return m, nil
+				}
+				switch key {
+				case "enter":
+					cmd = m.submit()
+				case "esc":
+					m.editChoice, m.notice, m.scroll = nil, "", 0
+				case "a":
+					if i, ok := m.current(); ok && m.validEdit(i) && supports(i, "follow-up") && !m.offline {
+						ask := obj{"kind": "follow-up", "target": i.Target, "instructions": strings.TrimSpace(m.draft)}
+						if canSuggest(i) {
+							if utf8.RuneCountInString(m.draft) > 4000 {
+								m.notice = "Shorten your question to 4,000 characters."
+								return m, nil
+							}
+							ask = projectQuestion(i, strings.TrimSpace(m.draft))
+							m.feedback = true
+						}
+						m.editing, m.editChoice = val(ask, "kind"), nil
+						m.busy, m.notice = true, "Asking for a read-only reply…"
+						cmd = sendReview(ask)
+					}
+				}
+				return m, cmd
+			}
 			if m.editing == "run" && len(m.taskChoices) > 0 {
 				switch key {
 				case "enter":
@@ -885,7 +1082,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if key == "esc" || key == "left" {
-			m.scroll = 0
+			if m.section != "issue" {
+				m.scroll = 0
+			}
 			switch m.section {
 			case "palette":
 				if m.moreOptions {
@@ -940,6 +1139,26 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, cmd
 			}
 		}
+		if key == "e" && !v.Paste && !m.review && (m.section == "issue" || m.section == "inbox") {
+			i, ok := m.current()
+			if linked, label := m.editShortcut(i); ok && label != "" {
+				cmd = m.focusLinkedCard(linked)
+				return m, cmd
+			}
+			if ok && reviewTask(i) && !canEditReview(i) {
+				m.notice = editUnavailable(i)
+				return m, nil
+			}
+			if ok && hasLocalEdits(i) {
+				m.returnTo = m.section
+				kind := "review-edits"
+				if i.Task == nil {
+					kind = "follow-up"
+				}
+				cmd = m.action(kind)
+				return m, cmd
+			}
+		}
 		if !m.review && (m.section == "issue" || m.section == "inbox" || m.section == "diff") && (key == "d" || key == "v") {
 			m.returnTo = m.section
 			kind := "deliver"
@@ -960,7 +1179,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, returnWith
 			}
 			if key == "f" {
-				returnWith := m.action("follow-up")
+				kind := "follow-up"
+				if i, ok := m.current(); ok && canSuggest(i) && (i.Attention == nil || i.Attention.Kind != "verified") {
+					kind = "suggest"
+				}
+				returnWith := m.action(kind)
 				return m, returnWith
 			}
 			i, ok := m.current()
@@ -1013,16 +1236,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if step != 0 {
 				idx = max(0, min(len(rows)-1, idx+step))
 				m.selected = rows[idx].Target.Ref()
-				m.detail = detail{}
 			}
 			if enter && idx >= 0 {
 				if m.offline {
 					m.refreshNow()
 					break
 				}
-				m.section = "issue"
-				m.scroll = 0
-				cmd = m.load()
+				cmd = m.focusIssue()
 			}
 		case "diff":
 			m.scroll = max(0, m.scroll+step)
@@ -1111,50 +1331,75 @@ func clipped(t string, w int) string { return ansi.Truncate(t, max(1, w), "…")
 func wrap(t string, w int) []string {
 	return strings.Split(ansi.Wrap(safe(t), max(1, w), ""), "\n")
 }
+func windowStart(length, pos, h int) int { return max(0, min(pos-h/2, length-h)) }
 func window(l []string, pos, h int) []string {
-	start := max(0, min(pos-h/2, len(l)-h))
+	start := windowStart(len(l), pos, h)
 	return l[start:min(len(l), start+h)]
 }
-func (m model) list(w, h int) []string {
+func columns(left, right []string, width int) []string {
+	lines := make([]string, max(len(left), len(right)))
+	for n := range lines {
+		a, b := "", ""
+		if n < len(left) {
+			a = clipped(left[n], width)
+		}
+		if n < len(right) {
+			b = right[n]
+		}
+		lines[n] = a + strings.Repeat(" ", max(0, width-ansi.StringWidth(a))) + dim.Render(" │ ") + b
+	}
+	return lines
+}
+
+func (m model) list(w, h int, compact bool) []string {
 	var out []string
 	selected := 0
 	rows := m.rows()
 	last := ""
+	var headers []int
 	counts := map[string]int{}
 	for _, i := range rows {
 		counts[group(i)]++
 	}
 	for _, i := range rows {
 		if name := group(i); name != last {
-			if last != "" {
+			if last != "" && !compact {
 				out = append(out, "")
+			}
+			if compact {
+				headers = append(headers, len(out))
 			}
 			out = append(out, accent.Render(fmt.Sprintf("%s · %d", name, counts[name])))
 			last = name
 		}
 		title := inboxTitle(i.Title)
 		id := flat(refLabel(m.s, i))
-		if i.PR != nil && strings.Contains(title, inboxTitle(i.PR.URL)) {
+		if subject := reviewSubject(i); subject != "" {
+			title = subject
+			if compact {
+				if _, number, ok := strings.Cut(id, " #"); ok {
+					title = "#" + number + "  " + title
+				}
+			}
+		} else if i.PR != nil && strings.Contains(title, inboxTitle(i.PR.URL)) {
 			id = flat(i.Target.IssueID)
 		}
 		state := flat(humanState(i))
 		info := state + " · " + id
-		active := i.Target.Ref() == m.selected
-		if active {
+		if i.PR != nil && id != i.Target.IssueID {
+			info = id + " · " + state
+		}
+		if i.Target.Ref() == m.selected {
 			selected = len(out)
-			out = append(out, highlight.Render("› "+clipped(title, w-2)), "  "+clipped(info, w-2))
-			if !m.splitView() && i.Attention != nil && i.Attention.Summary != "" {
-				lines := markdownLines(i.Attention.Summary, w-3)
-				length := min(len(lines), max(1, min(3, h/4)))
-				for j, line := range lines[:length] {
-					if j == length-1 && length < len(lines) {
-						line = clipped(line, w-5) + "…"
-					}
-					out = append(out, "  "+dim.Render(line))
-				}
+			out = append(out, highlight.Render("› "+clipped(title, w-2)))
+			if !compact {
+				out = append(out, "  "+clipped(info, w-2))
 			}
 		} else {
-			out = append(out, "  "+clipped(title, w-2), dim.Render("  "+clipped(info, w-2)))
+			out = append(out, "  "+clipped(title, w-2))
+			if !compact {
+				out = append(out, dim.Render("  "+clipped(info, w-2)))
+			}
 		}
 	}
 	if len(rows) == 0 {
@@ -1171,15 +1416,22 @@ func (m model) list(w, h int) []string {
 			out = append(out, "  h    Show archive")
 		}
 	}
-	if len(m.s.Notices) > 0 {
+	if !compact && len(m.s.Notices) > 0 {
 		out = append(out, "", accent.Render("Host notices"))
 		for _, n := range m.s.Notices {
 			out = append(out, wrap("! "+noticeText(m.s, n), w)...)
 		}
 	}
-	return window(out, selected, h)
+	visible := window(out, selected, h)
+	// Leave a group header with its first row. Use a spare line for the preview.
+	if compact && len(visible) > 1 && len(visible) < len(out) {
+		if slices.Contains(headers, windowStart(len(out), selected, h)+len(visible)-1) {
+			visible = visible[:len(visible)-1]
+		}
+	}
+	return visible
 }
-func (m model) startReconcile(id string) (tea.Model, tea.Cmd) {
+func (m model) startReconcile(id string) (model, tea.Cmd) {
 	if id == "" && len(reconcileChoices(m.s)) > 1 {
 		m.returnTo = m.section
 		m.section = "palette"
@@ -1206,7 +1458,7 @@ func (m model) pane(w, h int) []string {
 	idx := -1
 	i, ok := m.current()
 	if m.inline() && m.editing == "run" {
-		return m.list(w, h)
+		return m.list(w, h, false)
 	}
 	if m.reading() || (ok && m.section == "inbox") {
 		return m.readingPage(i, w, h).view()
@@ -1320,31 +1572,17 @@ func (m model) pane(w, h int) []string {
 func (m model) canRun() bool {
 	return !m.s.Demo && !m.review && cli != nil && slices.Contains(cli.Meta.Commands, "run")
 }
-func (m model) View() string {
-	w, h := max(m.w, 8), max(m.h, 5)
-	if m.review && m.section == "issue" {
-		return m.reviewView(w, h)
-	}
+
+type screenLayout struct {
+	title         string
+	body          int
+	field, status []string
+	hints         string
+}
+
+func (m model) layout(w, h int) screenLayout {
 	body := h - 4
-	count := 0
-	for _, i := range m.s.Issues {
-		if i.Attention != nil {
-			count++
-		}
-	}
-	active := 0
-	for _, i := range m.s.Issues {
-		if group(i) == "Working" {
-			active++
-		}
-	}
-	title := fmt.Sprintf("Inbox · %d need you · %d working", count, active)
-	if len(m.s.Notices) > 0 {
-		title += fmt.Sprintf(" · ! %d", len(m.s.Notices))
-	}
-	if ansi.StringWidth(title) > w {
-		title = fmt.Sprintf("Inbox · %d waiting", count)
-	}
+	title := inboxHeading(m.s, w)
 	if m.inline() {
 		title = m.inputTitle()
 		if m.editing != "run" {
@@ -1388,7 +1626,10 @@ func (m model) View() string {
 	}
 	status := m.notice
 	if status == "" {
-		status = strings.ToUpper(m.section) + "  ·  " + fmt.Sprint(len(m.s.Projects)) + " projects"
+		status = fmt.Sprintf("%s  ·  %d project", strings.ToUpper(m.section), len(m.s.Projects))
+		if len(m.s.Projects) != 1 {
+			status += "s"
+		}
 		if m.section == "inbox" && m.query != "" {
 			status += "/ " + m.query
 		}
@@ -1396,12 +1637,12 @@ func (m model) View() string {
 	if m.filter {
 		status = "Search / " + m.query + "▏"
 	}
-	hints := "↑↓ move  ↵ open  ? actions  q quit"
+	hints := "↑↓ select  ? actions  q quit"
 	if m.hasReports() {
-		hints = "↵ open  b brief  ? actions  q quit"
+		hints = "↑↓ select  b brief  ? actions  q quit"
 	}
-	if i, ok := m.current(); ok && m.section == "inbox" && !m.filter && supports(i, "answer") {
-		hints = "a answer  ↵ open  ↑↓ move  ? actions  b brief  q quit"
+	if m.section == "inbox" && w < 55 {
+		hints = "↑↓ select  ↵ focus  ? actions  q quit"
 	}
 	if m.section == "inbox" && len(m.rows()) == 0 {
 		hints = "? options  q quit"
@@ -1446,7 +1687,7 @@ func (m model) View() string {
 			status = m.notice
 		}
 	}
-	if i, ok := m.current(); ok && (m.section == "issue" || m.section == "diff") && i.Attention != nil && i.Attention.Kind == "verified" {
+	if i, ok := m.current(); ok && (m.section == "issue" || m.section == "diff") && hasLocalDiff(i) {
 		hints = "v diff  f follow up  Esc back"
 		if slices.Contains(i.Actions, "deliver") {
 			hints = "v diff  d make PR  f follow  Esc back"
@@ -1454,6 +1695,18 @@ func (m model) View() string {
 	}
 	if m.section == "compose" {
 		hints = "↵ send  ↑↓ scroll  Esc cancel"
+		if m.editChoice != nil {
+			hints = "↵ start edits  Esc edit  a ask only"
+			if w >= 47 {
+				hints += "  ↑↓ scroll"
+			}
+		} else if m.startsEdits(m.bound) {
+			hints = "↵ start local edits  Esc cancel"
+		} else if m.offeringEdits(m.bound) {
+			hints = "↵ preview edits  Esc cancel"
+		} else if m.editing == "follow-up" && reviewTask(m.bound) {
+			hints = "↵ ask (read-only)  Esc cancel"
+		}
 		if m.inline() && m.notice == "" {
 			status = "Ctrl-J new line  ·  ←→ edit"
 		}
@@ -1472,6 +1725,9 @@ func (m model) View() string {
 	}
 	if m.section == "palette" {
 		hints = "↵ choose  Esc cancel"
+	}
+	if m.editChoice != nil {
+		title = "Local edits · " + refLabel(m.s, m.bound)
 	}
 	if m.review {
 		title = "REVIEW  ·  " + map[string]string{"attempts": "Reviewer runs", "events": "Run history", "tool": "Event details"}[m.section]
@@ -1527,6 +1783,10 @@ func (m model) View() string {
 		field = []string{highlight.Render("Tab › ") + dim.Render(placeholder)}
 		if m.section == "inbox" && !m.archive && m.query == "" && m.notice == "" && !m.refreshing {
 			status = "/ search  h archive  ! needs you"
+			if w < 55 && len(m.rows()) > 0 {
+				status = "Tab New task  / search  h archive"
+				field = nil
+			}
 		}
 	}
 	if len(field) > 0 && h > 6 {
@@ -1542,6 +1802,16 @@ func (m model) View() string {
 			body -= len(statusLines) - 1
 		}
 	}
+	return screenLayout{title, body, field, statusLines, hints}
+}
+
+func (m model) View() string {
+	w, h := max(m.w, 8), max(m.h, 5)
+	if m.review && m.section == "issue" {
+		return m.reviewView(w, h)
+	}
+	layout := m.layout(w, h)
+	body, hints := layout.body, layout.hints
 	var lines []string
 	if m.section == "report" {
 		all, refs := m.reportLines(w)
@@ -1557,29 +1827,23 @@ func (m model) View() string {
 		lines = window(all, max(0, pos), body)
 	} else if m.splitView() {
 		left := min(w*2/5, 52)
-		list, pane := m.list(left, body), m.pane(w-left-3, body)
-		for n := 0; n < body; n++ {
-			a, b := "", ""
-			if n < len(list) {
-				a = clipped(list[n], left)
-			}
-			if n < len(pane) {
-				b = pane[n]
-			}
-			lines = append(lines, a+strings.Repeat(" ", max(0, left-ansi.StringWidth(a)))+dim.Render(" │ ")+b)
-		}
+		lines = columns(m.list(left, body, false), m.pane(w-left-3, body), left)
 	} else if m.section == "inbox" {
-		lines = m.list(w, body)
+		if list := m.abovePreview(w, body); len(list) > 0 {
+			lines = append(list, m.pane(w, body-len(list))...)
+		} else {
+			lines = m.list(w, body, false)
+		}
 	} else {
 		lines = m.pane(w, body)
 	}
 	for len(lines) < body {
 		lines = append(lines, "")
 	}
-	out := []string{accent.Render(title), strings.Repeat("─", w)}
+	out := []string{accent.Render(layout.title), strings.Repeat("─", w)}
 	out = append(out, lines[:body]...)
-	out = append(out, field...)
-	for _, line := range statusLines {
+	out = append(out, layout.field...)
+	for _, line := range layout.status {
 		out = append(out, highlight.Render(line))
 	}
 	out = append(out, dim.Render(hints))
