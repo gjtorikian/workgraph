@@ -52,6 +52,10 @@ workg run "Fix the flaky test in demo"
 workg run --preview "Compare demo and demo-js"
 ```
 
+For a GitHub issue, type `fix https://github.com/example/demo/issues/931` in **New task**, or use `workg run --cwd . "fix https://github.com/example/demo/issues/931"`. When you start the task, the host reads the title, body and comments with `gh` and passes them to the planner alongside your request. **New project issue** and `workg add` work the same way. Preview skips the lookup. If GitHub can’t supply the issue, Workgraph reports the error before creating the task.
+
+You can include up to five distinct issue URLs in a task. Workgraph marks any text it cuts to fit the shared 40,000-character limit. Use **Import** when you want the project to recognize the same source on a later import.
+
 For a question about a PR, try typing this in **New task**.
 
 > Why is https://github.com/example/platform/pull/17 failing?
