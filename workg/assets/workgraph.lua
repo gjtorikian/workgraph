@@ -100,7 +100,7 @@ local function forHost(binary, profile, host, rehearsal)
   end
   local function review_reply(data, v, text, explicit)
     local request=text:match("^%s*(.-)%s*$")
-    local result=cli({"rex","edit-preview"},{hostId=host,target=v.target,instructions=request,explicit=explicit})
+    local result=cli({"rex","edit-preview"},{hostId=host,target=v.target,instructions=request,explicit=explicit,reviewPush=true})
     local a,pr=result.action,v.pullRequest
     if result.askOnly and not explicit then
       if v.canSuggest then
@@ -118,6 +118,11 @@ local function forHost(binary, profile, host, rehearsal)
     end
     local title="Local edits · "..(v.label or v.ref).." · "..pr.headSha:sub(1,8)
     local function start(preview)
+      if a.pushReviewedHead then
+        if explicit or a.pushReviewedHead~=pr.headSha or not enabled(data.capabilities,"review-edit-push")
+            or not enabled(data.commands,a.kind) then return skip("Review changed. Preview again.") end
+        return cli({"submit"},{hostId=host,commandId=data.commandId,action=a})
+      end
       if not explicit and result.startLocal==true and enabled(data.commands,a.kind) then
         return cli({"submit"},{hostId=host,commandId=data.commandId,action=a})
       end
@@ -314,6 +319,7 @@ local function forHost(binary, profile, host, rehearsal)
         end
       end
       local active=not rehearsal and data.session and data.session~="" and ctx.session_id==data.session
+      local reply_hint=enabled(data.capabilities,"review-edit-push") and '“Make the edits” pushes after checks and review' or "Edit requests start local work"
       local plan=active and enabled(v.actions,"approve-plan") and v.attention and v.attention.planId and report.plan
       if plan then
         table.insert(runs,{id="approve-plan",title="Approve plan…",subtitle=plan})
@@ -323,7 +329,7 @@ local function forHost(binary, profile, host, rehearsal)
         table.insert(runs,{id="push",title="Push verified change…",subtitle=v.pullRequest.url})
       end
       if not rehearsal and enabled(v.actions,"review-again") and v.canSuggest then
-        table.insert(runs,{id="review-again",title="Ask or request edits…",subtitle="Edit requests start local work"})
+        table.insert(runs,{id="review-again",title="Ask or request edits…",subtitle=reply_hint})
       end
       if not rehearsal and (enabled(v.actions,"review") or enabled(v.actions,"review-again")) and not v.canSuggest then
         table.insert(runs,{id="review",title="Review latest commit…"})
@@ -334,7 +340,7 @@ local function forHost(binary, profile, host, rehearsal)
       end
       if not rehearsal and enabled(v.actions,"follow-up") then
         local title=v.reviewTask and (editable and "Ask or request edits…" or "Ask about this review…") or (v.canSuggest or enabled(v.actions,"review")) and "Start local edits…" or "Follow up…"
-        table.insert(runs,{id="follow-up",title=title,subtitle=editable and "Edit requests start local work" or nil})
+        table.insert(runs,{id="follow-up",title=title,subtitle=editable and reply_hint or nil})
       end
       if enabled(v.actions,"deliver") and not rehearsal then table.insert(runs,{id="deliver",title="Make a PR…",subtitle=v.ref}) end
       local can_answer=enabled(v.actions,"answer")

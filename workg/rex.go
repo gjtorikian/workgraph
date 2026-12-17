@@ -19,7 +19,7 @@ import (
 //go:embed assets/workgraph.lua
 var lua string
 
-const pin = "ab948b4c362d0cb4a1772c723a0a2b25295ab11898b59d1d8339ab4970c62357"
+const pin = "3fc777669d44dd69c42adeb05b566c4a987225c9a02e884742e4a985d7501960"
 const begin = "-- >>> workg managed >>>"
 const end = "-- <<< workg managed <<<"
 
@@ -549,6 +549,7 @@ func rexCommands(root *cobra.Command) {
 					ProjectID    string
 					Instructions string
 					Explicit     bool
+					ReviewPush   bool
 				}
 				if json.NewDecoder(os.Stdin).Decode(&req) != nil || req.Host != cli.Meta.HostID {
 					return fail(4, "Host or input changed")
@@ -586,7 +587,11 @@ func rexCommands(root *cobra.Command) {
 					if err != nil {
 						return err
 					}
-					return emit(obj{"hostId": cli.Meta.HostID, "action": c.Action, "location": c.Location, "headSha": i.PR.Head, "url": i.PR.URL, "startLocal": !req.Explicit && localEditRequest(request)})
+					push := req.ReviewPush && !req.Explicit && canPushEdits() && reviewPushRequest(request)
+					if push {
+						c.Action["pushReviewedHead"] = i.PR.Head
+					}
+					return emit(obj{"hostId": cli.Meta.HostID, "action": c.Action, "location": c.Location, "headSha": i.PR.Head, "url": i.PR.URL, "startLocal": !push && !req.Explicit && localEditRequest(request)})
 				}
 				if name == "details" {
 					var d detail
