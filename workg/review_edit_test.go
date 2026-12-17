@@ -65,8 +65,20 @@ func editableInbox(t *testing.T, last string) (*model, *atomic.Int32, *atomic.In
 			a, _ := req["action"].(obj)
 			switch a["kind"] {
 			case "review-edits":
-				if a["workspaceVersion"] != "pinned" || a["headSha"] != head || a["url"] != url || a["instructions"] != "fix that e2e test" && a["instructions"] != "Handle all the MEDIUM/LOW work" {
+				if a["workspaceVersion"] != "pinned" || a["headSha"] != head || a["url"] != url {
 					t.Errorf("unbound edit %v", req)
+				}
+				switch a["instructions"] {
+				case "ok make the edits", "can you push the suggested changes":
+					if a["pushReviewedHead"] != head {
+						t.Errorf("missing push target %v", a)
+					}
+				case "fix that e2e test", "Handle all the MEDIUM/LOW work", "make the edits locally":
+					if a["pushReviewedHead"] != nil {
+						t.Errorf("unexpected push target %v", a)
+					}
+				default:
+					t.Errorf("unexpected instructions %v", a)
 				}
 			case "follow-up":
 				if len(a) != 3 || a["instructions"] == "" {
@@ -82,6 +94,60 @@ func editableInbox(t *testing.T, last string) (*model, *atomic.Int32, *atomic.In
 		}
 	})))
 	return m, &previews, &sends
+}
+
+func TestPushFromReviewReply(t *testing.T) {
+	for _, request := range []string{"ok make the edits", "can you push the suggested changes", "make the edits locally"} {
+		t.Run(request, func(t *testing.T) {
+			m, previews, sends := editableInbox(t, "")
+			cli.Meta.Capabilities = []string{"review-edit-push"}
+			press(m, "enter")
+			press(m, "tab")
+			press(m, request)
+			hint := "Edit and push"
+			if strings.HasSuffix(request, "locally") {
+				hint = "Start local edits"
+			}
+			if !strings.Contains(m.View(), hint) {
+				t.Fatal(m.View())
+			}
+			cmd := press(m, "enter")
+			if cmd == nil {
+				t.Fatal(m.View())
+			}
+			send := updateInbox(m, cmd())
+			if send == nil || !m.busy || previews.Load() != 1 || sends.Load() != 0 {
+				t.Fatal(m.View())
+			}
+			updateInbox(m, send())
+			if sends.Load() != 1 || m.queuedRef != "tasks/t-new" {
+				t.Fatal(m.View())
+			}
+		})
+	}
+	for _, request := range []string{"OK, make those changes!", "apply the suggested fixes", "please address those findings and push", "fix and push"} {
+		if !reviewPushRequest(request) {
+			t.Errorf("missed %q", request)
+		}
+	}
+	for _, request := range []string{"don't make the edits", "make the edits but do not push", "apply the changes locally", "Should we push the changes?", "fix push notifications", "make the edits and merge", "fix the typo", "push to main", "make the edits?"} {
+		if reviewPushRequest(request) {
+			t.Errorf("unexpected push for %q", request)
+		}
+	}
+}
+
+func TestLocalPreviewNeverGrantsPushFromSavedText(t *testing.T) {
+	m, _, sends := editableInbox(t, "ok make the edits")
+	cli.Meta.Capabilities = []string{"review-edit-push"}
+	updateInbox(m, press(m, "e")())
+	if m.editChoice == nil || m.editChoice.Action["pushReviewedHead"] != nil || sends.Load() != 0 {
+		t.Fatal(m.View())
+	}
+	m.editChoice.Action["pushReviewedHead"] = m.bound.PR.Head
+	if press(m, "enter") != nil || m.busy {
+		t.Fatal("accepted a push from a local preview")
+	}
 }
 
 func TestLocalEditsFromSavedReview(t *testing.T) {

@@ -102,7 +102,7 @@ func TestInboxContextAtPhoneWidth(t *testing.T) {
 	}
 }
 
-func TestInboxSeparatesReviewResultsFromQueuedEdits(t *testing.T) {
+func TestInboxShowsQueuedEditInPlaceOfOriginalReview(t *testing.T) {
 	m := reviewInbox(t)
 	result, review := m.s.Issues[0], m.s.Issues[1]
 	review.Attention, review.Status, review.State, review.Task.State = nil, "in_progress", "working", "working"
@@ -120,14 +120,17 @@ func TestInboxSeparatesReviewResultsFromQueuedEdits(t *testing.T) {
 	for _, i := range m.rows() {
 		got = append(got, group(i))
 	}
-	if !slices.Equal(got, []string{"Needs you", "Ready", "Reviewing", "Working", "Queued"}) {
+	if !slices.Equal(got, []string{"Needs you", "Reviewing", "Working", "Queued"}) {
 		t.Fatal(got)
 	}
-	if title := inboxHeading(m.s, 120); title != "Inbox · 1 need you · 1 ready · 1 reviewing · 1 working · 1 queued" {
+	if title := m.inboxHeading(120); title != "Inbox · 1 need you · 1 reviewing · 1 working · 1 queued" {
 		t.Fatal(title)
 	}
 	text := inbox(m.s)
-	for _, fragment := range []string{"Needs you\n", "Ready\n", "Reviewing\n", "Working\n", "Queued\n", "review ready", "queued #1"} {
+	if strings.Contains(text, result.Target.Ref()) || strings.Contains(text, "review ready") {
+		t.Fatal(text)
+	}
+	for _, fragment := range []string{"Needs you\n", "Reviewing\n", "Working\n", "Queued\n", "queued #1"} {
 		if !strings.Contains(text, fragment) {
 			t.Errorf("missing %q in %s", fragment, text)
 		}
@@ -141,17 +144,81 @@ func TestInboxSeparatesReviewResultsFromQueuedEdits(t *testing.T) {
 	}
 	m.attention = false
 	m.s.Issues = []client.Issue{result, working, edit}
-	if title := inboxHeading(m.s, 38); !strings.Contains(title, "1 ready · 1 working · 1 queued") || strings.Contains(title, "need you") {
+	m.selectFirst()
+	if title := m.inboxHeading(38); title != "Inbox · 1 working · 1 queued" || m.selected != edit.Target.Ref() {
 		t.Fatal(title)
 	}
 	for _, w := range []int{38, 110, 170} {
 		m.w, m.h = w, 30
 		screen := ansi.Strip(m.View())
-		if strings.Contains(screen, "Needs you") || !strings.Contains(screen, "Ready · 1") || !strings.Contains(screen, "Queued · 1") {
+		if strings.Contains(screen, "Needs you") || strings.Contains(screen, "Ready · 1") || !strings.Contains(screen, "Queued · 1") {
 			t.Fatal(screen)
 		}
 	}
 	fits(t, *m)
+}
+
+func TestInboxReviewReturnsWhenEditingFinishes(t *testing.T) {
+	m := reviewInbox(t)
+	review := m.s.Issues[0]
+	edit := client.Issue{
+		Target: client.Target{ProjectID: "tasks", IssueID: "t-edit"},
+		Title:  "Edit " + review.PR.URL, State: "working", Status: "in_progress",
+		Task: &client.Task{Mode: "workflow", State: "working",
+			EditSource: &client.EditSource{IssueID: review.Target.IssueID, Head: review.PR.Head}},
+	}
+	m.s.Issues = append(m.s.Issues, edit)
+	updateInbox(m, refresh{s: m.s})
+	if rows := m.rows(); len(rows) != 2 || m.selected != edit.Target.Ref() || rows[0].Target != m.s.Issues[1].Target {
+		t.Fatal(m.View())
+	}
+	press(m, "e")
+	if m.selected != review.Target.Ref() || m.section != "issue" {
+		t.Fatal(m.View())
+	}
+	press(m, "esc")
+	if m.selected != edit.Target.Ref() {
+		t.Fatal(m.View())
+	}
+	if m.pending != nil {
+		m.pending.cancel()
+	}
+	m.query = review.Target.Ref()
+	if rows := m.rows(); len(rows) != 1 || rows[0].Target != review.Target {
+		t.Fatal(rows)
+	}
+	m.query, m.archive = "", true
+	if len(m.rows()) != 3 {
+		t.Fatal("missing review in full list")
+	}
+	m.archive = false
+	review.PR.Changed = true
+	if len(m.rows()) != 3 || group(review) != "Needs you" {
+		t.Fatal("new commits hidden")
+	}
+	review.PR.Changed = false
+	edit.Task.EditSource.Head = "another-commit"
+	if len(m.rows()) != 3 {
+		t.Fatal("grouped different commits")
+	}
+	edit.Task.EditSource.Head = review.PR.Head
+	edit.Task.State = "decision"
+	m.s.Issues[2].Attention = &client.Attention{Kind: "decision"}
+	if rows := m.rows(); len(rows) != 2 || rows[0].Target != edit.Target || group(rows[0]) != "Needs you" {
+		t.Fatal(rows)
+	}
+	edit.Task.State = "verified"
+	m.s.Issues[2].Attention = &client.Attention{Kind: "verified"}
+	m.s.Issues[2].Status, m.s.Issues[2].State = "open", "ready"
+	if title := m.inboxHeading(80); title != "Inbox · 3 ready" || len(m.rows()) != 3 || !strings.Contains(inbox(m.s), review.Target.Ref()) {
+		t.Fatal(title)
+	}
+	edit.Task.State = "delivered"
+	edit.Attention = &client.Attention{Kind: "delivered"}
+	edit.PR = &client.PR{URL: review.PR.URL, Head: "new-commit", State: "OPEN"}
+	if humanState(edit) != "pushed" || !hasLocalDiff(edit) || strings.Contains((detail{Issue: edit}).text(), "workg push ") {
+		t.Fatal("pushed edit must retain its diff without offering to push again")
+	}
 }
 
 func TestInboxLifecycleGroups(t *testing.T) {

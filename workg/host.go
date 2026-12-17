@@ -279,7 +279,8 @@ func hostStatus() error {
 			stale++
 		}
 	}
-	for _, i := range s.Issues {
+	items := inboxItems(s.Issues, false)
+	for _, i := range items {
 		switch group(i) {
 		case "Needs you":
 			needs++
@@ -308,7 +309,7 @@ func hostStatus() error {
 		"workgraphd · " + mode,
 		fmt.Sprintf("%d projects · %d unavailable", len(s.Projects), stale),
 		fmt.Sprintf("Project coordinators · %d running · %d paused", running, paused),
-		fmt.Sprintf("Inbox · %d items · %d need you · %d ready", len(s.Issues), needs, ready),
+		fmt.Sprintf("Inbox · %d items · %d need you · %d ready", len(items), needs, ready),
 		fmt.Sprintf("%d notices", len(s.Notices)), "Rex · " + rexState, "Slack bot · " + slack,
 	}
 	lines = append(lines, taskCapacityLines(s.Capacity, s.Issues)...)
@@ -319,7 +320,7 @@ func hostStatus() error {
 	return listResult(obj{
 		"hostId": s.HostID, "mode": mode, "projects": len(s.Projects),
 		"running": running, "paused": paused, "unavailable": stale,
-		"items": len(s.Issues), "attention": attention, "needsYou": needs, "ready": ready, "notices": len(s.Notices),
+		"items": len(items), "attention": attention, "needsYou": needs, "ready": ready, "notices": len(s.Notices),
 		"hostNotices": s.Notices, "taskCapacity": s.Capacity,
 		"rex": rexState, "slackLastSeen": cli.Meta.SlackLastSeen, "slackReactions": cli.Meta.SlackReactions, "lines": lines,
 	}, strings.Join(lines, "\n"))

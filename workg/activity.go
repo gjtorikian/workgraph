@@ -41,7 +41,7 @@ func badges(s client.Snapshot, offline bool) records {
 	if offline {
 		priority = append(priority, entry{"offline", "Workgraph", "Waiting for refresh · stale snapshot", "error"})
 	}
-	for _, i := range s.Issues {
+	for _, i := range inboxItems(s.Issues, false) {
 		label, state, key := i.Label(), "", i.Target.Ref()
 		if i.Attention != nil {
 			key += "/" + i.Attention.ID

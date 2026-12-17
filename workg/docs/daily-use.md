@@ -162,7 +162,7 @@ The list in `workg` and the output of `workg inbox` use the same sections. Empty
 
 Read the section to see where the task is now. For example, **Reviewing changes** with **Last run · implementer finished** means the edit is waiting for its verdict. It moves to **Ready** once review and checks pass, or back to **Working** if it needs revisions.
 
-A review and the edits you request from it have separate histories. The review may be **Ready** while its edit is **Working**. Press **e** on the review to see the open edit task for that commit. With multiple edits, **e** cycles through them and back to the review. In Rex, select **Workgraph · Inspect run → View edits**.
+While a one-off edit is queued, working or waiting for an answer, its row represents the original review in the Inbox. Press **e** to cycle through the edits and original findings. Search for the review ID, press **h** or use `workg inbox --all` to see the review separately. Both results appear as soon as editing finishes. New PR commits and decisions on the review always stay visible.
 
 Press **v** on a verified edit to see the reviewed diff. If there is one verified edit for this review and commit in the archive and no open edit, **e** on the review opens that saved task. Press **e** again to return, or **v** on either card to read the diff. Neither shortcut starts work. For a new request, use **Tab** on the review or **? → Local edits** to preview it first.
 
@@ -198,12 +198,16 @@ Open a completed review, press **Tab** and type what you want. Check the hint as
 
 | Your reply | What happens |
 | --- | --- |
+| `ok make the edits` or `can you push the suggested changes` | **Edit and push** applies the findings and updates the existing PR branch after checks and independent review pass. |
+| `make the edits locally` | **Start local edits** keeps the verified result on the host. |
 | `Handle all the MEDIUM/LOW work` | **Start local edits** sends that exact scope and the saved findings to the implementer. |
 | `Fix the failing test` | **Start local edits** starts a local task with checks and independent review. |
 | `How should I handle the MEDIUM findings?` | **Ask (read-only)** asks the reviewer to explain. |
 | `Review again` | Workgraph checks GitHub for the latest commit and starts a private review. |
 
-In the Rex palette, choose **Workgraph · Inspect run → Ask or request edits**. Sending an edit instruction starts work immediately. If no edit is open yet, choose **Start local edits** in the palette or press **e** from the Inbox to preview first. On a one-off review the preview can reuse your last edit request for this commit. Press **Esc** to revise it, **Enter** to start, or **a** to ask the reviewer instead.
+In the Rex palette, choose **Workgraph · Inspect run → Ask or request edits**. To preview local work first, choose **Start local edits** or press **e** on a review with no existing edits. A saved request never grants a push. Press **Esc** to revise it, **Enter** to start, or **a** to ask the reviewer instead.
+
+In a shell, `workg follow REF "ok make the edits"` requests a push to the reviewed PR. Add `--preview` to inspect the action first. If you already have a verified edit, use `workg push tasks/EDIT_ID`. Workgraph checks the repository, branch and PR head again before pushing the verified tree. If the PR has moved, review the latest commit first. Forks and default branches cannot receive these pushes. Approval and merge are separate actions.
 
 A one-off review needs a [named checkout](#name-a-checkout-without-subscribing) containing the reviewed PR commit. The original conversation stays read-only. Workgraph selects a separate task with a copy of that commit. Repeating the same request for the same review and commit returns to the existing open task, including one waiting for input or verified locally. After you archive that task, another request starts fresh. For a project PR, edits use that issue’s worktree and configured checks. Local edit requests leave GitHub alone.
 

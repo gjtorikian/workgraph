@@ -121,6 +121,9 @@ func (m model) readingPage(i client.Issue, w, h int) readingPage {
 		keys = []string{"↵ Send", "Esc cancel", "Ctrl-J new line"}
 		if m.startsEdits(i) {
 			keys[0] = "↵ Start local edits"
+			if canPushEdits() && reviewPushRequest(m.draft) {
+				keys[0] = "↵ Edit and push"
+			}
 		} else if m.offeringEdits(i) {
 			keys[0] = "↵ Preview edits"
 		} else if m.editing == "follow-up" && reviewTask(i) {

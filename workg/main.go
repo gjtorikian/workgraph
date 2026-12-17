@@ -125,7 +125,8 @@ func (d detail) text() string {
 		lines = append(lines, "Inspect  workg diff "+i.Target.Ref())
 		if slices.Contains(i.Actions, "deliver") {
 			lines = append(lines, "Make a PR  workg deliver "+i.Target.Ref())
-		} else if i.PR != nil && i.PR.State == "OPEN" && i.Target.ProjectID != "tasks" {
+		} else if i.PR != nil && i.PR.State == "OPEN" && !i.PR.Changed &&
+			(i.Target.ProjectID != "tasks" || canPushEdits() && editSource(i) != nil && i.Task.State == "verified" && i.Status != "closed") {
 			lines = append(lines, "Update PR  workg push "+i.Target.Ref())
 		}
 	}
@@ -680,7 +681,7 @@ func write(name string, args []string) error {
 				return deliver(i, opt.preview)
 			}
 			if (reviewTask(i) || canSuggest(i)) && requestsEdits(request) {
-				return fixReview(i, []string{request}, localEditRequest(request))
+				return fixReview(i, []string{request}, localEditRequest(request) || canPushEdits() && reviewPushRequest(request))
 			}
 			if canSuggest(i) && asksAboutReview(request) {
 				a = projectQuestion(i, request)

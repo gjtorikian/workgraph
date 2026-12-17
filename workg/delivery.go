@@ -66,7 +66,8 @@ type localDiff struct {
 
 func hasLocalDiff(i client.Issue) bool {
 	return i.Attention != nil && i.Attention.Kind == "verified" ||
-		i.Task != nil && i.Task.Mode == "workflow" && i.Task.State == "verified"
+		i.Task != nil && i.Task.Mode == "workflow" && i.Task.State == "verified" ||
+		editSource(i) != nil && i.Task.State == "delivered" && i.PR != nil
 }
 
 func readLocalDiff(t client.Target) (localDiff, error) {

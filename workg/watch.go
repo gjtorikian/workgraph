@@ -39,15 +39,15 @@ func inbox(s client.Snapshot) string {
 	}
 	l = append(l, fmt.Sprintf("%s   %d projects   %d notices", prefix, len(s.Projects), len(s.Notices)))
 	last := ""
-	for _, i := range groups(s.Issues) {
-		if group(i) == "Archive" && !opt.all {
-			continue
-		}
+	for _, i := range groups(inboxItems(s.Issues, opt.all)) {
 		if group(i) != last {
 			last = group(i)
 			l = append(l, "", last)
 		}
 		l = append(l, fmt.Sprintf("  %s/%s  ·  %s", flat(s.Name(i.Target.ProjectID)), flat(i.Target.IssueID), humanState(i)), "    "+flat(i.Title))
+		if i.PushStatus != "" {
+			l = append(l, "    "+flat(i.PushStatus))
+		}
 		if i.Attention != nil {
 			l = append(l, "    "+flat(taskResult(i, i.Attention.Summary)))
 		}
@@ -251,9 +251,13 @@ type model struct {
 }
 
 func (m model) rows() []client.Issue {
+	if !m.attention && m.query == "" {
+		return groups(inboxItems(m.s.Issues, m.archive))
+	}
+	// Filter first so searching for just the review ID still finds it.
 	var rows []client.Issue
 	for _, i := range m.s.Issues {
-		if m.attention && group(i) != "Needs you" || !m.archive && group(i) == "Archive" {
+		if m.attention && group(i) != "Needs you" {
 			continue
 		}
 		if m.query != "" {
@@ -269,17 +273,31 @@ func (m model) rows() []client.Issue {
 		}
 		rows = append(rows, i)
 	}
-	return groups(rows)
+	return groups(inboxItems(rows, m.archive))
 }
 func (m *model) selectFirst() {
-	if m.section == "inbox" && !m.filter && m.selected != "" && !slices.ContainsFunc(m.rows(), func(i client.Issue) bool { return i.Target.Ref() == m.selected }) {
-		m.selected = ""
-		m.detail = detail{}
+	if m.selected != "" && (m.section != "inbox" || m.filter) {
+		return
 	}
-	if m.selected == "" {
-		if r := m.rows(); len(r) > 0 {
-			m.selected = r[0].Target.Ref()
+	rows := m.rows()
+	if m.selected != "" {
+		if slices.ContainsFunc(rows, func(i client.Issue) bool { return i.Target.Ref() == m.selected }) {
+			return
 		}
+		// On refresh or Esc from the original findings, stay on this PR.
+		previous, _ := m.current()
+		m.selected, m.detail = "", detail{}
+		if reviewTask(previous) {
+			for _, row := range rows {
+				if fromReview(row, previous) && unfinishedEdit(row) {
+					m.selected = row.Target.Ref()
+					return
+				}
+			}
+		}
+	}
+	if len(rows) > 0 {
+		m.selected = rows[0].Target.Ref()
 	}
 }
 func (m model) current() (client.Issue, bool) {
@@ -904,7 +922,7 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 				if m.editing == "review-edits" || m.editing == "run" || ref == m.bound.Target.Ref() {
 					m.queuedRef = ref
 				}
-				if m.editing == "review-edits" && !existing {
+				if m.editing == "review-edits" && !existing && v.r["pushTarget"] == nil {
 					m.notice = "Local edits queued · " + val(row, "issueId")
 				}
 			}
@@ -1582,7 +1600,7 @@ type screenLayout struct {
 
 func (m model) layout(w, h int) screenLayout {
 	body := h - 4
-	title := inboxHeading(m.s, w)
+	title := m.inboxHeading(w)
 	if m.inline() {
 		title = m.inputTitle()
 		if m.editing != "run" {
@@ -1702,6 +1720,9 @@ func (m model) layout(w, h int) screenLayout {
 			}
 		} else if m.startsEdits(m.bound) {
 			hints = "↵ start local edits  Esc cancel"
+			if canPushEdits() && reviewPushRequest(m.draft) {
+				hints = "↵ edit and push  Esc cancel"
+			}
 		} else if m.offeringEdits(m.bound) {
 			hints = "↵ preview edits  Esc cancel"
 		} else if m.editing == "follow-up" && reviewTask(m.bound) {

@@ -68,6 +68,34 @@ func group(i client.Issue) string {
 	}
 	return "Working"
 }
+
+// An unfinished edit represents its completed review in the default Inbox.
+// Keep the snapshot intact for navigation, explicit lookups and JSON.
+func inboxItems(issues []client.Issue, all bool) []client.Issue {
+	if all {
+		return issues
+	}
+	editing := make(map[client.EditSource]bool)
+	for _, i := range issues {
+		if unfinishedEdit(i) {
+			editing[*i.Task.EditSource] = true
+		}
+	}
+	items := make([]client.Issue, 0, len(issues))
+	for _, i := range issues {
+		name := group(i)
+		if name == "Archive" {
+			continue
+		}
+		if name == "Ready" && i.Target.ProjectID == "tasks" && reviewTask(i) && i.Task.State == "delivered" &&
+			i.PR.Head != "" && !i.PR.Changed && editing[client.EditSource{IssueID: i.Target.IssueID, Head: i.PR.Head}] {
+			continue
+		}
+		items = append(items, i)
+	}
+	return items
+}
+
 func groups(rows []client.Issue) []client.Issue {
 	buckets := make(map[string][]client.Issue)
 	for _, i := range rows {
@@ -81,9 +109,10 @@ func groups(rows []client.Issue) []client.Issue {
 	return out
 }
 
-func inboxHeading(s client.Snapshot, w int) string {
+func (m model) inboxHeading(w int) string {
+	items := inboxItems(m.s.Issues, m.archive)
 	counts := map[string]int{}
-	for _, i := range s.Issues {
+	for _, i := range items {
 		counts[group(i)]++
 	}
 	parts := []string{}
@@ -97,7 +126,7 @@ func inboxHeading(s client.Snapshot, w int) string {
 		}
 		parts = append(parts, fmt.Sprintf("%d %s", counts[name], label))
 	}
-	if n := len(s.Notices); n > 0 {
+	if n := len(m.s.Notices); n > 0 {
 		parts = append(parts, fmt.Sprintf("! %d", n))
 	}
 	if len(parts) == 0 {
@@ -111,11 +140,11 @@ func inboxHeading(s client.Snapshot, w int) string {
 		return summary
 	}
 	// A narrow header must not cut a count or imply queued tasks are active.
-	label := fmt.Sprintf("Inbox · %d items", len(s.Issues)-counts["Archive"])
+	label := fmt.Sprintf("Inbox · %d items", len(items)-counts["Archive"])
 	if counts["Needs you"] > 0 {
 		label = fmt.Sprintf("Inbox · %d need you", counts["Needs you"])
 	}
-	if n := len(s.Notices); n > 0 {
+	if n := len(m.s.Notices); n > 0 {
 		label += fmt.Sprintf(" · ! %d", n)
 	}
 	return label
@@ -168,6 +197,12 @@ func humanState(i client.Issue) string {
 	label := i.Label()
 	if label == "delivered" && reviewTask(i) {
 		return "review ready"
+	}
+	if label == "delivered" && editSource(i) != nil && i.PR != nil {
+		if i.PR.Head == i.Task.EditSource.Head {
+			return "already current"
+		}
+		return "pushed"
 	}
 	if name, ok := map[string]string{
 		"decision": "question", "review-ready": "review ready", "review-failed": "review failed",
@@ -231,6 +266,9 @@ func (m model) prompt() (kind, placeholder string) {
 			return "reject-plan", "Type approve or suggest changes…"
 		case supports(i, "follow-up") && !supports(i, "review") && !supports(i, "review-again"):
 			if i.Attention != nil && i.Attention.Kind == "verified" {
+				if canPushEdits() && editSource(i) != nil && i.Status != "closed" {
+					return "follow-up", "Type push or suggest changes…"
+				}
 				if i.Task != nil && !supports(i, "deliver") {
 					return "follow-up", "Suggest local changes…"
 				}

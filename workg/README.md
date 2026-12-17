@@ -64,11 +64,11 @@ workg follow REF "make a PR"
 
 Run `workg` or `workg watch`. **Needs you** holds questions and blockers. **Ready** holds completed results and reviewed changes. **Reviewing**, **Working** and **Queued** show what’s in progress and what’s waiting. **↑↓** selects a task and shows its contents immediately. On a phone the details appear under the list. Press **Space** to page through the selection. **Enter** focuses it so the arrows scroll the text and **Tab** replies. **Esc** returns to the list. In the list, **Tab** or **n** starts a new task.
 
-To act on a completed review, open it, press **Tab** and type `Handle all the MEDIUM/LOW work`. When the hint reads **Start local edits**, press **Enter** once. For a question such as `How should I handle the MEDIUM findings?`, the hint reads **Ask (read-only)**.
+Open a completed review, press **Tab**, type `ok make the edits` and check for **Edit and push**. Press **Enter** once. Workgraph updates the same PR branch after checks and independent review pass, provided the head still matches. For local work, say `make the edits locally`. For an explanation, ask `How should I handle the MEDIUM findings?`.
 
-Press **e** to find the edits for that review and commit. It opens an active edit first, then looks for a single verified result in the archive. Press **v** to see the saved diff. When there’s no matching task to open, **e** offers a preview of new edits.
+The Inbox shows the edit in place of its review while it’s queued, working or waiting for an answer. Press **e** to switch between them. Both results appear when editing finishes. Press **v** to see the saved diff. With no open edit, **e** looks for a single verified result in the archive before offering a preview of new local edits.
 
-A one-off edit task uses the saved findings and an isolated copy of the reviewed commit from a [named checkout](docs/daily-use.md#name-a-checkout-without-subscribing). Edits stay local. See [Make changes after a review](docs/daily-use.md#make-changes-after-a-review) for Rex, shell commands and checks.
+A one-off edit task uses the saved findings and an isolated copy of the reviewed commit from a [named checkout](docs/daily-use.md#name-a-checkout-without-subscribing). To push a verified local edit later, use `workg push REF` with the edit task ID. See [Make changes after a review](docs/daily-use.md#make-changes-after-a-review) for Rex, shell commands and checks.
 
 The details render Markdown. Use **G** for the end, **g** for the top and `workg show REF --json` for source text. Search with **/** and a PR reference such as `example/demo#91` from a Slack alert. Press **?** for actions, **!** for attention, **h** for the archive and **q** to exit.
 
