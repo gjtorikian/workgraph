@@ -70,7 +70,7 @@ rex={
     assert(argv[7]==(view.issues[1].related and view.issues[1].related.ref or "demo/i"))
     opened=opened+1
   elseif argv[6]=="edit-preview" then
-    assert(opts.stdin.hostId=="h" and opts.stdin.target==view.issues[1].target)
+    assert(opts.stdin.hostId=="h" and opts.stdin.target==view.issues[1].target and opts.stdin.reviewPush)
     data={hostId="h",action=edit_action,location="/repos/docs",askOnly=not edit_action,headSha=view.issues[1].pullRequest.headSha,url=view.issues[1].pullRequest.url,startLocal=not opts.stdin.explicit}
   elseif argv[6]=="details" then
     data={hostId="h",editRequest=previous_request,links=task_links,plan=example_plan,runs={{traceId="t",role="tester",state="failed"}},events={{kind="tool-end",tool="read",summary="Missing file"}}}
@@ -291,6 +291,19 @@ edit_action={kind="follow-up",target=private.target,instructions=previous_reques
 picks={"1","follow-up","send"};prompts={previous_request}
 assert(actions.workgraph_inspect(ctx).skipped and #sent==25)
 first.canSuggest=nil
+view.issues[1]=private
+table.insert(view.capabilities,"review-edit-push")
+local approve="ok make the edits"
+edit_action={kind="review-edits",target=private.target,instructions=approve,url=named_url,
+  workspaceVersion="v1",headSha=private.pullRequest.headSha,pushReviewedHead=private.pullRequest.headSha}
+picks={"1","review-edits","send"};prompts={approve}
+assert(actions.workgraph_inspect(ctx).skipped and #sent==25)
+edit_action.pushReviewedHead=string.rep("b",40)
+picks={"1"};prompts={approve}
+assert(actions.workgraph_follow_up(ctx).skipped and #sent==25)
+edit_action.pushReviewedHead=private.pullRequest.headSha
+picks={"1"};prompts={approve}
+assert(actions.workgraph_follow_up(ctx).state=="applied" and sent[26].action.pushReviewedHead==private.pullRequest.headSha)
 edit_action=nil
 view.issues[1]=prev
 latest_action=nil
