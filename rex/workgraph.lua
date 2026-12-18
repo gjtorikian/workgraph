@@ -414,7 +414,8 @@ local function forHost(binary, profile, host, rehearsal)
       if kind=="follow-up" and (v.reviewTask or v.canSuggest) then
         question=explicit_edit and "What should change?" or "Ask about this review or request edits"
       end
-      local value, why=input(question)
+      -- The host can draft the answer. Show the draft for the operator to accept or edit.
+      local value, why=input(question, kind=="answer" and v.attention.suggestedAnswer or nil)
       if not value then return skip(why) end
       if kind=="follow-up" and wants_pr(value) then return delivery(data,v) end
       if kind=="follow-up" and (v.reviewTask or v.canSuggest) then return review_reply(data,v,value,explicit_edit) end

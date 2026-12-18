@@ -85,6 +85,13 @@ assert(actions.workgraph_answer(ctx).skipped)
 picks={"1"};assert(actions.workgraph_answer(ctx).skipped)
 picks={"1","cancel"};prompts={"private"};assert(actions.workgraph_answer(ctx).skipped)
 assert(#sent==0)
+-- The answer field starts with the host's draft. Nothing goes out before the confirmation.
+view.issues[1].attention.suggestedAnswer="/check make lint"
+picks={"1","cancel"};prompts={"/check make lint"};copied=nil
+assert(actions.workgraph_answer(ctx).skipped and copied=="/check make lint" and #sent==0)
+view.issues[1].attention.suggestedAnswer=nil
+picks={"1","cancel"};prompts={"private"};copied="stale"
+assert(actions.workgraph_answer(ctx).skipped and copied==nil and #sent==0)
 task_links={{label="PR",url=named_url},{label="Source",url="https://github.com/example/platform/pull/11#discussion_r22"}}
 picks={"1"}
 assert(actions.workgraph_inspect(ctx).skipped and not url_opened)
