@@ -14,8 +14,8 @@ workg rex open
 
 Join **Workgraph** in Rex. On the Mac open the palette with ⇧⌘P and enter Workgraph. On the iPhone open the palette in the same session. Try **Test prompts with sample data** to exercise the picker and text field without sending an answer. Escape may clear the field first. Cancel again to dismiss it.
 
-- **Status** shows the work host, Inbox, Rex session and Slack bot contact. See the [daily guide](https://github.com/gjtorikian/workg/blob/main/docs/daily-use.md) or run `workg guide` in Command.
-- **Review PRs shared in Slack** by choosing **New task** and pasting the message link. Tap **Preview** and verify each PR and commit. A batch creates a separate private task per PR, up to 20. The host uses your [Pi Slack login](https://github.com/gjtorikian/workg/blob/main/docs/setup.md#optional-slack) even when the bot is offline. **Cancel** queues nothing.
+- **Status** shows the work host, Inbox, Rex session and Slack bot contact. See the [daily guide](../workg/docs/daily-use.md) or run `workg guide` in Command.
+- **Review PRs shared in Slack** by choosing **New task** and pasting the message link. Tap **Preview** and verify each PR and commit. A batch creates a separate private task per PR, up to 20. The host uses your [Pi Slack login](../workg/docs/setup.md#optional-slack) even when the bot is offline. **Cancel** queues nothing.
 - In **Inspect run**, choose **Review latest commit** when new commits arrive on a private review, or **Approve plan** to accept a pending implementation plan.
 - **Import** a Slack link to start project work from the whole discussion. Choose the project, paste a parent or reply link, then choose **Copy full thread and start work**. Pi reads the thread once. The project saves its text as one issue and can share it with the implementation agents.
 - **New task** accepts a text request or a PR URL. Pick among matching checkouts when needed. The preview shows the workspace and run mode before you confirm. One-off Git changes start from the selected commit in a private checkout. System One may skip the written plan. Checks and independent review still apply. Scratch and non-Git work use one Pi agent. Use trusted folders because agents and checks have host shell access. Multiple workspaces use read-only inspection. Press **n** in the Inbox for the terminal version.
@@ -41,7 +41,7 @@ The Lua module calls the installed binary with an argument array and passes priv
 
 ## Development
 
-Run `lua test.lua` for the in-memory action suite. The release pair is workgraph-rex 0.1.0 and workg 0.1.0. Copy workgraph.lua into the client's assets directory and update the SHA-256 pin in rex.go when preparing a new bundle. The installer checks the checksum, backs up an existing init.lua, validates the candidate and reloads Rex. Reinstall if the binary or host profile moves.
+Run `lua test.lua` in this directory for the in-memory action suite. The release pair is workgraph-rex 0.1.0 and workg 0.1.0. The CLI embeds workgraph.lua from this directory, so a new bundle needs only a new build of workg. The installer names the bundle by its SHA-256, refuses to replace a bundle that has local changes, backs up an existing init.lua, validates the candidate and reloads Rex. Reinstall if the binary or host profile moves.
 
 Mac verification used Rex 1.0.2-preview.2 and control API 37. Before public release use a disposable project on both devices to verify selection, Activity, input, cancellation, a single committed answer, reconnection and handoff. The workgraphd checkout includes scripts/rehearse.mjs for that exercise.
 

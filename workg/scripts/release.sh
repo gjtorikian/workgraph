@@ -30,7 +30,7 @@ shasum -a 256 -c SHA256SUMS
   cat <<RUBY
 class Workg < Formula
   desc "Workgraph operator CLI and terminal monitor for Rex"
-  homepage "https://github.com/gjtorikian/workg"
+  homepage "https://github.com/gjtorikian/workgraph"
   version "$version"
   license "MIT"
 RUBY
@@ -39,7 +39,7 @@ RUBY
     for arch in arm64 amd64; do
       if [ "$arch" = "arm64" ]; then echo "    on_arm do"; else echo "    on_intel do"; fi
       name="workg-$os-$arch.tar.gz"
-      echo "      url \"https://github.com/gjtorikian/workg/releases/download/v$version/$name\""
+      echo "      url \"https://github.com/gjtorikian/workgraph/releases/download/v$version/$name\""
       echo "      sha256 \"$(awk -v n="$name" 'index($2,n){print $1}' SHA256SUMS)\""
       echo "    end"
     done

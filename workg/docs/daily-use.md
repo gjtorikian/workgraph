@@ -423,13 +423,15 @@ Read the host notice and use `workg command UUID` for the original receipt. Pres
 - **pi-workgraph** owns how agents claim, plan, implement, verify and close work.
 - **workgraphd** owns host tasks, workspace selection, subscriptions, auto-start, imports, discovery, Pi's Slack message lookup, standalone PR reviews, merge rules, PR delivery, API and receipts.
 - **workg** owns CLI commands, terminal layout, key bindings and the review input field.
-- **workgraph-rex** owns native palette actions, prompts and pickers.
+- **rex** owns native palette actions, prompts and pickers.
 - **gjt-bot-ian** owns Slack reactions, bot messages, notifications, deduplication and schedules.
 - **pi-workgraph-ui** is the former dashboard. Keep it stopped when the daemon owns the stores.
 
+The `workgraph` repository holds `workgraphd`, `workg` and `rex` as directories. The other components have their own repositories.
+
 For example, edit the merge prompt in `workg/review.go`. Change the required GitHub checks in `workgraphd/server/github.ts`. Put rules shared across clients in the service or the core extension.
 
-After changing installed code, rebuild and reinstall it on the work host. Drain active work before restarting the daemon. For palette changes, follow the bundle and checksum steps in the workgraph-rex README and rerun `workg rex install`.
+After changing installed code, rebuild and reinstall it on the work host. Drain active work before restarting the daemon. In the `workgraph` repository, `make install` does these steps for the packed daemon, the CLI and the palette. It stops when work is in progress.
 
 ### Start a new development session
 
@@ -445,15 +447,7 @@ When changing the software, run the checks in each affected checkout.
 
 | Checkout | Checks |
 | --- | --- |
-| pi-workgraph, workgraphd, gjt-bot-ian | `npm run typecheck` and `npm test` |
-| workg | `go test ./...` and `go vet ./...` |
-| workgraph-rex | `lua test.lua` |
+| workgraph | `make test` |
+| pi-workgraph, gjt-bot-ian | `npm run typecheck` and `npm test` |
 
-From the parent of the checkouts, compare the two files shipped with the CLI against their sources.
-
-```sh
-cmp workgraphd/contract/openapi.yaml workg/fixtures/openapi.yaml
-cmp workgraph-rex/workgraph.lua workg/assets/workgraph.lua
-```
-
-A Lua change also needs the matching SHA-256 in `workg/rex.go`. Test the installed pair with `workg rex doctor`. An open terminal session keeps using its original binary until you reopen it.
+`make test` runs `go vet` and `go test` for the CLI, `lua test.lua` for the palette, and `npm run typecheck` and `npm test` for the daemon. The CLI embeds the palette and the contract examples from their source files. There is no copy to compare and no checksum to update. Test the installed pair with `workg rex doctor`. An open terminal session keeps using its original binary until you reopen it.

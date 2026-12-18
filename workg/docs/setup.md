@@ -52,9 +52,9 @@ export PATH="$HOME/.local/bin:$PATH"
 cd "$HOME/Developer"
 ```
 
-Keep the PATH line in your shell startup file so the Rex **Command** window finds `workg`. Place matching `pi-workgraph`, `workgraphd` and `workg` source directories here. Choose one source below.
+Keep the PATH line in your shell startup file so the Rex **Command** window finds `workg`. Place matching `pi-workgraph` and `workgraph` source directories here. Choose one source below.
 
-**Local build.** For the current unreleased version, copy `workgraph-host-source.tar.gz` and its `.sha256` file to Downloads on the new Mac. Start with all three destination directories absent. The snapshot contains the software. Your projects, credentials and history stay on the original host.
+**Local build.** For the current unreleased version, copy `workgraph-host-source.tar.gz` and its `.sha256` file to Downloads on the new Mac. Start with both destination directories absent. The snapshot contains the software. Your projects, credentials and history stay on the original host.
 
 ```sh
 (cd "$HOME/Downloads" && shasum -a 256 -c workgraph-host-source.tar.gz.sha256)
@@ -65,17 +65,16 @@ tar -xkzf "$HOME/Downloads/workgraph-host-source.tar.gz" -C "$HOME/Developer"
 
 ```sh
 git clone https://github.com/gjtorikian/pi-workgraph.git
-git clone https://github.com/gjtorikian/workgraphd.git
-git clone https://github.com/gjtorikian/workg.git
+git clone https://github.com/gjtorikian/workgraph.git
 ```
 
 ### 2. Install the CLI, daemon and Pi extensions
 
 ```sh
 cd "$HOME/Developer"
-(cd workg && go build -trimpath -o "$HOME/.local/bin/workg" .)
-(cd workgraphd && npm ci --omit=dev)
-ln -s "$HOME/Developer/workgraphd/bin/workgraphd" "$HOME/.local/bin/workgraphd"
+(cd workgraph && go build -trimpath -o "$HOME/.local/bin/workg" ./workg)
+(cd workgraph/workgraphd && npm ci --omit=dev)
+ln -s "$HOME/Developer/workgraph/workgraphd/bin/workgraphd" "$HOME/.local/bin/workgraphd"
 pi install "$HOME/Developer/pi-workgraph"
 pi install npm:pi-subagents@0.90.0
 pi list
@@ -158,7 +157,7 @@ plist="$HOME/Library/LaunchAgents/com.workgraph.workgraphd.plist"
 }
 JSON
   workgraphd config export
-  python3 "$HOME/Developer/workgraphd/scripts/launch-agent.py" \
+  python3 "$HOME/Developer/workgraph/workgraphd/scripts/launch-agent.py" \
     --node "$(brew --prefix)/bin/node" \
     --daemon "$HOME/.local/bin/workgraphd" \
     --config "$cfg" --state "$state" --active --port 4517 > "$plist"
@@ -225,7 +224,7 @@ A fresh installation starts new history. To keep your existing projects and runs
 
 1. On the old host, pause intake and the bot. Record `workg doctor --json`, `workg subscriptions --json` and `workg inbox --all --json` privately. Resolve running work and uncertain commands. Stop the old LaunchAgent with `launchctl bootout "gui/$(id -u)/com.workgraph.workgraphd"` before an offline backup.
 2. Run `workgraphd backup NEW_DIRECTORY` using a new private destination. Also preserve the daemon config and state, Pi settings, repository stores, proof logs, attachments, Git objects and refs, worktrees and their manifests, standalone task directories and bot state. The database backup alone cannot restore unpublished changes.
-3. Follow the [daemon operations guide](https://github.com/gjtorikian/workgraphd#operation). Keep paths stable where possible. Verify absolute paths, aliases, credentials, host identity and store locations before starting a writer. Use an observer to compare subscriptions, archived issues and pending decisions. A changed home directory can invalidate saved paths.
+3. Follow the [daemon operations guide](https://github.com/gjtorikian/workgraph/blob/main/workgraphd/README.md#operation). Keep paths stable where possible. Verify absolute paths, aliases, credentials, host identity and store locations before starting a writer. Use an observer to compare subscriptions, archived issues and pending decisions. A changed home directory can invalidate saved paths.
 4. Stop the observer before activating the replacement. Keep the previous owner stopped. Reinstall the palette on the new host and reconnect clients. Resume the bot last.
 
 For everyday commands, run `workg guide` or read the [daily guide](daily-use.md).
