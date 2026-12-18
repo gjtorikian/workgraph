@@ -110,13 +110,10 @@ function catalog(
   return entries;
 }
 
-// Pi extracts names from the request. It never supplies executable paths,
-// command text, or a selection outside the host's own local inventory.
-async function infer(description: string) {
-  const prompt =
-    'Return JSON only {"names":["literal repository name"],"readOnly":false,"shell":false}. Extract only the local repositories the user wants to work in. Keep each name as written, including organization when given. For comparisons include all repositories. Use [] for general tasks such as writing or research. Set readOnly true when the request changes no file in a repository, false otherwise. Set shell true when the request needs a command, a test run, Git history, GitHub or the network, and false when it is sufficient to read files. Do not perform the task. User request follows as JSON.\n' +
-    JSON.stringify(description);
-  const raw = await new Promise<string>((resolve, reject) => {
+// Ask the operator's Pi model one question, with no tools. The answer is
+// data: each caller checks it against facts that the host has.
+export function askPi(prompt: string) {
+  return new Promise<string>((resolve, reject) => {
     const proc = spawn(
       "pi",
       [...taskFlags, "--no-tools", "--thinking", "minimal"],
@@ -138,6 +135,15 @@ async function infer(description: string) {
     proc.stdin.on("error", () => {});
     proc.stdin.end(prompt);
   });
+}
+
+// Pi extracts names from the request. It never supplies executable paths,
+// command text, or a selection outside the host's own local inventory.
+async function infer(description: string) {
+  const prompt =
+    'Return JSON only {"names":["literal repository name"],"readOnly":false,"shell":false}. Extract only the local repositories the user wants to work in. Keep each name as written, including organization when given. For comparisons include all repositories. Use [] for general tasks such as writing or research. Set readOnly true when the request changes no file in a repository, false otherwise. Set shell true when the request needs a command, a test run, Git history, GitHub or the network, and false when it is sufficient to read files. Do not perform the task. User request follows as JSON.\n' +
+    JSON.stringify(description);
+  const raw = await askPi(prompt);
   const value = JSON.parse(
     raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi, ""),
   );

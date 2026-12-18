@@ -42,6 +42,7 @@ import {
   planReviews,
   latestReviewHead,
   latestReviewIntent,
+  type ReviewBatch,
 } from "./reviewBatch.ts";
 import { unresolved, verifyMerge, resolveVerified } from "./reconcile.ts";
 import { View, planAt } from "./view.ts";
@@ -195,7 +196,13 @@ export class Commands {
         } else if (a.kind === "review-batch") {
           if (!this.view.tasks)
             throw new HttpError(403, "Private review batches unavailable.");
-          const fresh = await planReviews(this.view, a.description!);
+          // The operator approved the items of the preview. Make the plan
+          // again for those PRs, and compare each head and dependency.
+          const fresh = await planReviews(
+            this.view,
+            a.description!,
+            (a as unknown as ReviewBatch).items ?? [],
+          );
           if (hash(fresh) !== hash(a))
             conflict(
               "PR, dependency or workspace changed. Preview again. Nothing queued.",

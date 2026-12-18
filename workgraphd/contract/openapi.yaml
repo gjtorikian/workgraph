@@ -988,7 +988,7 @@ components:
       type: object
       additionalProperties: false
       required: [kind, description, items]
-      description: A single private review batch. Each PR has its own task, head, dependency and timeout. Revalidated together before dispatch. The description has the PR links, or the link of the PR list of one repository. A PR list gives one item for each open PR that has no review of its current commit, and can give one item only.
+      description: A single private review batch. Each PR has its own task, head, dependency and timeout. Revalidated together before dispatch. The description has the PR links, or the link of the PR list of one repository. A PR list gives one item for each open PR that the request selects and that has no review of its current commit, and can give one item only. The start accepts the items of the preview when each one is an open PR of that list with the same head.
       properties:
         kind: { const: review-batch }
         description: { $ref: '#/components/schemas/Text' }

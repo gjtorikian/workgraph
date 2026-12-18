@@ -3,9 +3,11 @@ import {
   latestReviewIntent,
   batchChoice,
   batchLinks,
+  chosenNumbers,
   dependencies,
   instructionsFor,
   listRequest,
+  plainList,
 } from "./reviewBatch.ts";
 
 const url = (n: number) => "https://github.com/example/demo/pull/" + n;
@@ -166,7 +168,9 @@ it("tells each reviewer of a PR list that the host made the reviews", () => {
     "add a task for each PR in https://github.com/example/demo/pulls and review each for correctness",
     url(4),
   );
-  expect(text).toContain("one private review for each open PR in example/demo");
+  expect(text).toContain(
+    "one private review for each selected open PR in example/demo",
+  );
   expect(text).toContain("Review this PR only");
   expect(text).toContain("for correctness");
 });
@@ -190,5 +194,56 @@ it("shows the number of reviews and of PRs left out", () => {
   expect(two.label).toBe("Review 2 pull requests privately");
   expect(two.location).toBe(
     "1 dependency · 3 already reviewed at this commit · paced by CPU and memory · no GitHub posts",
+  );
+});
+it("asks the model only when the words of a PR list request can select PRs", () => {
+  const list = "https://github.com/example/demo/pulls";
+  for (const text of [
+    list,
+    "review " + list,
+    "Can you review " + list + "?",
+    "review all the PRs in " + list,
+    "please re-review each open pull request at <" + list + ">.",
+    "review every PR of " + list,
+  ])
+    expect(plainList(text), text).toBe(true);
+  for (const text of [
+    "review all the PRs in " + list + " (except 189 and 236) as separate tasks",
+    "review each PR in " + list + " for correctness",
+    "review only the fixes in " + list,
+    "review " + list + " but not the release PR",
+    "add a task for each PR in " + list + " and review each",
+  ])
+    expect(plainList(text), text).toBe(false);
+});
+it("accepts a selection only when each number is an open PR", () => {
+  const open = [189, 236, 237];
+  expect(chosenNumbers({ numbers: [237, 189] }, open)).toEqual([237, 189]);
+  expect(chosenNumbers({ numbers: [] }, open)).toEqual([]);
+  for (const answer of [
+    { numbers: [238] },
+    { numbers: [189, 189] },
+    { numbers: ["189"] },
+    { numbers: [189.5] },
+    { numbers: [189, 236, 237, 189] },
+    { numbers: "all" },
+    { selected: [189] },
+    [189],
+    "189",
+    null,
+  ])
+    expect(chosenNumbers(answer, open), JSON.stringify(answer)).toBeUndefined();
+});
+it("names the PRs that the request left out", () => {
+  const action = {
+    kind: "review-batch" as const,
+    description: "review",
+    items: [{ url: url(1), headSha: "a".repeat(40), title: "One" }],
+  };
+  expect(batchChoice(action, 1, [189, 236]).location).toBe(
+    "0 dependencies · without #189, #236 · 1 already reviewed at this commit · paced by CPU and memory · no GitHub posts",
+  );
+  expect(batchChoice(action, 0, [1, 2, 3, 4, 5, 6, 7, 8]).location).toContain(
+    "without #1, #2, #3, #4, #5, #6 and 2 more ·",
   );
 });

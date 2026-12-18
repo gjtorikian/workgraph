@@ -285,14 +285,14 @@ export function api(app: Express, v: View, c: Commands) {
           listRequest(request.description)))
     ) {
       // Slack supplies just the canonical links. No message text goes to Pi.
-      const { action, skipped } = await planBatch(
+      const { action, skipped, omitted } = await planBatch(
         v,
         slack ? "review " + links.join("\n") : request.description,
       );
       return void res.json({
         hostId,
         ...(slack ? { via: "slack" } : {}),
-        choices: [batchChoice(action, skipped)],
+        choices: [batchChoice(action, skipped, omitted)],
       });
     }
     const url = slack

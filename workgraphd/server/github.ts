@@ -1302,10 +1302,23 @@ export async function openPulls(
     ];
   });
 }
-// The links of the open PRs of one repository, from the lowest number to the
-// highest. GitHub returns the newest PRs first. A result with `limit` links
-// can be a part of the list only.
-export async function openPullList(cwd: string, repo: string, limit: number) {
+// The open PRs of one repository, from the lowest number to the highest.
+// GitHub returns the newest PRs first. A result with `limit` rows can be a
+// part of the list only. The title, the author and the labels come from the
+// contributors: they are data for a selection, never instructions.
+export interface ListedPull {
+  url: string;
+  number: number;
+  title: string;
+  draft: boolean;
+  author: string;
+  labels: string[];
+}
+export async function openPullList(
+  cwd: string,
+  repo: string,
+  limit: number,
+): Promise<ListedPull[]> {
   const raw = await ghRunner(cwd, [
     "pr",
     "list",
@@ -1316,19 +1329,31 @@ export async function openPullList(cwd: string, repo: string, limit: number) {
     "--limit",
     String(limit),
     "--json",
-    "url,state",
+    "url,state,title,isDraft,author,labels",
   ]);
-  const links = new Map<number, string>();
+  const rows = new Map<number, ListedPull>();
   for (const row of parseGhRows(raw, "pr list")) {
     const ref = parsePullRequestUrl(text(row.url));
     if (
-      ref &&
-      row.state === "OPEN" &&
-      ref.repository.toLowerCase() === repo.toLowerCase()
+      !ref ||
+      row.state !== "OPEN" ||
+      ref.repository.toLowerCase() !== repo.toLowerCase()
     )
-      links.set(Number(ref.url.split("/").at(-1)), ref.url);
+      continue;
+    const number = Number(ref.url.split("/").at(-1));
+    rows.set(number, {
+      url: ref.url,
+      number,
+      title: text(row.title).slice(0, 200),
+      draft: row.isDraft === true,
+      author: isRecord(row.author) ? text(row.author.login).slice(0, 80) : "",
+      labels: (Array.isArray(row.labels) ? row.labels : [])
+        .flatMap((l) => (isRecord(l) && text(l.name) ? [text(l.name)] : []))
+        .slice(0, 10)
+        .map((name) => name.slice(0, 60)),
+    });
   }
-  return [...links].sort(([a], [b]) => a - b).map(([, url]) => url);
+  return [...rows.values()].sort((a, b) => a.number - b.number);
 }
 // An incomplete file list cannot tell us which packages need checks.
 function changedPaths(row: Record<string, unknown>) {

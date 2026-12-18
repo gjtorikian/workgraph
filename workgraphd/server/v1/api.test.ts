@@ -3850,9 +3850,11 @@ esac
     expect(snapshot.projects).toHaveLength(1);
   }, 20000);
 
-  it("makes one private review for each open PR of a PR list and leaves out a reviewed commit", async () => {
+  it("makes one private review for each PR that a PR list request selects and leaves out a reviewed commit", async () => {
     const { urls, file, setHead } = batchFixture();
     const open = (numbers: string) => fs.writeFileSync(file("open"), numbers);
+    const select = (answer: string) =>
+      fs.writeFileSync(file("selection"), answer);
     fs.writeFileSync(
       file("gh"),
       [
@@ -3862,10 +3864,10 @@ esac
         'case "$1 $2" in',
         ' "pr list")',
         '  test "$4" = example/platform',
-        '  test "$8" = 21',
+        '  test "$8" = 101',
         "  printf '['; sep=''",
         '  for n in $(cat "$root/open"); do',
-        '   printf \'%s{"url":"https://github.com/example/platform/pull/%s","state":"OPEN"}\' "$sep" "$n"; sep=,',
+        '   printf \'%s{"url":"https://github.com/example/platform/pull/%s","state":"OPEN","title":"Title %s","isDraft":false,"author":{"login":"dev"},"labels":[{"name":"bug"}]}\' "$sep" "$n" "$n"; sep=,',
         "  done",
         "  printf ']\\n' ;;",
         ' "pr view")',
@@ -3876,58 +3878,116 @@ esac
         "esac",
       ].join("\n"),
     );
+    // The model answers a selection from a file. Each other call is a review.
+    fs.writeFileSync(
+      file("pi"),
+      [
+        "#!/bin/sh",
+        "set -eu",
+        "root='" + tmp.root + "'",
+        "input=$(cat)",
+        'case "$input" in *\'"pullRequests"\'*)',
+        ' printf "%s\\n" "$input" >> "$root/selection-input"',
+        ' cat "$root/selection"; exit 0 ;;',
+        "esac",
+        'echo "$*" | grep -q -- --no-tools',
+        'n=$(echo "$input" | sed -nE \'s/.*"request":"Review https:\\/\\/github.com\\/example\\/platform\\/pull\\/([0-9]+)".*/\\1/p\')',
+        'test -n "$n"',
+        'printf "%s\\n" "$input" >> "$root/input$n"',
+        'echo \'{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Private report \'"$n"\'"}]}}\'',
+      ].join("\n"),
+    );
+    const link = "https://github.com/example/platform/pulls";
+    const links = (choice: any) => choice.action.items.map((i: any) => i.url);
+    const cards = async () =>
+      (await get("/work")).issues.filter((i: any) => i.task);
     // GitHub gives the newest PR first. The batch has the order of the numbers.
     open("19 17 18");
     await up(true, { WORKGRAPHD_REVIEW_CONCURRENCY: "2" });
+
+    // A request with no selection takes each open PR. No model reads it.
+    const plain = await preview({
+      description: "review all the PRs in " + link,
+    });
+    expect(plain.choices, JSON.stringify(plain)).toHaveLength(1);
+    expect(plain.choices[0].action.kind).toBe("review-batch");
+    expect(links(plain.choices[0])).toEqual(urls.slice(0, 3));
+    expect(plain.choices[0].label).toBe("Review 3 pull requests privately");
+    expect(plain.choices[0].location).not.toMatch(/without|already reviewed/);
+    expect(fs.existsSync(file("selection-input"))).toBe(false);
+
+    // The words of the request select PRs. The model gives numbers, and the
+    // host accepts only numbers of the open list.
     const description =
-      "can you add a task for each PR in https://github.com/example/platform/pulls and review each for correctness?";
+      "review all the PRs in " +
+      link +
+      " (except 18) as separate tasks, for correctness";
+    select('{"numbers":[19,17]}');
     const plan = await preview({ description });
-    expect(plan.choices, JSON.stringify(plan)).toHaveLength(1);
     const { action } = plan.choices[0];
-    expect(action.kind).toBe("review-batch");
-    expect(action.items.map((i: any) => i.url)).toEqual(urls.slice(0, 3));
-    expect(plan.choices[0].label).toBe("Review 3 pull requests privately");
-    expect(plan.choices[0].location).not.toContain("already reviewed");
-    const cards = async () =>
-      (await get("/work")).issues.filter((i: any) => i.task);
-    // The operator approved three PRs. A fourth PR needs a new preview.
-    open("17 18 19 20");
+    expect(links(plan.choices[0])).toEqual([urls[0], urls[2]]);
+    expect(plan.choices[0].label).toBe("Review 2 pull requests privately");
+    expect(plan.choices[0].location).toContain("without #18 ·");
+    const asked = fs.readFileSync(file("selection-input"), "utf8");
+    expect(asked).toContain("(except 18)");
+    expect(asked).toContain('"title":"Title 18"');
+    expect(asked).not.toContain("secret-PR-body");
+    for (const [answer, message] of [
+      ['{"numbers":[99]}', "Could not read which PRs"],
+      ['{"numbers":[17,17]}', "Could not read which PRs"],
+      ["The numbers are 17 and 19.", "Could not read which PRs"],
+      ['{"numbers":[]}', "selects no open PR"],
+    ]) {
+      select(answer!);
+      expect((await preview({ description })).message, answer).toContain(
+        message,
+      );
+    }
+
+    // The start uses the PRs that the operator approved. A PR that is not in
+    // the list, or a changed commit, stops it.
+    select('{"numbers":[18]}');
+    const asks = fs.readFileSync(file("selection-input"), "utf8").length;
+    const forged = structuredClone(action);
+    forged.items[0].url = "https://github.com/example/platform/pull/99";
+    expect((await submit(forged)).status).toBe(409);
+    setHead(19, "c");
     expect((await submit(action)).status).toBe(409);
+    setHead(19, "b");
     expect(await cards()).toEqual([]);
-    open("19 17 18");
+    // A PR that opens after the preview does not change the approved PRs.
+    open("17 18 19 20");
     const result = await submit(action);
     expect(result.status, JSON.stringify(result.body)).toBe(200);
-    expect(result.body.summary).toContain("Queued 3 private reviews");
-    expect(result.body.results.map((r: any) => r.sourceRef)).toEqual(
-      urls.slice(0, 3),
-    );
+    expect(result.body.summary).toContain("Queued 2 private reviews");
+    expect(result.body.results.map((r: any) => r.sourceRef)).toEqual([
+      urls[0],
+      urls[2],
+    ]);
+    expect(fs.readFileSync(file("selection-input"), "utf8").length).toBe(asks);
     const ids: string[] = result.body.results.map((r: any) => r.issueId);
-    expect(new Set(ids).size).toBe(3);
+    expect(new Set(ids).size).toBe(2);
     for (const [n, id] of ids.entries()) {
       const done = await waitFor(id, "delivered");
-      expect(done.issue.pullRequest.url).toBe(urls[n]);
-      expect(done.result).toBe("Private report " + (17 + n));
+      expect(done.issue.pullRequest.url).toBe(urls[n * 2]);
+      expect(done.result).toBe("Private report " + (17 + n * 2));
     }
-    expect(await cards()).toHaveLength(3);
-    const input = fs.readFileSync(file("input18"), "utf8");
-    expect(input).toContain("patch-18");
+    expect(await cards()).toHaveLength(2);
+    const input = fs.readFileSync(file("input19"), "utf8");
+    expect(input).toContain("patch-19");
     expect(input).toContain(
-      "one private review for each open PR in example/platform",
+      "one private review for each selected open PR in example/platform",
     );
     expect(input).toContain("for correctness");
-    expect(input).not.toMatch(/patch-17|patch-19|secret-PR-body/);
+    expect(input).not.toMatch(/patch-17|patch-18|secret-PR-body/);
 
-    // The same request later: one PR is new and one has a new commit.
-    open("20 19 18 17");
+    // The plain request later. PR 17 has a new commit and PR 19 has its
+    // review. PR 18 and PR 20 have no review.
     setHead(17, "c");
-    const later = await preview({ description });
-    expect(later.choices[0].action.items.map((i: any) => i.url)).toEqual([
-      urls[0],
-      urls[3],
-    ]);
-    expect(later.choices[0].label).toBe("Review 2 pull requests privately");
+    const later = await preview({ description: "review " + link });
+    expect(links(later.choices[0])).toEqual([urls[0], urls[1], urls[3]]);
     expect(later.choices[0].location).toContain(
-      "2 already reviewed at this commit",
+      "1 already reviewed at this commit",
     );
     const second = await submit(later.choices[0].action);
     expect(second.status, JSON.stringify(second.body)).toBe(200);
@@ -3935,35 +3995,35 @@ esac
     expect(await cards()).toHaveLength(5);
 
     // An archived card still counts as a review of its commit.
-    const archived = (await get("/projects/tasks/issues/" + ids[2])).issue;
+    const archived = (await get("/projects/tasks/issues/" + ids[1])).issue;
     expect(
       (await submit({ kind: "close", target: archived.target })).status,
     ).toBe(200);
-    const none = await preview({ description });
+    const none = await preview({ description: "review " + link });
     expect(none.message).toContain("already has a review");
     expect(await cards()).toHaveLength(4);
 
     // One PR with a new commit gives a batch of one.
     setHead(18, "d");
-    const single = await preview({
-      description: "review https://github.com/example/platform/pulls",
-    });
+    const single = await preview({ description: "review " + link });
     expect(single.choices[0].label).toBe("Review 1 pull request privately");
-    expect(single.choices[0].action.items.map((i: any) => i.url)).toEqual([
-      urls[1],
-    ]);
+    expect(links(single.choices[0])).toEqual([urls[1]]);
     const last = await submit(single.choices[0].action);
     expect(last.body.summary).toContain("Queued 1 private review.");
     await waitFor(last.body.results[0].issueId, "delivered");
 
+    const numbers = (count: number) =>
+      Array.from({ length: count }, (_, n) => n + 200).join(" ");
+    const refusal = async () =>
+      (await preview({ description: "review " + link })).message;
     open("");
-    expect((await preview({ description })).message).toContain("No open PRs");
-    open(Array.from({ length: 21 }, (_, n) => n + 1).join(" "));
-    expect((await preview({ description })).message).toContain(
-      "more than 20 open PRs",
-    );
+    expect(await refusal()).toContain("No open PRs");
+    open(numbers(21));
+    expect(await refusal()).toContain("selects 21 PRs");
+    open(numbers(101));
+    expect(await refusal()).toContain("more than 100 open PRs");
     expect(fs.existsSync(file("unexpected-write"))).toBe(false);
-  }, 40000);
+  }, 60000);
 
   it("gives a read-only task a shell only in a private copy of the checkout", async () => {
     const repo = path.join(tmp.repo("inspected"), "widget");

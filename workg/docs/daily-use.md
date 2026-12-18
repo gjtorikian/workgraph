@@ -396,11 +396,20 @@ workg run "add a task for each PR in https://github.com/example/demo/pulls and r
 
 The host reads the open PRs and shows one line for each PR. Each PR gets its own card, in the order of the PR numbers. The words of your request go to each reviewer as review criteria.
 
+Your words can also select PRs.
+
+```sh
+workg run "review all the PRs in https://github.com/example/demo/pulls except 189 and 236"
+workg run "review only the fixes in https://github.com/example/demo/pulls"
+```
+
+For such a request the host asks your Pi model which PRs the words select. The model gets your request and the number, title, author, labels and draft state of each open PR. The host accepts only numbers of the open list. The preview shows the PRs that the request left out, for example **without #189, #236**. Check the list before you start. A request with no selection, such as `review LINK`, uses no model.
+
 - The host leaves out a PR that already has a review of its current commit. This includes a review in progress and a card that you archived. The preview shows the number of PRs that it left out.
 - A PR with a new commit gets a new review. To review the same commit again, use `workg review tasks/t-123 --again`.
-- The limit is 20 open PRs. For a larger repository, supply the PR links.
+- A batch has 20 PRs at most. The host reads a list of up to 100 open PRs. In a larger repository, supply the PR links.
 - A link with a filter, for example `/pulls?q=author%3Aname`, is not supported.
-- If the list changes between the preview and the start, the host queues nothing. Preview again.
+- The start uses the PRs of the preview and makes no second selection. If one of them has a new commit, is closed or got a review after the preview, the host queues nothing. Preview again. A PR that opens after the preview is not in the batch.
 
 Only a request for a review starts a batch. A question such as `how many PRs in LINK need a review?` is an ordinary task.
 
