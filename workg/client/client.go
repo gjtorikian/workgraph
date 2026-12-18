@@ -101,8 +101,12 @@ type Task struct {
 	ReviewContext *ReviewContext `json:"reviewContext,omitempty"`
 	EditSource    *EditSource    `json:"editSource,omitempty"`
 }
+
+// EditSource is the PR commit that a local edit started from. IssueID names
+// the review that originated the edit. It is empty for a direct request to
+// change a PR.
 type EditSource struct {
-	IssueID string `json:"issueId"`
+	IssueID string `json:"issueId,omitempty"`
 	Head    string `json:"headSha"`
 }
 type ReviewContext struct {

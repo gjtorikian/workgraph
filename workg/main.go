@@ -99,7 +99,13 @@ func (d detail) text() string {
 	if i.Task != nil {
 		lines = lines[:1]
 		if source := i.Task.EditSource; source != nil {
-			lines = append(lines, "Original review  workg show tasks/"+source.IssueID+"  ·  "+source.Head[:min(8, len(source.Head))])
+			head := source.Head[:min(8, len(source.Head))]
+			if source.IssueID == "" {
+				// A direct request to change a PR has no review before it.
+				lines = append(lines, "Started from the PR head  ·  "+head)
+			} else {
+				lines = append(lines, "Original review  workg show tasks/"+source.IssueID+"  ·  "+head)
+			}
 		}
 	}
 	if i.PR != nil {

@@ -118,3 +118,38 @@ func TestDraftAnswerIsOneCleanLineForDecisionsOnly(t *testing.T) {
 		t.Fatal(m.draft, view)
 	}
 }
+
+// A direct request to change a PR has an edit source with no review. The card
+// must not point to a review that does not exist, and it still offers the push.
+func TestDirectPullTaskShowsItsHeadAndOffersThePush(t *testing.T) {
+	old := cli
+	t.Cleanup(func() { cli = old })
+	cli = &client.Client{Meta: client.Meta{HostID: "local", Commands: []string{"run", "follow-up"}, Capabilities: []string{"pr-push", "review-edit-push"}}}
+	head := strings.Repeat("a", 40)
+	card := client.Issue{
+		Target:    client.Target{ProjectID: "tasks", IssueID: "t-2", Version: "v1"},
+		Title:     "fix the lint errors on https://github.com/example/app/pull/7",
+		Status:    "open",
+		State:     "ready",
+		Actions:   []string{"follow-up", "close"},
+		Task:      &client.Task{State: "verified", Mode: "workflow", EditSource: &client.EditSource{Head: head}},
+		PR:        &client.PR{URL: "https://github.com/example/app/pull/7", Head: head, State: "OPEN"},
+		Attention: &client.Attention{ID: "a2", Kind: "verified", Summary: "Checked and reviewed locally."},
+	}
+	text := detail{Issue: card}.text()
+	if !strings.Contains(text, "Started from the PR head  ·  aaaaaaaa") || strings.Contains(text, "Original review") {
+		t.Fatal(text)
+	}
+	if !strings.Contains(text, "Update PR  workg push tasks/t-2") {
+		t.Fatal(text)
+	}
+	m := &model{section: "inbox", s: client.Snapshot{HostID: "local", Issues: []client.Issue{card}}, w: 80, h: 24}
+	m.selectFirst()
+	if linked, label := m.linkedCard(card); label != "" || linked.Task != nil {
+		t.Fatal(label)
+	}
+	m.section = "issue"
+	if kind, prompt := m.prompt(); kind != "follow-up" || !strings.Contains(prompt, "push") {
+		t.Fatal(kind, prompt)
+	}
+}
