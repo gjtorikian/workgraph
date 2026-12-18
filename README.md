@@ -42,3 +42,4 @@ Run `scripts/install.sh --no-restart --no-rex` to change only the files. Set `PR
 - [Setup](workg/docs/setup.md)
 - [Daemon operation](workgraphd/README.md#operation)
 - [Rex actions](rex/README.md)
+- [Design record](docs/design/README.md) and [API rules](docs/design/contract.md) of December 2026
