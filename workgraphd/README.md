@@ -122,7 +122,7 @@ workgraphd review-pr "$pr" --check
 workgraphd review-pr "$pr" --rex
 ```
 
-`--check` reads GitHub metadata and the patch, prints the open PR's URL, head SHA and byte count, and exits before invoking Pi. The patch must be nonempty and at most 100,000 bytes.
+`--check` reads GitHub metadata and the patch, prints the open PR's URL, head SHA and byte count, and exits before invoking Pi. The patch must be nonempty. The host sets no limit on its size.
 
 `--rex` starts a real Pi review with your provider credentials and may incur model charges. It fetches the base commit into a temporary directory and supplies the PR changes as a patch. The launcher invokes `workg review` against a temporary host restricted to that URL and head. Coordinators and automatic reviews stay disabled. Pi has read-only tools. Findings print in the launching terminal and stay off GitHub.
 

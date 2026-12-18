@@ -1447,9 +1447,11 @@ export async function reviewSource(
   head: string,
   withDescription: boolean,
 ) {
+  // The host sets no limit on the size of the patch. The operator asked for
+  // the review, and a large PR needs a review more than a small one. The
+  // model can refuse a patch that is larger than its context.
   const patch = await ghRunner(cwd, ["pr", "diff", url, "--color", "never"]);
-  if (!patch || Buffer.byteLength(patch) > 100_000)
-    throw new HttpError(422, "Review needs a non-empty patch under 100 KB");
+  if (!patch) throw new HttpError(422, "Review needs a non-empty patch");
   const pr = await openPull(cwd, url, withDescription);
   if (pr.headSha !== head) throw new HttpError(409, "PR changed before review");
   return { patch, pullRequest: pr.description };

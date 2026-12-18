@@ -291,7 +291,7 @@ For a private review from Slack, Rex or the CLI, the host first checks subscript
 
 **Source** in Rex shows which commit the named review can read. Workgraph prefers the PR head if it's already local, then the PR base, then the checkout's current commit. The patch determines what changed. Follow-ups use the same source commit. These tools skip staged edits, untracked files and other changes in your working directory. They cannot run shell commands or fetch missing Git objects.
 
-If there is no match or several different named checkouts match, Pi gets the pinned patch alone with tools disabled. Search roots and similar folder names never grant access. The patch limit is 100 KB. Workgraph still checks the status of individual PRs linked to tasks. No review posts to GitHub.
+If there is no match or several different named checkouts match, Pi gets the pinned patch alone with tools disabled. Search roots and similar folder names never grant access. The host sets no limit on the size of the patch. A patch that is larger than the context of your model fails at the model. Workgraph still checks the status of individual PRs linked to tasks. No review posts to GitHub.
 
 ## Subscribe to a repository
 
