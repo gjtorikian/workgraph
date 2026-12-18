@@ -463,6 +463,24 @@ func (m *model) action(kind string) tea.Cmd {
 		m.notice = "Reading verified change…"
 		return func() tea.Msg { p, e := previewDelivery(i); return deliveryPreview{p, e} }
 	}
+	if kind == "close" {
+		// The archive keeps the history and the checkout. A follow-up opens the
+		// card again. Send the command with no second question.
+		if m.section == "palette" {
+			m.section = m.returnTo
+		}
+		m.editing = ""
+		m.busy = true
+		m.notice = "Archiving…"
+		demo := m.s.Demo
+		a := obj{"kind": kind, "target": i.Target}
+		return func() tea.Msg {
+			if demo {
+				return sent{obj{"state": "applied", "summary": "Sample saved"}, nil}
+			}
+			return sendReview(a)()
+		}
+	}
 	m.editing = kind
 	m.draft = ""
 	m.draftCursor = 0

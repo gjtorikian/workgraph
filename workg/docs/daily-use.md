@@ -97,7 +97,7 @@ The clock starts when a worker starts. Queue time doesn’t count against it. A 
 
 ## Archive a card
 
-Run `workg archive REF` (also called `workg close REF`) to remove a finished result or a stopped task from the Inbox. This keeps the history and checkout, even for a failed run. It leaves the PR open on GitHub. In the Inbox, press **?** and choose the archive action when available.
+Run `workg archive REF` (also called `workg close REF`) to remove a finished result or a stopped task from the Inbox. This keeps the history and checkout, even for a failed run. It leaves the PR open on GitHub. In the Inbox, press **?** and choose the archive action when available. The Inbox sends it at once and does not ask again. To open an archived card again, press **h**, select the card and send a follow-up.
 
 Use `workg halt REF` first if you intend to stop a running task. Wait for confirmation before archiving. `workg delete` removes history. To read an archived card, press **h**, or run `workg inbox --all` and `workg show REF`.
 
@@ -115,7 +115,7 @@ To change an existing PR, name the PR as the place of the work: `fix the lint er
 
 - **Inspect** with **v** or `workg diff REF`.
 - **Request changes** with **f**, **Follow up**, or `workg follow REF "Add a regression test"`. The next version gets another review.
-- **Keep it local** with **?** then **close**, or `workg close REF`. This archives the result.
+- **Keep it local** with **?** then **Keep local and archive**, or `workg close REF`. This archives the result.
 - **Preview** with **Make a PR** then **Cancel**, or `workg deliver REF --preview`.
 - **Open a PR** with **Make a PR** or type **make a PR** in **Follow up**. In a shell, use `workg follow REF "make a PR"` or `workg deliver REF`.
 

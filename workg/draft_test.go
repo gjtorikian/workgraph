@@ -153,3 +153,60 @@ func TestDirectPullTaskShowsItsHeadAndOffersThePush(t *testing.T) {
 		t.Fatal(kind, prompt)
 	}
 }
+
+// The archive keeps the history and the checkout. The Inbox sends it with no
+// second question.
+func TestArchiveSendsWithNoConfirmation(t *testing.T) {
+	var sent atomic.Value
+	connectTestHost(t, httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/meta":
+			json.NewEncoder(w).Encode(client.Meta{HostID: "local", APIMajor: 1, Commands: []string{"run", "answer", "close"}})
+		case "POST /api/v1/commands":
+			var req obj
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Error(err)
+			}
+			sent.Store(req)
+			json.NewEncoder(w).Encode(obj{"hostId": "local", "commandId": req["commandId"], "state": "applied", "summary": "Task archived", "results": []obj{}, "warnings": []string{}})
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+			http.NotFound(w, r)
+		}
+	})))
+	verified := draftCard("")
+	verified.Attention.Kind = "verified"
+	for _, card := range []client.Issue{draftCard(checkDraft), verified} {
+		sent = atomic.Value{}
+		m := &model{section: "inbox", s: client.Snapshot{HostID: "local", Issues: []client.Issue{card}}, w: 80, h: 24}
+		m.selectFirst()
+		press(m, "?")
+		if view := ansi.Strip(m.View()); m.section != "palette" || !strings.Contains(view, "rchive") || strings.Contains(view, "rchive…") || strings.Contains(view, "Archive result…") {
+			t.Fatal(view)
+		}
+		for n := 0; m.actions[m.choice] != "close"; n++ {
+			if n > len(m.actions) {
+				t.Fatal(m.actions)
+			}
+			press(m, "j")
+		}
+		cmd := press(m, "enter")
+		if cmd == nil || !m.busy || m.section != "inbox" || m.editing != "" {
+			t.Fatal(m.notice, m.section, m.editing)
+		}
+		if view := ansi.Strip(m.View()); strings.Contains(view, "Type yes") {
+			t.Fatal(view)
+		}
+		next, _ := m.Update(cmd())
+		*m = next.(model)
+		req, _ := sent.Load().(obj)
+		action, _ := req["action"].(obj)
+		target, _ := action["target"].(obj)
+		if action["kind"] != "close" || target["issueId"] != "t-1" || target["version"] != "v1" || len(action) != 2 {
+			t.Fatal(req)
+		}
+		if m.busy || !strings.Contains(m.notice, "Task archived") {
+			t.Fatal(m.notice)
+		}
+	}
+}

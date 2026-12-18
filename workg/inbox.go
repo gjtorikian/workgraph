@@ -369,12 +369,12 @@ func (m model) menuName(k string) string {
 		return "Start local edits…"
 	}
 	if k == "close" && m.bound.Attention != nil && m.bound.Attention.Kind == "verified" {
-		return "Keep local and archive…"
+		return "Keep local and archive"
 	}
 	if name, ok := map[string]string{
 		"inspect": "Focus details", "attempts": "Inspect runs and tools", "suggest": "Ask about this review…",
 		"answer": "Answer question…", "deliver": "Make a PR…", "follow-up": "Send a follow-up…",
-		"diff": "Inspect local diff", "close": "Archive result…", "review": "Review privately…", "review-again": "Review latest commit…",
+		"diff": "Inspect local diff", "close": "Archive result", "review": "Review privately…", "review-again": "Review latest commit…",
 		"merge": "Approve and merge…", "reject-plan": "Suggest a plan change…", "approve-plan": "Approve plan…",
 		"halt": "Stop work…", "delete": "Delete issue and history…", "resume": "Resume work…",
 		"new": "New task…", "filter": "Search Inbox…", "toggle archive": "Show archive", "supervisor": "Host and project status",
