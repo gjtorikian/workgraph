@@ -210,3 +210,60 @@ func TestArchiveSendsWithNoConfirmation(t *testing.T) {
 		}
 	}
 }
+
+func TestFieldHasTheWordKeysOfAShellPrompt(t *testing.T) {
+	const text = "review all the PRs in https://github.com/example/demo/pulls (except 189 and 236) as separate tasks"
+	key := func(kind tea.KeyType) tea.KeyMsg { return tea.KeyMsg{Type: kind} }
+	alt := func(kind tea.KeyType) tea.KeyMsg { return tea.KeyMsg{Type: kind, Alt: true} }
+	esc := func(r rune) tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}, Alt: true} }
+	at := func(m model) string {
+		r := []rune(m.draft)
+		return string(r[:m.draftCursor]) + "|" + string(r[m.draftCursor:])
+	}
+	m := model{section: "compose", editing: "run", draft: text, draftCursor: len([]rune(text))}
+	for _, step := range []struct {
+		name string
+		key  tea.KeyMsg
+		want string
+	}{
+		// Each terminal form of Option-Left moves one word, and types no letter.
+		{"Option-Left as an Alt arrow", alt(tea.KeyLeft), "review all the PRs in https://github.com/example/demo/pulls (except 189 and 236) as separate |tasks"},
+		{"Option-Left as Esc b", esc('b'), "review all the PRs in https://github.com/example/demo/pulls (except 189 and 236) as |separate tasks"},
+		{"Ctrl-Left", key(tea.KeyCtrlLeft), "review all the PRs in https://github.com/example/demo/pulls (except 189 and 236) |as separate tasks"},
+		{"word left across punctuation", esc('B'), "review all the PRs in https://github.com/example/demo/pulls (except 189 and |236) as separate tasks"},
+		{"Option-Right as an Alt arrow", alt(tea.KeyRight), "review all the PRs in https://github.com/example/demo/pulls (except 189 and 236|) as separate tasks"},
+		{"Option-Right as Esc f", esc('f'), "review all the PRs in https://github.com/example/demo/pulls (except 189 and 236) as| separate tasks"},
+		{"Ctrl-Right", key(tea.KeyCtrlRight), "review all the PRs in https://github.com/example/demo/pulls (except 189 and 236) as separate| tasks"},
+		{"Option-Backspace removes one word", alt(tea.KeyBackspace), "review all the PRs in https://github.com/example/demo/pulls (except 189 and 236) as | tasks"},
+		{"Esc d removes the next word", esc('d'), "review all the PRs in https://github.com/example/demo/pulls (except 189 and 236) as |"},
+		{"Ctrl-W removes text back to a space", key(tea.KeyCtrlW), "review all the PRs in https://github.com/example/demo/pulls (except 189 and 236) |"},
+		{"Ctrl-W keeps a link as one word", key(tea.KeyCtrlW), "review all the PRs in https://github.com/example/demo/pulls (except 189 and |"},
+		{"a different Alt key types nothing", esc('x'), "review all the PRs in https://github.com/example/demo/pulls (except 189 and |"},
+		{"Ctrl-A", key(tea.KeyCtrlA), "|review all the PRs in https://github.com/example/demo/pulls (except 189 and "},
+		{"Ctrl-F", key(tea.KeyCtrlF), "r|eview all the PRs in https://github.com/example/demo/pulls (except 189 and "},
+		{"Ctrl-D removes the next character", key(tea.KeyCtrlD), "r|view all the PRs in https://github.com/example/demo/pulls (except 189 and "},
+		{"Ctrl-B", key(tea.KeyCtrlB), "|rview all the PRs in https://github.com/example/demo/pulls (except 189 and "},
+		{"Option-Delete removes the next word", alt(tea.KeyDelete), "| all the PRs in https://github.com/example/demo/pulls (except 189 and "},
+		{"Ctrl-K removes the rest of the line", key(tea.KeyCtrlK), "|"},
+	} {
+		m.edit(step.key)
+		if got := at(m); got != step.want {
+			t.Fatalf("%s:\n got %q\nwant %q", step.name, got, step.want)
+		}
+	}
+	// Ctrl-K stops at a line break, then removes the break.
+	m.draft, m.draftCursor = "one\ntwo", 1
+	m.edit(key(tea.KeyCtrlK))
+	if at(m) != "o|\ntwo" {
+		t.Fatal(at(m))
+	}
+	m.edit(key(tea.KeyCtrlK))
+	if at(m) != "o|two" {
+		t.Fatal(at(m))
+	}
+	// A typed letter with no Alt is text.
+	m.edit(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("b")})
+	if at(m) != "ob|two" {
+		t.Fatal(at(m))
+	}
+}

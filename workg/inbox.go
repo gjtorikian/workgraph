@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -437,37 +438,97 @@ func (m model) inputTitle() string {
 		return "Follow-up"
 	}
 }
+
+// A word has letters, digits and underscores. With `space`, only white space
+// divides words, as for Ctrl-W in a shell.
+func inWord(r rune, space bool) bool {
+	if space {
+		return !unicode.IsSpace(r)
+	}
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
+}
+func wordLeft(text []rune, cursor int, space bool) int {
+	for cursor > 0 && !inWord(text[cursor-1], space) {
+		cursor--
+	}
+	for cursor > 0 && inWord(text[cursor-1], space) {
+		cursor--
+	}
+	return cursor
+}
+func wordRight(text []rune, cursor int) int {
+	for cursor < len(text) && !inWord(text[cursor], false) {
+		cursor++
+	}
+	for cursor < len(text) && inWord(text[cursor], false) {
+		cursor++
+	}
+	return cursor
+}
+
+// edit applies one key to the text field. The field has the usual keys of a
+// shell prompt. A terminal sends Option with an arrow as an arrow with Alt,
+// or as Esc and a letter.
 func (m *model) edit(k tea.KeyMsg) {
 	text := []rune(m.draft)
 	cursor := min(m.draftCursor, len(text))
 	var add string
-	switch k.Type {
-	case tea.KeyLeft:
-		cursor = max(0, cursor-1)
-	case tea.KeyRight:
-		cursor = min(len(text), cursor+1)
-	case tea.KeyHome, tea.KeyCtrlA:
-		cursor = 0
-	case tea.KeyEnd, tea.KeyCtrlE:
-		cursor = len(text)
-	case tea.KeyCtrlU:
-		text = nil
-		cursor = 0
-	case tea.KeyDelete:
-		if cursor < len(text) {
-			text = slices.Delete(text, cursor, cursor+1)
+	var letter rune
+	if k.Alt && k.Type == tea.KeyRunes && len(k.Runes) == 1 {
+		letter = unicode.ToLower(k.Runes[0])
+	}
+	switch {
+	case k.Type == tea.KeyCtrlLeft, k.Alt && k.Type == tea.KeyLeft, letter == 'b':
+		cursor = wordLeft(text, cursor, false)
+	case k.Type == tea.KeyCtrlRight, k.Alt && k.Type == tea.KeyRight, letter == 'f':
+		cursor = wordRight(text, cursor)
+	case k.Type == tea.KeyCtrlW, k.Alt && (k.Type == tea.KeyBackspace || k.Type == tea.KeyCtrlH):
+		start := wordLeft(text, cursor, k.Type == tea.KeyCtrlW)
+		text = slices.Delete(text, start, cursor)
+		cursor = start
+	case letter == 'd', k.Alt && k.Type == tea.KeyDelete:
+		text = slices.Delete(text, cursor, wordRight(text, cursor))
+	case k.Type == tea.KeyCtrlK:
+		end := cursor
+		for end < len(text) && text[end] != '\n' {
+			end++
 		}
-	case tea.KeyCtrlH, tea.KeyBackspace:
-		if cursor > 0 {
-			text = slices.Delete(text, cursor-1, cursor)
-			cursor--
+		// At the end of a line, remove the line break.
+		if end == cursor && end < len(text) {
+			end++
 		}
-	case tea.KeyCtrlJ:
-		add = "\n"
-	case tea.KeySpace:
-		add = " "
-	case tea.KeyRunes:
-		add = safe(string(k.Runes))
+		text = slices.Delete(text, cursor, end)
+	case k.Alt && k.Type == tea.KeyRunes:
+		// A different Alt key is a command, not text.
+	default:
+		switch k.Type {
+		case tea.KeyLeft, tea.KeyCtrlB:
+			cursor = max(0, cursor-1)
+		case tea.KeyRight, tea.KeyCtrlF:
+			cursor = min(len(text), cursor+1)
+		case tea.KeyHome, tea.KeyCtrlA:
+			cursor = 0
+		case tea.KeyEnd, tea.KeyCtrlE:
+			cursor = len(text)
+		case tea.KeyCtrlU:
+			text = nil
+			cursor = 0
+		case tea.KeyDelete, tea.KeyCtrlD:
+			if cursor < len(text) {
+				text = slices.Delete(text, cursor, cursor+1)
+			}
+		case tea.KeyCtrlH, tea.KeyBackspace:
+			if cursor > 0 {
+				text = slices.Delete(text, cursor-1, cursor)
+				cursor--
+			}
+		case tea.KeyCtrlJ:
+			add = "\n"
+		case tea.KeySpace:
+			add = " "
+		case tea.KeyRunes:
+			add = safe(string(k.Runes))
+		}
 	}
 	if add != "" {
 		if len(m.draft)+len(add) > 80000 {
