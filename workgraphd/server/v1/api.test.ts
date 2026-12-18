@@ -4620,6 +4620,146 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
     }
   });
 
+  it("reviews a large PR and starts edits when the checkout does not have the PR head", async () => {
+    const env = {
+      GIT_ALLOW_PROTOCOL: "file",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_NOSYSTEM: "1",
+    };
+    const run = (cwd: string, ...args: string[]) =>
+      execFileSync("git", ["-C", cwd, ...args], {
+        env: { ...process.env, ...env },
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      }).trimEnd();
+    // The checkout of the operator has the base commit only.
+    const checkout = tmp.repo("platform");
+    const git = committed(checkout);
+    git("remote", "add", "origin", "https://github.com/example/platform.git");
+    const baseCommit = git("rev-parse", "HEAD");
+    // GitHub has the PR head.
+    const bare = path.join(tmp.root, "github.git");
+    git("init", "--bare", "-q", bare);
+    git("push", "-q", bare, "main");
+    const author = path.join(tmp.root, "author");
+    execFileSync("git", ["clone", "-q", bare, author], {
+      env: { ...process.env, ...env },
+    });
+    run(author, "config", "user.name", "Example");
+    run(author, "config", "user.email", "dev@example.com");
+    run(author, "checkout", "-q", "-b", "feature", "origin/main");
+    fs.writeFileSync(path.join(author, "notes.txt"), "from the PR\n");
+    run(author, "commit", "-qam", "Change the notes");
+    const head = run(author, "rev-parse", "HEAD");
+    run(author, "push", "-q", "origin", "HEAD:refs/pull/17/head");
+    expect(() => git("cat-file", "-e", head + "^{commit}")).toThrow();
+
+    const log = path.join(tmp.root, "operations");
+    const binary = execFileSync("sh", ["-c", "command -v git"], {
+      encoding: "utf8",
+    }).trim();
+    fs.writeFileSync(
+      path.join(tmp.root, "git"),
+      `#!/usr/bin/env node
+const fs=require('fs'), cp=require('child_process');
+let args=process.argv.slice(2);
+if(args.includes("fetch")){
+  fs.appendFileSync(${JSON.stringify(log)},"fetch "+args.at(-1)+"\\n");
+  args=args.map(x=>x==="https://github.com/example/platform.git"?${JSON.stringify(bare)}:x);
+}
+process.exit(cp.spawnSync(${JSON.stringify(binary)},args,{stdio:"inherit"}).status??1);
+`,
+      { mode: 0o700 },
+    );
+    const pr = JSON.stringify({
+      url: reviewUrl,
+      state: "OPEN",
+      headRefOid: head,
+      headRefName: "feature",
+      headRepository: { name: "platform" },
+      headRepositoryOwner: { login: "example" },
+      title: "Demo PR",
+      body: "sample PR description",
+      baseRefName: "main",
+      baseRefOid: baseCommit,
+      changedFiles: 1,
+      files: [{ path: "notes.txt" }],
+    });
+    // The patch is larger than the old limit of 100,000 bytes.
+    const patch = path.join(tmp.root, "large.patch");
+    fs.writeFileSync(patch, "untrusted-pr-patch\n" + "+x\n".repeat(50_000));
+    fs.writeFileSync(
+      path.join(tmp.root, "gh"),
+      `#!/bin/sh
+case "$1 $2" in
+ "pr view") echo '${pr}' ;;
+ "pr diff") cat '${patch}' ;;
+ *) exit 1 ;;
+esac
+`,
+    );
+    const size = path.join(tmp.root, "review-input-size");
+    fs.writeFileSync(
+      path.join(tmp.root, "pi"),
+      `#!/bin/sh
+set -e
+case " $* " in *" --tools repo_read,repo_list,repo_search "*) ;; *) exit 1 ;; esac
+test "$WORKGRAPHD_REVIEW_COMMIT" = '${baseCommit}'
+wc -c | tr -d ' ' > '${size}'
+echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Read the base"}]}}'
+`,
+    );
+    await up(true, { PWUI_GH_POLL_MS: "0", ...env });
+    expect(
+      (
+        await submit({
+          kind: "workspace-add",
+          name: "platform monorepo",
+          path: checkout,
+        })
+      ).status,
+    ).toBe(200);
+    const review = await submit(
+      (await preview({ description: reviewUrl })).choices[0].action,
+    );
+    expect(review.status, JSON.stringify(review.body)).toBe(200);
+    const reviewed = await waitFor(review.body.results[0].issueId, "delivered");
+    expect(reviewed.result).toBe("Read the base");
+    expect(Number(fs.readFileSync(size, "utf8"))).toBeGreaterThan(150_000);
+    // The review read the PR base, because the checkout has no PR head.
+    expect(reviewed.issue.task.reviewContext).toEqual({
+      kind: "base",
+      commit: baseCommit,
+    });
+    expect(reviewed.issue.actions).toContain("review-edits");
+    expect(fs.existsSync(log)).toBe(false);
+
+    const choice = (
+      await preview({
+        reviewTarget: reviewed.issue.target,
+        description: "fix the medium and low issues",
+      })
+    ).choices[0];
+    expect(choice.action).toMatchObject({
+      kind: "review-edits",
+      url: reviewUrl,
+      headSha: head,
+    });
+    const accepted = await submit(choice.action);
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
+    const edit = await waitFor(accepted.body.results[0].issueId, "decision");
+    expect(edit.issue.attention.summary).toContain("No check detected");
+    // The edit starts from the PR head. The host fetched it into the private
+    // copy, and the checkout of the operator is as it was.
+    expect(run(edit.workspace, "rev-parse", "HEAD")).toBe(head);
+    expect(
+      fs.readFileSync(path.join(edit.workspace, "notes.txt"), "utf8"),
+    ).toBe("from the PR\n");
+    expect(fs.readFileSync(log, "utf8")).toBe("fetch refs/pull/17/head\n");
+    expect(git("rev-parse", "HEAD")).toBe(baseCommit);
+    expect(() => git("cat-file", "-e", head + "^{commit}")).toThrow();
+  }, 30000);
+
   it("previews local edits and starts a distinct workflow only on the reviewed commit", async () => {
     const { checkout, git, add } = namedReviewFixture();
     const gh = path.join(tmp.root, "gh");
@@ -4925,10 +5065,13 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
       paths: [checkout],
       reviewContext: { kind: "local", commit: git("rev-parse", "HEAD") },
     });
+    // The review read a local commit. Edits are available: they start from
+    // the PR head, which the host fetches into the private copy.
     expect(detail.issue.actions).toEqual([
       "follow-up",
       "close",
       "review-again",
+      "review-edits",
     ]);
     expect((await get("/work")).projects.map((p: any) => p.projectId)).toEqual(
       before.projects.map((p: any) => p.projectId),

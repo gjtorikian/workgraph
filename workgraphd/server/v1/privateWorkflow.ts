@@ -164,6 +164,11 @@ async function prepare(
             "The PR changed before the task started. Start a new task.",
           );
       }
+      if (!(await has()))
+        throw new HttpError(
+          409,
+          "The start commit is not in the checkout, and the host cannot fetch it. Fetch the PR in the checkout. Then resume this task.",
+        );
       await git(
         "-C",
         stage,

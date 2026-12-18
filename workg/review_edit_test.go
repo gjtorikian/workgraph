@@ -341,10 +341,18 @@ func TestReviewEditPreviewInvalidatedOnChange(t *testing.T) {
 func TestReviewEditsUnavailableOnPatchOnlyOrOlderHosts(t *testing.T) {
 	m, previews, sends := editableInbox(t, "")
 	i := m.s.Issues[0]
+	// The review can have read the PR base. The host fetches the head for
+	// the edit, so the operator does not have to.
 	i.Task.ReviewContext.Kind = "base"
-	if canEditReview(i) {
-		t.Fatal("source commit differs from PR")
+	if !canEditReview(i) || editUnavailable(i) == "Fetch the PR head in the named checkout and start a new review." {
+		t.Fatal("a review of the PR base must allow edits")
 	}
+	context := i.Task.ReviewContext
+	i.Task.ReviewContext = nil
+	if canEditReview(i) || !strings.Contains(editUnavailable(i), "Start a new review") {
+		t.Fatal("no source commit")
+	}
+	i.Task.ReviewContext = context
 	i.Task.ReviewContext.Kind = "head"
 	i.Task.Paths = nil
 	if canEditReview(i) {

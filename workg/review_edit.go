@@ -65,7 +65,7 @@ func projectQuestion(i client.Issue, text string) obj {
 
 func canEditReview(i client.Issue) bool {
 	return reviewTask(i) && supports(i, "review-edits") && i.Task.State == "delivered" &&
-		i.Task.ReviewContext != nil && i.Task.ReviewContext.Kind == "head" && i.Task.ReviewContext.Commit == i.PR.Head &&
+		i.Task.ReviewContext != nil &&
 		!i.PR.Changed && i.PR.State != "CLOSED" && i.PR.State != "MERGED" &&
 		len(i.Task.Paths) == 1 && reviewURL.MatchString(i.PR.URL) && reviewHead.MatchString(i.PR.Head) &&
 		cli != nil && slices.Contains(cli.Meta.Commands, "review-edits")
@@ -83,8 +83,8 @@ func editUnavailable(i client.Issue) string {
 		return "Local edits need a completed review."
 	case len(i.Task.Paths) != 1:
 		return "Patch only. Use workg workspaces add PATH --name NAME and start a new review."
-	case i.Task.ReviewContext == nil || i.Task.ReviewContext.Kind != "head" || i.Task.ReviewContext.Commit != i.PR.Head:
-		return "Fetch the PR head in the named checkout and start a new review."
+	case i.Task.ReviewContext == nil:
+		return "This review has no source commit. Start a new review of the PR."
 	default:
 		return "Read-only review. Check the host version and permissions with workg doctor."
 	}

@@ -224,7 +224,7 @@ If a one-off review has no configured or root check, Workgraph looks for a test 
 
 In a shell, use `workg follow REF "Handle all the MEDIUM/LOW work"` to start directly. Add `--preview` to inspect the request without starting it. Use `workg fix REF "Fix the failing test"` to review and confirm any wording. With no text, `workg fix REF` uses the most recent matching edit request on a one-off review or asks for all findings to be addressed.
 
-If a PR changed, choose **Review latest commit**. A one-off review needs the reviewed commit in a trusted checkout. If the card says **Patch only** or shows an older source commit, name the checkout, fetch the PR head there and start a new review. The host rechecks the PR on GitHub when you confirm edits.
+If a PR changed, choose **Review latest commit**. Edits from a one-off review need a named checkout of the repository. If the card says **Patch only**, name the checkout and start a new review. The checkout does not need the PR head. If the card shows **Source · PR base**, the review read the base commit, and the edit still starts from the PR head. The host fetches the head into the private copy of the edit, and your checkout does not change. The host rechecks the PR on GitHub when you confirm edits.
 
 ## Why keep finished issues?
 

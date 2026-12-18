@@ -484,12 +484,15 @@ export class Tasks {
       !["CLOSED", "MERGED"].includes(pullRequest?.state ?? "")
     )
       actions.push("review-again");
+    // Edits start from the PR head. The review can have read a different
+    // commit, because the checkout did not have the head. The host then
+    // fetches the head into the private copy of the edit.
     if (
       actions.includes("review-again") &&
       t.state === "delivered" &&
       !pullRequest?.changed &&
-      t.review?.context?.kind === "head" &&
-      t.review.context.commit === t.review.headSha
+      t.review?.context &&
+      t.plan.paths.length === 1
     )
       actions.push("review-edits");
     const attention =
@@ -885,16 +888,12 @@ export class Tasks {
   private editPlan(source: EditSource, description: string): RunAction {
     const { url, headSha, subscription } = source;
     const base = reviewPlan(this.registry, url, subscription);
-    if (
-      base.paths.length !== 1 ||
-      !reviewContext(base.paths[0]!, headSha, undefined, {
-        kind: "head",
-        commit: headSha,
-      })
-    )
+    // The checkout can be without the reviewed commit. The host fetches it
+    // into the private copy, and the checkout does not change.
+    if (base.paths.length !== 1)
       throw new HttpError(
         409,
-        "The reviewed commit is unavailable in the named checkout. Fetch it and preview again.",
+        "This review has no named checkout. Name the repository and review the PR again.",
       );
     return {
       kind: "run",
@@ -1008,7 +1007,7 @@ export class Tasks {
     if (!card.actions.includes("review-edits"))
       throw new HttpError(
         409,
-        "Review the PR with its head available in the named checkout before editing.",
+        "This review cannot start edits. Review the current PR again.",
       );
     this.validate(t.plan, t.review);
     const { url, headSha, subscription } = t.review;
@@ -1674,13 +1673,20 @@ export class Tasks {
   // Where to get the head commit of a direct PR task when the checkout does
   // not have it. Use only the checkout's own GitHub remote.
   private pullFetch(t: Task) {
-    if (!t.edits || t.edits.issueId) return;
+    if (!t.edits) return;
     const root = t.plan.paths[0]!;
-    const { remote } = destination({ source: root, repo: repository(root) });
-    return {
-      remote,
-      ref: "refs/pull/" + t.edits.url.split("/").at(-1) + "/head",
-    };
+    try {
+      const { remote } = destination({ source: root, repo: repository(root) });
+      return {
+        remote,
+        ref: "refs/pull/" + t.edits.url.split("/").at(-1) + "/head",
+      };
+    } catch (e) {
+      // An edit from a review can have its commit in the checkout already.
+      // Then the task needs no remote.
+      if (t.edits.issueId) return;
+      throw e;
+    }
   }
   private async fetchContext(t: Task, deps: Task[], checksUrl?: string) {
     try {
