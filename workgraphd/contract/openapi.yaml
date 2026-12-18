@@ -1,0 +1,1195 @@
+openapi: 3.1.0
+info:
+  title: Workgraph operator API
+  version: 1.0.0-draft.1
+  description: Proposed v1 contract for the local supervisor. See contract.md for concurrency and migration rules.
+servers:
+  - url: http://127.0.0.1:4517/api/v1
+security:
+  - operator: []
+paths:
+  /meta:
+    get:
+      operationId: getMeta
+      summary: Identify the current host and its supported commands
+      responses:
+        '200':
+          description: Version and capabilities
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Meta' }
+        default: { $ref: '#/components/responses/Error' }
+  /slack/status:
+    post:
+      operationId: reactionStatus
+      summary: Report a connected reaction listener without forwarding message content
+      parameters:
+        - in: header
+          name: X-Workgraph-Client
+          required: true
+          schema: { const: slack }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReactionStatus' }
+      responses:
+        '200':
+          description: Last contact refreshed
+          content:
+            application/json:
+              schema: { type: object, required: [hostId] }
+        default: { $ref: '#/components/responses/Error' }
+  /brief:
+    get:
+      operationId: readBrief
+      summary: Read observed changes and unresolved requests without advancing the shared cursor
+      parameters:
+        - in: query
+          name: hours
+          schema: { type: integer, minimum: 1, maximum: 720 }
+      responses:
+        '200':
+          description: Host catch-up report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Brief' }
+        default: { $ref: '#/components/responses/Error' }
+  /brief/read:
+    post:
+      operationId: markBriefRead
+      summary: Advance the shared cursor through just the changes displayed on this device
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BriefRead' }
+      responses:
+        '200':
+          description: Cursor advanced or already newer
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [hostId, marked]
+                properties:
+                  hostId: { $ref: '#/components/schemas/Id' }
+                  marked: { const: true }
+        default: { $ref: '#/components/responses/Error' }
+  /stats:
+    get:
+      operationId: getStats
+      summary: Aggregate recorded implementation, review and usage evidence
+      responses:
+        '200':
+          description: Quality and coverage across available work history
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Stats' }
+        default: { $ref: '#/components/responses/Error' }
+  /pull-requests/refresh:
+    post:
+      operationId: refreshPulls
+      summary: Check only already-linked PRs and return the current snapshot with cached observations
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [hostId]
+              properties:
+                hostId: { $ref: '#/components/schemas/Id' }
+      responses:
+        '200':
+          description: Check timestamps reflect the last successful observation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Snapshot' }
+        default: { $ref: '#/components/responses/Error' }
+  /task-plans:
+    post:
+      operationId: planTasks
+      summary: Resolve a task to local workspaces without starting it
+      description: With the slack-review-links capability, a Slack permalink alone or prefixed by review resolves one PR from the exact message using Pi's Slack MCP on the host. No Slack text is included in the action. Explicit scratch tasks, workspaces and prerequisites skip this lookup.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlanRequest' }
+      responses:
+        '200':
+          description: Candidate workspaces and exact actions for human selection
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaskPlans' }
+        default: { $ref: '#/components/responses/Error' }
+  /discover:
+    get:
+      operationId: discover
+      summary: Search GitHub for requested reviews and assigned issues on registered projects without importing them
+      parameters:
+        - in: query
+          name: kind
+          schema: { type: string, enum: [all, reviews, assigned], default: all }
+      responses:
+        '200':
+          description: Matching GitHub items and any search limits or partial failures
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Discovery' }
+        default: { $ref: '#/components/responses/Error' }
+  /work:
+    get:
+      operationId: getWork
+      summary: Read the cross-project snapshot
+      parameters:
+        - in: query
+          name: include
+          schema: { type: string, enum: [current, all], default: current }
+      responses:
+        '200':
+          description: Open work, pending results and notices, optionally including completed items
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Snapshot' }
+              examples:
+                inbox: { externalValue: examples/work.json }
+        default: { $ref: '#/components/responses/Error' }
+  /projects/{projectId}/issues/{issueId}:
+    parameters:
+      - { $ref: '#/components/parameters/Project' }
+      - { $ref: '#/components/parameters/Issue' }
+    get:
+      operationId: getIssue
+      summary: Inspect the request, plan, review and execution history
+      responses:
+        '200':
+          description: Detail with all retained attempt summaries
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Detail' }
+        default: { $ref: '#/components/responses/Error' }
+  /projects/{projectId}/issues/{issueId}/delivery:
+    parameters:
+      - { $ref: '#/components/parameters/Project' }
+      - { $ref: '#/components/parameters/Issue' }
+    get:
+      operationId: previewDelivery
+      summary: Preview creation of a pull request without contacting GitHub
+      responses:
+        '200':
+          description: Local preview
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeliveryPlan' }
+        default: { $ref: '#/components/responses/Error' }
+  /projects/{projectId}/issues/{issueId}/diff:
+    parameters:
+      - { $ref: '#/components/parameters/Project' }
+      - { $ref: '#/components/parameters/Issue' }
+    get:
+      operationId: getVerifiedDiff
+      summary: Read the change accepted by the reviewer and checks
+      responses:
+        '200':
+          description: Local preview
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Diff' }
+        default: { $ref: '#/components/responses/Error' }
+  /projects/{projectId}/issues/{issueId}/timeline:
+    parameters:
+      - { $ref: '#/components/parameters/Project' }
+      - { $ref: '#/components/parameters/Issue' }
+    get:
+      operationId: getTimeline
+      summary: Page through the durable audit history
+      parameters:
+        - in: query
+          name: cursor
+          schema: { $ref: '#/components/schemas/Id' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200':
+          description: Ordered audit records. Absence of nextCursor means the end of this page set.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries]
+                properties:
+                  entries:
+                    type: array
+                    items: { $ref: '#/components/schemas/AuditEntry' }
+                  nextCursor: { $ref: '#/components/schemas/Id' }
+        default: { $ref: '#/components/responses/Error' }
+  /traces/{traceId}/events:
+    get:
+      operationId: getEvents
+      summary: Read events for one execution after an exclusive cursor
+      parameters:
+        - in: path
+          name: traceId
+          required: true
+          schema: { $ref: '#/components/schemas/Id' }
+        - in: query
+          name: after
+          schema: { type: integer, minimum: 0, default: 0 }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200':
+          description: Oldest first. A live tail resumes from nextAfter.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EventPage' }
+              examples:
+                check: { externalValue: examples/events.json }
+        '410': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /artifacts/{artifactId}:
+    get:
+      operationId: getArtifact
+      summary: Read a registered text artifact by opaque handle
+      parameters:
+        - in: path
+          name: artifactId
+          required: true
+          schema: { $ref: '#/components/schemas/Id' }
+      responses:
+        '200':
+          description: Metadata and bounded content after validation and redaction
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [artifact, text, truncated]
+                properties:
+                  artifact: { $ref: '#/components/schemas/Artifact' }
+                  text: { type: string, maxLength: 1048576 }
+                  truncated: { type: boolean }
+        default: { $ref: '#/components/responses/Error' }
+  /changes:
+    get:
+      operationId: subscribeToChanges
+      summary: Upgrade to a WebSocket for invalidation hints
+      description: Authenticated upgrade. Server sends ready first, then Change frames. No client commands or replay.
+      x-server-frame: { $ref: '#/components/schemas/Change' }
+      responses:
+        '101': { description: Switching protocols to WebSocket }
+        '426': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /workspaces:
+    get:
+      operationId: listNamedWorkspaces
+      summary: List explicitly named checkouts without subscribing or scanning search roots
+      responses:
+        '200':
+          description: Aliases and their eligibility for on-demand read-only PR context
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Workspaces' }
+        default: { $ref: '#/components/responses/Error' }
+  /review-targets:
+    get:
+      operationId: resolveReviewTargets
+      summary: Resolve a PR without creating work
+      description: Supply url alone or both headRepository and branch. projectId optionally narrows either query.
+      parameters:
+        - in: query
+          name: url
+          schema: { $ref: '#/components/schemas/PullUrl' }
+        - in: query
+          name: headRepository
+          schema: { type: string, pattern: '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' }
+        - in: query
+          name: branch
+          schema: { type: string, minLength: 1 }
+        - in: query
+          name: projectId
+          schema: { $ref: '#/components/schemas/Id' }
+      responses:
+        '200':
+          description: Exact open PR targets. A tasks target with workspaceVersion allows read-only context from a named checkout.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [projectId, url, headSha]
+                  properties:
+                    projectId: { $ref: '#/components/schemas/Id' }
+                    url: { $ref: '#/components/schemas/PullUrl' }
+                    headSha: { $ref: '#/components/schemas/Sha' }
+                    workspaceVersion: { $ref: '#/components/schemas/Id' }
+                    target: { $ref: '#/components/schemas/Target' }
+        default: { $ref: '#/components/responses/Error' }
+  /commands:
+    post:
+      operationId: submitCommand
+      summary: Submit a typed command with a stable caller-generated UUID
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Command' }
+            examples:
+              answer: { externalValue: examples/answer.json }
+      responses:
+        '200': { $ref: '#/components/responses/Receipt' }
+        '202':
+          description: A pending intent exists. Check its receipt before reporting any effects.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Receipt' }
+                  - properties:
+                      state: { const: pending }
+        '409':
+          description: Stale version, decision, host, PR head or conflicting request ID
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              examples:
+                stale: { externalValue: examples/stale.json }
+        default: { $ref: '#/components/responses/Error' }
+  /commands/{commandId}:
+    get:
+      operationId: getCommand
+      summary: Recover a receipt after a lost response
+      parameters:
+        - in: path
+          name: commandId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { $ref: '#/components/responses/Receipt' }
+        default: { $ref: '#/components/responses/Error' }
+
+components:
+  securitySchemes:
+    operator:
+      type: http
+      scheme: bearer
+  parameters:
+    Project:
+      in: path
+      name: projectId
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    Issue:
+      in: path
+      name: issueId
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    Limit:
+      in: query
+      name: limit
+      schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+  responses:
+    Error:
+      description: Operator error with optional recovery information
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Receipt:
+      description: Inspect state and per-target results before reporting success
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Receipt' }
+          examples:
+            decision: { externalValue: examples/applied.json }
+  schemas:
+    Id:
+      type: string
+      minLength: 1
+      maxLength: 512
+      pattern: '^[^\s\u0000-\u001F\u007F]+$'
+    Time: { type: string, format: date-time }
+    Text: { type: string, minLength: 1, maxLength: 20000, pattern: '\S' }
+    Sha: { type: string, pattern: '^([a-f0-9]{40}|[a-f0-9]{64})$' }
+    PullUrl:
+      type: string
+      format: uri
+      pattern: '^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$'
+    Meta:
+      type: object
+      required: [hostId, instanceId, apiMajor, serverVersion, capabilities, commands]
+      properties:
+        hostId: { $ref: '#/components/schemas/Id' }
+        instanceId: { $ref: '#/components/schemas/Id' }
+        apiMajor: { type: integer, const: 1 }
+        serverVersion: { type: string }
+        slackLastSeen: { $ref: '#/components/schemas/Time' }
+        slackReactions:
+          type: object
+          required: [mode, review, work, seenAt]
+        capabilities: { type: array, items: { type: string }, uniqueItems: true }
+        commands: { type: array, items: { type: string }, uniqueItems: true }
+    ReactionStatus:
+      type: object
+      additionalProperties: false
+      required: [hostId, mode, review, work]
+      properties:
+        hostId: { $ref: '#/components/schemas/Id' }
+        mode: { enum: [live, preview] }
+        review: { type: [string, 'null'], pattern: '^[a-z0-9_+-]{1,100}$' }
+        work: { type: [string, 'null'], pattern: '^[a-z0-9_+-]{1,100}$' }
+        last:
+          type: object
+          additionalProperties: false
+          required: [at, action, outcome]
+          properties:
+            at: { $ref: '#/components/schemas/Time' }
+            action: { enum: [review, work] }
+            outcome: { enum: [accepted, preview, refused] }
+    BriefCursor:
+      type: object
+      additionalProperties: false
+      required: [through, usageThrough]
+      properties:
+        through: { type: integer, minimum: 0, maximum: 9007199254740991 }
+        usageThrough: { type: integer, minimum: 0, maximum: 9007199254740991 }
+    BriefRead:
+      type: object
+      additionalProperties: false
+      required: [hostId, cursor]
+      properties:
+        hostId: { $ref: '#/components/schemas/Id' }
+        cursor: { $ref: '#/components/schemas/BriefCursor' }
+    Cost:
+      type: object
+      required: [through, usd, tokens, priced, unpriced]
+      properties:
+        through: { type: integer, minimum: 0 }
+        usd: { type: [number, 'null'], minimum: 0 }
+        tokens: { type: [integer, 'null'], minimum: 0 }
+        priced: { type: integer, minimum: 0 }
+        unpriced: { type: integer, minimum: 0 }
+    BriefItem:
+      type: object
+      required: [projectId, issueId, project, title]
+      properties:
+        projectId: { $ref: '#/components/schemas/Id' }
+        issueId: { $ref: '#/components/schemas/Id' }
+        project: { type: string }
+        title: { type: string }
+        kind: { type: string }
+        summary: { type: string }
+        at: { $ref: '#/components/schemas/Time' }
+        changes:
+          type: array
+          items:
+            type: object
+            required: [kind, summary]
+            properties:
+              kind: { type: string }
+              summary: { type: string }
+    Brief:
+      type: object
+      required: [hostId, asOf, since, cursor, needs, updates, working, cost, notices, stale, unavailable]
+      properties:
+        hostId: { $ref: '#/components/schemas/Id' }
+        asOf: { $ref: '#/components/schemas/Time' }
+        since: { type: [string, 'null'], format: date-time }
+        cursor: { $ref: '#/components/schemas/BriefCursor' }
+        needs: { type: array, items: { $ref: '#/components/schemas/BriefItem' } }
+        updates: { type: array, items: { $ref: '#/components/schemas/BriefItem' } }
+        working: { type: integer, minimum: 0 }
+        notices: { type: integer, minimum: 0 }
+        stale: { type: integer, minimum: 0 }
+        unavailable: { type: integer, minimum: 0 }
+        cost: { $ref: '#/components/schemas/Cost' }
+    Stats:
+      type: object
+      required: [hostId, asOf, totals, shortcuts, reviews, cost, merges, pairs, unavailable, stale]
+      properties:
+        hostId: { $ref: '#/components/schemas/Id' }
+        asOf: { $ref: '#/components/schemas/Time' }
+        totals:
+          type: object
+          required: [workflows, reviewed, firstPass, revisions, planned, verificationFailures, asked, intervened, followUps, clean, neededFixes]
+          additionalProperties: { type: integer, minimum: 0 }
+        shortcuts:
+          type: object
+          required: [evaluated, flagged, pending, examples]
+          properties:
+            evaluated: { type: integer, minimum: 0 }
+            flagged: { type: integer, minimum: 0 }
+            pending: { type: integer, minimum: 0 }
+            examples: { type: array, items: { type: object, required: [projectId, issueId, reasons] } }
+        reviews: { type: object, required: [completed, failed], additionalProperties: { type: integer, minimum: 0 } }
+        cost: { $ref: '#/components/schemas/Cost' }
+        merges:
+          type: object
+          required: [changes, priced, partial, usd, meanUsd]
+          properties:
+            changes: { type: integer, minimum: 0 }
+            priced: { type: integer, minimum: 0 }
+            partial: { type: integer, minimum: 0 }
+            usd: { type: [number, 'null'], minimum: 0 }
+            meanUsd: { type: [number, 'null'], minimum: 0 }
+        pairs:
+          type: array
+          items:
+            type: object
+            required: [implementer, reviewer, reviewed, firstPass, revisions]
+            properties:
+              implementer: { type: string }
+              reviewer: { type: string }
+              reviewed: { type: integer, minimum: 1 }
+              firstPass: { type: integer, minimum: 0 }
+              revisions: { type: integer, minimum: 0 }
+        unavailable: { type: integer, minimum: 0 }
+        stale: { type: integer, minimum: 0 }
+    Discovery:
+      type: object
+      required: [hostId, items, warnings]
+      properties:
+        hostId: { $ref: '#/components/schemas/Id' }
+        warnings: { type: array, items: { type: string } }
+        items:
+          type: array
+          items:
+            type: object
+            required: [projectId, project, kind, url, title]
+            properties:
+              projectId: { $ref: '#/components/schemas/Id' }
+              project: { type: string }
+              kind: { enum: [reviews, assigned] }
+              url: { type: string, format: uri }
+              title: { type: string }
+    Project:
+      type: object
+      required: [projectId, name, version, coordinator, autoPaused, stale]
+      properties:
+        projectId: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        version: { $ref: '#/components/schemas/Id' }
+        githubRepository: { type: string, description: Canonical base owner/repository }
+        coordinator: { type: string, enum: [starting, running, stopping, stopped, exited, failed-to-start] }
+        autoPaused: { type: boolean }
+        stale: { type: boolean }
+        refreshedAt: { $ref: '#/components/schemas/Time' }
+    Snapshot:
+      type: object
+      required: [hostId, instanceId, asOf, projects, issues, notices]
+      properties:
+        hostId: { $ref: '#/components/schemas/Id' }
+        instanceId: { $ref: '#/components/schemas/Id' }
+        asOf: { $ref: '#/components/schemas/Time' }
+        projects: { type: array, items: { $ref: '#/components/schemas/Project' } }
+        issues: { type: array, items: { $ref: '#/components/schemas/Issue' } }
+        notices: { type: array, items: { $ref: '#/components/schemas/Notice' } }
+        taskCapacity:
+          type: object
+          required: [maximum, running, budgetPercent, resumePercent]
+          properties:
+            maximum: { type: integer, minimum: 1 }
+            running: { type: integer, minimum: 0 }
+            budgetPercent: { type: number }
+            resumePercent: { type: number }
+            cpuPercent: { type: number }
+            memoryPercent: { type: number }
+            pausedFor: { type: array, items: { enum: [cpu, memory] } }
+    Notice:
+      type: object
+      required: [noticeId, kind, summary]
+      properties:
+        noticeId: { $ref: '#/components/schemas/Id' }
+        canReconcile: { type: boolean, description: A read-only GitHub lookup can verify this merge attempt. }
+        projectId: { $ref: '#/components/schemas/Id' }
+        toolCallId: { $ref: '#/components/schemas/Id' }
+        kind: { type: string, enum: [coordinator-input, coordinator-failed, launch-needed, stale-store, history-degraded, uncertain-effect] }
+        summary: { type: string }
+    Target:
+      type: object
+      additionalProperties: false
+      required: [projectId, issueId, version]
+      properties:
+        projectId: { $ref: '#/components/schemas/Id' }
+        issueId: { $ref: '#/components/schemas/Id' }
+        version: { $ref: '#/components/schemas/Id' }
+    Issue:
+      type: object
+      required: [target, title, status, phase, displayState, actions]
+      properties:
+        target: { $ref: '#/components/schemas/Target' }
+        title: { type: string }
+        status: { type: string, enum: [open, in_progress, blocked, closed] }
+        phase:
+          type: [string, 'null']
+          enum: [draft, ready, planning, plan_review, implementing, reviewing, revising, verifying, accepted, escalated, null]
+        pushStatus: { type: string }
+        displayState: { type: string, enum: [paused, ready, working, reviewing, done, escalated] }
+        actions:
+          type: array
+          uniqueItems: true
+          items: { type: string }
+          description: Currently eligible command kinds. Client must also support the kind.
+        attention: { $ref: '#/components/schemas/Attention' }
+        pullRequest:
+          type: object
+          required: [url, state]
+          properties:
+            url: { $ref: '#/components/schemas/PullUrl' }
+            state: { type: string, enum: [OPEN, CLOSED, MERGED, UNKNOWN] }
+            headSha: { $ref: '#/components/schemas/Sha' }
+            githubHead: { $ref: '#/components/schemas/Sha' }
+            changed: { type: boolean }
+            checkedAt: { $ref: '#/components/schemas/Time' }
+            mergedAt: { type: [string, 'null'], format: date-time }
+            checks: { enum: [passing, failing, pending, unknown, none] }
+            checksFailed: { type: integer, minimum: 0 }
+            checksTotal: { type: integer, minimum: 0 }
+            reviewDecision: { enum: [APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED] }
+            mergeState: { type: string }
+            draft: { type: boolean }
+            comments: { type: integer, minimum: 0 }
+            reviews: { type: integer, minimum: 0 }
+        current: { $ref: '#/components/schemas/Execution' }
+        task:
+          type: object
+          properties:
+            mode: { enum: [workflow, inspect, standalone] }
+            state: { enum: [queued, working, decision, verified, delivered, failed, halted, interrupted] }
+            paths: { $ref: '#/components/schemas/Paths' }
+            after: { $ref: '#/components/schemas/Prerequisites' }
+            batchId: { type: string, format: uuid }
+            waitingFor: { type: array, items: { type: string } }
+            queuePosition: { type: integer, minimum: 1 }
+            runningTasks: { type: array, items: { type: string } }
+            queueLimit: { type: integer, minimum: 1 }
+            queueReason: { type: string }
+            editSource:
+              type: object
+              description: PR commit that this local edit started from, and the private review task that originated it. A direct request to change a PR has no review task and no issueId.
+              required: [headSha]
+              properties:
+                issueId: { $ref: '#/components/schemas/Id' }
+                headSha: { $ref: '#/components/schemas/Sha' }
+            reviewContext:
+              type: object
+              description: Local commit available to the named checkout review tools, independent of the pinned PR diff.
+              required: [kind, commit]
+              properties:
+                kind: { enum: [head, base, local] }
+                commit: { $ref: '#/components/schemas/Sha' }
+        unconfirmedHalt: { type: boolean }
+        leaseExpiresAt: { $ref: '#/components/schemas/Time' }
+    Attention:
+      type: object
+      required: [attentionId, kind, summary]
+      properties:
+        attentionId: { $ref: '#/components/schemas/Id' }
+        kind: { type: string, enum: [decision, plan, escalated, interrupted, review-ready, review-failed, unreviewed, draft, halted, delivered, verified] }
+        summary: { type: string }
+        decisionId: { $ref: '#/components/schemas/Id' }
+        planId: { $ref: '#/components/schemas/Id' }
+        suggestedAnswer:
+          type: string
+          maxLength: 1100
+          description: A reply that the host drafted for this decision. A client can offer it for the operator to accept or edit. The host applies it only when it arrives in an answer command.
+      if:
+        properties:
+          kind: { const: decision }
+      then:
+        required: [decisionId]
+      else:
+        not:
+          required: [decisionId]
+    Detail:
+      type: object
+      required: [issue, executions, artifacts]
+      properties:
+        issue: { $ref: '#/components/schemas/Issue' }
+        description: { type: string }
+        acceptanceCriteria: { type: string }
+        plan: { type: string }
+        planning: { type: string }
+        review: { type: string }
+        workspace: { type: string }
+        worktreeCleanup:
+          type: object
+          description: Local checkout disposition after a confirmed merge. Branches and issue history are retained.
+          required: [state, reason]
+          properties:
+            state: { type: string, enum: [removed, kept, missing] }
+            reason: { type: string }
+        result:
+          type: string
+          description: Public task output or the saved Markdown report for the current implementation.
+        resultTraceId:
+          allOf: [{ $ref: '#/components/schemas/Id' }]
+          description: Execution trace for a saved implementation report, when available.
+        failedCheckOutput:
+          type: string
+          description: Saved command and log tail for the current attempt's failed verification check.
+        turns: { type: array, items: { type: object } }
+        executions: { type: array, items: { $ref: '#/components/schemas/Execution' } }
+        artifacts: { type: array, items: { $ref: '#/components/schemas/Artifact' } }
+    Artifact:
+      type: object
+      required: [artifactId, kind, label]
+      properties:
+        artifactId: { $ref: '#/components/schemas/Id' }
+        kind: { type: string, enum: [plan, patch, check, review, proof] }
+        label: { type: string }
+        revision: { type: string }
+        traceId: { $ref: '#/components/schemas/Id' }
+    AuditEntry:
+      type: object
+      required: [at, kind, summary]
+      properties:
+        at: { $ref: '#/components/schemas/Time' }
+        kind: { type: string }
+        summary: { type: string }
+        actor: { type: string }
+        runId: { $ref: '#/components/schemas/Id' }
+        executionId: { $ref: '#/components/schemas/Id' }
+        artifactIds: { type: array, items: { $ref: '#/components/schemas/Id' } }
+    Execution:
+      type: object
+      required: [traceId, runId, role, state, coverage]
+      properties:
+        traceId: { $ref: '#/components/schemas/Id' }
+        runId: { $ref: '#/components/schemas/Id', description: Workflow run ID or daemon-assigned PR review attempt ID }
+        executionId: { $ref: '#/components/schemas/Id' }
+        leaseEpoch: { type: integer, minimum: 0 }
+        role: { type: string }
+        model: { type: string }
+        thinkingLevel: { type: string }
+        state: { type: string, enum: [requested, accepted, queued, starting, working, quiet, succeeded, failed, interrupted, finished, unknown] }
+        coverage: { type: string, enum: [full, partial, expired, unavailable] }
+        coverageReason: { type: string }
+        startedAt: { $ref: '#/components/schemas/Time' }
+        lastTool: { type: string }
+        toolCalls: { type: integer, minimum: 0 }
+        lastActivityAt: { $ref: '#/components/schemas/Time' }
+        queuePosition: { type: integer, minimum: 1 }
+        summary: { type: string }
+    EventPage:
+      type: object
+      required: [traceId, events, nextAfter, hasMore, settled]
+      properties:
+        traceId: { $ref: '#/components/schemas/Id' }
+        events: { type: array, maxItems: 500, items: { $ref: '#/components/schemas/Event' } }
+        nextAfter: { type: integer, minimum: 0 }
+        hasMore: { type: boolean }
+        settled: { type: boolean }
+    Event:
+      type: object
+      required: [seq, at, kind, summary]
+      properties:
+        seq: { type: integer, minimum: 1 }
+        at: { $ref: '#/components/schemas/Time' }
+        kind: { type: string, enum: [lifecycle, progress, message, reasoning-summary, tool-start, tool-end, artifact, gap] }
+        summary: { type: string, maxLength: 4096 }
+        toolCallId: { $ref: '#/components/schemas/Id' }
+        tool: { type: string }
+        durationMs: { type: integer, minimum: 0 }
+        outcome: { type: string }
+        artifactId: { $ref: '#/components/schemas/Id' }
+        truncated: { type: boolean }
+      if:
+        properties:
+          kind: { enum: [tool-start, tool-end] }
+      then:
+        required: [toolCallId, tool]
+    Change:
+      type: object
+      required: [hostId, instanceId, topic]
+      properties:
+        hostId: { $ref: '#/components/schemas/Id' }
+        instanceId: { $ref: '#/components/schemas/Id' }
+        topic: { type: string, enum: [ready, work, trace, receipt, resync] }
+        projectId: { $ref: '#/components/schemas/Id' }
+        traceId: { $ref: '#/components/schemas/Id' }
+        commandId: { type: string, format: uuid }
+    Command:
+      type: object
+      additionalProperties: false
+      required: [hostId, commandId, action]
+      properties:
+        hostId: { $ref: '#/components/schemas/Id' }
+        commandId: { type: string, format: uuid }
+        action:
+          oneOf:
+            - { $ref: '#/components/schemas/Create' }
+            - { $ref: '#/components/schemas/Import' }
+            - { $ref: '#/components/schemas/Review' }
+            - { $ref: '#/components/schemas/ReviewBatch' }
+            - { $ref: '#/components/schemas/ReviewEdits' }
+            - { $ref: '#/components/schemas/Answer' }
+            - { $ref: '#/components/schemas/FollowUp' }
+            - { $ref: '#/components/schemas/IssueControl' }
+            - { $ref: '#/components/schemas/PlanDecision' }
+            - { $ref: '#/components/schemas/Merge' }
+            - { $ref: '#/components/schemas/Reconcile' }
+            - { $ref: '#/components/schemas/Deliver' }
+            - { $ref: '#/components/schemas/Delete' }
+            - { $ref: '#/components/schemas/Coordinator' }
+            - { $ref: '#/components/schemas/ProjectAdd' }
+            - { $ref: '#/components/schemas/ProjectRemove' }
+            - { $ref: '#/components/schemas/WorkspaceAdd' }
+            - { $ref: '#/components/schemas/WorkspaceRemove' }
+            - { $ref: '#/components/schemas/Run' }
+    Paths:
+      type: array
+      maxItems: 6
+      uniqueItems: true
+      items: { type: string, minLength: 1, maxLength: 4096 }
+    Prerequisites:
+      type: array
+      maxItems: 10
+      uniqueItems: true
+      items: { $ref: '#/components/schemas/Id' }
+    PlanRequest:
+      type: object
+      additionalProperties: false
+      required: [hostId, description]
+      properties:
+        hostId: { $ref: '#/components/schemas/Id' }
+        description: { $ref: '#/components/schemas/Text' }
+        reviewTarget: { $ref: '#/components/schemas/Target', description: Preview edits from this review only. The host selects the source. }
+        paths: { $ref: '#/components/schemas/Paths' }
+        after: { $ref: '#/components/schemas/Prerequisites' }
+        scratch: { type: boolean }
+        readOnly: { type: boolean }
+    TaskPlans:
+      type: object
+      required: [hostId, choices]
+      properties:
+        hostId: { $ref: '#/components/schemas/Id' }
+        via:
+          const: slack
+          description: One private review or batch of pinned PRs from one Slack message. Preview metadata only.
+        choices:
+          type: array
+          items:
+            type: object
+            required: [label, location, action]
+            properties:
+              label: { type: string }
+              location: { type: string }
+              action:
+                oneOf:
+                  - { $ref: '#/components/schemas/Run' }
+                  - { $ref: '#/components/schemas/Review' }
+                  - { $ref: '#/components/schemas/ReviewBatch' }
+                  - { $ref: '#/components/schemas/ReviewEdits' }
+    Run:
+      type: object
+      additionalProperties: false
+      required: [kind, description, mode, paths, workspaceVersion]
+      properties:
+        kind: { const: run }
+        description: { $ref: '#/components/schemas/Text' }
+        mode: { enum: [workflow, inspect, standalone] }
+        paths: { $ref: '#/components/schemas/Paths' }
+        projectId: { $ref: '#/components/schemas/Id' }
+        workspaceVersion: { $ref: '#/components/schemas/Id' }
+        baseCommit: { $ref: '#/components/schemas/Sha' }
+        baseBranch: { type: string }
+        githubRepository: { type: string }
+        after: { $ref: '#/components/schemas/Prerequisites' }
+    Workspaces:
+      type: object
+      required: [hostId, workspaces]
+      properties:
+        hostId: { $ref: '#/components/schemas/Id' }
+        workspaces:
+          type: array
+          items:
+            type: object
+            required: [name, path, available, review, version]
+            properties:
+              name: { type: string }
+              path: { type: string }
+              available: { type: boolean }
+              githubRepository: { type: string }
+              review: { type: boolean, description: Unique named checkout for this origin. Registered projects take precedence. }
+              version: { $ref: '#/components/schemas/Id' }
+    WorkspaceAdd:
+      type: object
+      additionalProperties: false
+      required: [kind, name, path]
+      properties:
+        kind: { const: workspace-add }
+        name: { type: string, minLength: 1, maxLength: 150 }
+        path: { type: string, minLength: 1, maxLength: 4096 }
+    WorkspaceRemove:
+      type: object
+      additionalProperties: false
+      required: [kind, name, version]
+      properties:
+        kind: { const: workspace-remove }
+        name: { type: string, minLength: 1 }
+        version: { $ref: '#/components/schemas/Id' }
+    ProjectAdd:
+      type: object
+      additionalProperties: false
+      required: [kind, path]
+      properties:
+        kind: { const: project-add }
+        path: { type: string, minLength: 1, maxLength: 4096, description: Absolute or home-relative Git checkout root on the work host }
+    ProjectRemove:
+      type: object
+      additionalProperties: false
+      required: [kind, projectId, version, confirmed]
+      properties:
+        kind: { const: project-remove }
+        projectId: { $ref: '#/components/schemas/Id' }
+        version: { $ref: '#/components/schemas/Id' }
+        confirmed: { const: true }
+    Create:
+      type: object
+      additionalProperties: false
+      required: [kind, projectId, description]
+      properties:
+        kind: { const: create }
+        projectId: { $ref: '#/components/schemas/Id' }
+        description: { $ref: '#/components/schemas/Text' }
+        priority: { type: integer, minimum: 0, maximum: 4 }
+    Import:
+      type: object
+      description: With slack-thread-imports, a Slack parent or reply link copies the full thread through the operator's Pi Slack MCP and starts work in the selected project. Use a task plan for a private PR review.
+      additionalProperties: false
+      required: [kind, projectId, urls]
+      properties:
+        kind: { const: import }
+        force: { type: boolean, default: false, description: Explicit duplicate creation requested by a person }
+        projectId: { $ref: '#/components/schemas/Id' }
+        urls:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { type: string, format: uri, pattern: '^https://' }
+        instructions: { $ref: '#/components/schemas/Text' }
+    ReviewEdits:
+      type: object
+      description: Start a separate workflow at the reviewed PR commit. Edits stay local unless the operator supplies pushReviewedHead.
+      additionalProperties: false
+      required: [kind, target, instructions, url, headSha, workspaceVersion]
+      properties:
+        kind: { const: review-edits }
+        pushReviewedHead: { $ref: '#/components/schemas/Sha', description: "With review-edit-push, authorize one verified update to this PR at the exact reviewed head." }
+        target: { $ref: '#/components/schemas/Target' }
+        instructions: { $ref: '#/components/schemas/Text' }
+        url: { $ref: '#/components/schemas/PullUrl' }
+        headSha: { $ref: '#/components/schemas/Sha' }
+        workspaceVersion: { $ref: '#/components/schemas/Id' }
+    ReviewBatch:
+      type: object
+      additionalProperties: false
+      required: [kind, description, items]
+      description: A single private review batch. Each PR has its own task, head, dependency and timeout. Revalidated together before dispatch.
+      properties:
+        kind: { const: review-batch }
+        description: { $ref: '#/components/schemas/Text' }
+        items:
+          type: array
+          minItems: 2
+          maxItems: 20
+          uniqueItems: true
+          items:
+            type: object
+            additionalProperties: false
+            required: [url, headSha, title]
+            properties:
+              url: { $ref: '#/components/schemas/PullUrl' }
+              headSha: { $ref: '#/components/schemas/Sha' }
+              title: { type: string, maxLength: 180 }
+              after:
+                allOf: [{ $ref: '#/components/schemas/PullUrl' }]
+                description: Another PR in this batch that must complete first.
+              workspaceVersion: { $ref: '#/components/schemas/Id' }
+              subscription: { $ref: '#/components/schemas/Id' }
+    Review:
+      type: object
+      additionalProperties: false
+      required: [kind, projectId, url, headSha]
+      properties:
+        kind: { enum: [review, review-again] }
+        instructions: { type: string, minLength: 1, maxLength: 4000, pattern: '\S' }
+        projectId: { $ref: '#/components/schemas/Id' }
+        url: { $ref: '#/components/schemas/PullUrl' }
+        headSha: { $ref: '#/components/schemas/Sha' }
+        workspaceVersion: { $ref: '#/components/schemas/Id' }
+        target: { $ref: '#/components/schemas/Target' }
+      dependentSchemas:
+        workspaceVersion:
+          properties:
+            projectId: { const: tasks }
+            kind: { const: review }
+          not: { required: [target] }
+      if:
+        properties:
+          kind: { const: review-again }
+      then:
+        required: [target]
+      else:
+        not: { required: [instructions] }
+    Answer:
+      type: object
+      additionalProperties: false
+      required: [kind, target, decisionId, instructions]
+      properties:
+        kind: { const: answer }
+        target: { $ref: '#/components/schemas/Target' }
+        decisionId: { $ref: '#/components/schemas/Id' }
+        instructions: { $ref: '#/components/schemas/Text' }
+    FollowUp:
+      type: object
+      additionalProperties: false
+      required: [kind, target, instructions]
+      properties:
+        kind: { const: follow-up }
+        pushReviewedHead: { $ref: '#/components/schemas/Sha', description: "With review-edit-push, start project review edits and push after verification at this exact reviewed head." }
+        target: { $ref: '#/components/schemas/Target' }
+        instructions: { $ref: '#/components/schemas/Text' }
+    IssueControl:
+      type: object
+      additionalProperties: false
+      required: [kind, target]
+      properties:
+        kind: { enum: [halt, resume, close] }
+        target: { $ref: '#/components/schemas/Target' }
+        acceptanceCriteria: { $ref: '#/components/schemas/Text' }
+      if:
+        required: [acceptanceCriteria]
+      then:
+        properties:
+          kind: { const: resume }
+    PlanDecision:
+      type: object
+      additionalProperties: false
+      required: [kind, target, planId]
+      properties:
+        kind: { enum: [approve-plan, reject-plan] }
+        target: { $ref: '#/components/schemas/Target' }
+        planId: { $ref: '#/components/schemas/Id' }
+        feedback: { $ref: '#/components/schemas/Text' }
+      if:
+        properties:
+          kind: { const: reject-plan }
+      then:
+        required: [feedback]
+      else:
+        not:
+          required: [feedback]
+    Deliver:
+      type: object
+      additionalProperties: false
+      required: [kind, target, repository, baseCommit, baseBranch, tree, branch, title, confirmed]
+      properties:
+        kind: { const: deliver }
+        target: { $ref: '#/components/schemas/Target' }
+        repository: { type: string }
+        baseBranch: { type: string }
+        baseCommit: { $ref: '#/components/schemas/Sha' }
+        tree: { $ref: '#/components/schemas/Sha' }
+        branch: { type: string }
+        title: { type: string }
+        confirmed: { const: true }
+    DeliveryPlan:
+      type: object
+      required: [hostId, action, stat]
+      properties:
+        hostId: { $ref: '#/components/schemas/Id' }
+        action: { $ref: '#/components/schemas/Deliver' }
+        stat: { type: string }
+    Diff:
+      type: object
+      required: [hostId, target, diff]
+      properties:
+        hostId: { $ref: '#/components/schemas/Id' }
+        target: { $ref: '#/components/schemas/Target' }
+        diff: { type: string }
+    Reconcile:
+      type: object
+      description: Verify an uncertain merge against GitHub and record the outcome. Never retries the original operation.
+      additionalProperties: false
+      required: [kind, receiptId]
+      properties:
+        kind: { const: reconcile }
+        receiptId: { type: string, format: uuid }
+    Merge:
+      type: object
+      additionalProperties: false
+      required: [kind, target, headSha, confirmed]
+      properties:
+        kind: { const: merge }
+        target: { $ref: '#/components/schemas/Target' }
+        headSha: { $ref: '#/components/schemas/Sha' }
+        confirmed: { const: true }
+    Delete:
+      type: object
+      additionalProperties: false
+      required: [kind, target, confirmed]
+      properties:
+        kind: { const: delete }
+        target: { $ref: '#/components/schemas/Target' }
+        confirmed: { const: true }
+    Coordinator:
+      type: object
+      additionalProperties: false
+      required: [kind, projectId, version]
+      properties:
+        kind: { enum: [start-coordinator, stop-coordinator] }
+        projectId: { $ref: '#/components/schemas/Id' }
+        version: { $ref: '#/components/schemas/Id' }
+    Receipt:
+      type: object
+      required: [hostId, commandId, state, summary, results, warnings]
+      properties:
+        hostId: { $ref: '#/components/schemas/Id' }
+        commandId: { type: string, format: uuid }
+        state: { type: string, enum: [pending, applied, partial, rejected, unknown] }
+        resolution: { type: string, description: Verified evidence recorded separately from the immutable original response. }
+        pushTarget:
+          type: object
+          required: [projectId, issueId, url, headSha, branch, base]
+          properties:
+            projectId: { $ref: '#/components/schemas/Id' }
+            issueId: { $ref: '#/components/schemas/Id' }
+            url: { $ref: '#/components/schemas/PullUrl' }
+            headSha: { $ref: '#/components/schemas/Sha' }
+            branch: { type: string }
+            base: { type: string }
+            binding: { type: string }
+            commit: { $ref: '#/components/schemas/Sha' }
+        mergeTarget:
+          type: object
+          required: [projectId, issueId, url, headSha]
+          properties:
+            projectId: { $ref: '#/components/schemas/Id' }
+            issueId: { $ref: '#/components/schemas/Id' }
+            url: { $ref: '#/components/schemas/PullUrl' }
+            headSha: { $ref: '#/components/schemas/Sha' }
+        summary: { type: string }
+        results:
+          type: array
+          items:
+            type: object
+            required: [projectId, outcome]
+            properties:
+              projectId: { $ref: '#/components/schemas/Id' }
+              issueId: { $ref: '#/components/schemas/Id' }
+              sourceRef: { type: string }
+              outcome: { type: string }
+              traceId: { $ref: '#/components/schemas/Id' }
+              started: { type: boolean }
+        warnings: { type: array, items: { type: string } }
+    Problem:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        receipt: { $ref: '#/components/schemas/Receipt' }
+        earliestSeq: { type: integer, minimum: 1 }
+        recovery: { type: string }
