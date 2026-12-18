@@ -665,7 +665,19 @@ func write(name string, args []string) error {
 				}
 			}
 			a["decisionId"] = i.Attention.Decision
-			a["instructions"], e = input(args[1:], i.Attention.Summary)
+			prompt := i.Attention.Summary
+			// Only a person at a terminal can accept the host's draft.
+			draft := draftAnswer(i)
+			if opt.json || !tty() || len(args) > 1 {
+				draft = ""
+			}
+			if draft != "" {
+				prompt += "\n\nDraft answer\n" + draft + "\n\nPress Enter to accept the draft, or type a different answer."
+			}
+			a["instructions"], e = input(args[1:], prompt)
+			if e == nil && draft != "" && val(a, "instructions") == "" {
+				a["instructions"] = draft
+			}
 		case "push":
 			if !slices.Contains(cli.Meta.Capabilities, "pr-push") {
 				return fail(4, "Update workgraphd for linked PR pushes.")

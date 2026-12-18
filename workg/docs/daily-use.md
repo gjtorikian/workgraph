@@ -107,6 +107,8 @@ A Git implementation starts from a committed revision. The planner usually runs 
 
 For a one-off checkout without a detected check, the Inbox asks for one before starting Pi. Use **Answer decision** or `workg answer REF`. Reply with `/check` followed by the exact command, for example `/check make test`. It runs in a clean checkout on the host, so include required setup on that line and leave out secrets. Close the task if you don't want to run a command.
 
+The host can draft the command for you. Put one PR link from the same repository in the request, for example `fix the lint errors on PR_URL`. The host reads your words to select the kinds of check: format, lint, types, build and test. If you refer to CI, it also reads the names of the failed checks on the PR. The PR file list selects the packages. The card then shows **Draft answer**. Press **a** to put the draft in the answer field, then **Enter** to accept it. Edit the text first to change it, or press **Ctrl+U** to clear it. In a shell, `workg answer REF` shows the draft, and **Enter** accepts it. The host runs a draft only after you accept it.
+
 **Verified** means the change is local. Substitute the reference from the Inbox for `REF`.
 
 - **Inspect** with **v** or `workg diff REF`.

@@ -128,6 +128,8 @@ func (m model) readingPage(i client.Issue, w, h int) readingPage {
 			keys[0] = "↵ Preview edits"
 		} else if m.editing == "follow-up" && reviewTask(i) {
 			keys[0] = "↵ Ask (read-only)"
+		} else if m.holdsDraft() {
+			keys[0] = "↵ Accept draft"
 		}
 	case m.section == "tool" || m.background():
 		keys = []string{"Esc back", "Space page", "G end"}

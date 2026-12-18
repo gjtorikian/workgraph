@@ -47,7 +47,7 @@ Use **↑↓** to scroll. **Tab** shows reviewer runs and takes you back to the 
 
 ## Review locally and choose delivery
 
-System One can skip the written plan for low-priority work. A missing score keeps planning on. Checks and independent review still apply. If a one-off repo has no default check, answer the Inbox question with `/check` and a single verification command for that task.
+System One can skip the written plan for low-priority work. A missing score keeps planning on. Checks and independent review still apply. If a one-off repo has no default check, the Inbox asks for one. When the request links one PR in that repo, the host drafts the command. Press **a**, then **Enter** to accept the draft, or edit it first. With no draft, answer with `/check` and a single verification command for that task.
 
 A **verified** result waits locally. Use **v** to view the diff and **f** for changes. Choose **Workgraph · Make a PR** in Rex or press **d** to preview. Confirming pushes the reviewed tree to a new branch and opens one PR. A follow-up of “make a PR” opens the same preview. Cancel to leave the work local, or use `workg close REF` to archive it.
 

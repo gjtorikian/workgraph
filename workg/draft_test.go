@@ -1,0 +1,120 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/gjtorikian/workg/client"
+)
+
+const checkDraft = "/check (cd tools/links && npm run ci:lint)"
+
+func draftCard(suggested string) client.Issue {
+	return client.Issue{
+		Target:  client.Target{ProjectID: "tasks", IssueID: "t-1", Version: "v1"},
+		Title:   "fix the lint errors",
+		Status:  "blocked",
+		State:   "escalated",
+		Actions: []string{"answer", "close"},
+		Task:    &client.Task{State: "decision", Mode: "workflow"},
+		Attention: &client.Attention{
+			ID: "a1", Kind: "decision", Decision: "d1",
+			Summary:   "No check detected for app. Draft from your request: tools/links (ci:lint).",
+			Suggested: suggested,
+		},
+	}
+}
+
+// The host drafts the answer. The operator sends it. One Enter is the approval.
+func TestInboxOffersTheDraftAndSendsItOnEnter(t *testing.T) {
+	card := draftCard(checkDraft)
+	var sent atomic.Value
+	connectTestHost(t, httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/meta":
+			json.NewEncoder(w).Encode(client.Meta{HostID: "local", APIMajor: 1, Commands: []string{"run", "answer"}})
+		case "POST /api/v1/commands":
+			var req obj
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Error(err)
+			}
+			sent.Store(req)
+			json.NewEncoder(w).Encode(obj{"hostId": "local", "commandId": req["commandId"], "state": "applied", "summary": "Task queued", "results": []obj{}, "warnings": []string{}})
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+			http.NotFound(w, r)
+		}
+	})))
+	m := &model{section: "inbox", s: client.Snapshot{HostID: "local", Issues: []client.Issue{card}}, w: 80, h: 24}
+	m.selectFirst()
+
+	press(m, "enter")
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "Draft answer") || !strings.Contains(view, "npm run ci:lint") {
+		t.Fatal(view)
+	}
+	press(m, "a")
+	if m.editing != "answer" || m.draft != checkDraft || m.draftCursor != len([]rune(checkDraft)) {
+		t.Fatal(m.editing, m.draft, m.draftCursor)
+	}
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "accept draft") || !strings.Contains(view, "↵ Accept draft") || strings.Contains(view, "↵ Send") {
+		t.Fatal(view)
+	}
+	if sent.Load() != nil {
+		t.Fatal("sent the draft before the operator accepted it")
+	}
+	cmd := press(m, "enter")
+	if cmd == nil {
+		t.Fatal(m.notice)
+	}
+	cmd()
+	req, _ := sent.Load().(obj)
+	action, _ := req["action"].(obj)
+	if action["kind"] != "answer" || action["decisionId"] != "d1" || action["instructions"] != checkDraft {
+		t.Fatal(req)
+	}
+}
+
+func TestOperatorCanReplaceTheDraft(t *testing.T) {
+	old := cli
+	t.Cleanup(func() { cli = old })
+	cli = &client.Client{Meta: client.Meta{HostID: "local", Commands: []string{"run", "answer"}}}
+	m := &model{section: "inbox", s: client.Snapshot{HostID: "local", Issues: []client.Issue{draftCard(checkDraft)}}, w: 80, h: 24}
+	m.selectFirst()
+	press(m, "a")
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlU})
+	*m = next.(model)
+	if m.draft != "" {
+		t.Fatal(m.draft)
+	}
+	press(m, "/check make lint")
+	if view := ansi.Strip(m.View()); m.draft != "/check make lint" || strings.Contains(view, "ccept draft") || !strings.Contains(view, "↵ Send") {
+		t.Fatal(m.draft, view)
+	}
+}
+
+func TestDraftAnswerIsOneCleanLineForDecisionsOnly(t *testing.T) {
+	if got := draftAnswer(draftCard("  /check make\x1b[2J lint\n&& true\u202e ")); got != "/check make lint && true" {
+		t.Fatalf("%q", got)
+	}
+	verified := draftCard(checkDraft)
+	verified.Attention.Kind = "verified"
+	if draftAnswer(verified) != "" || draftAnswer(client.Issue{}) != "" {
+		t.Fatal("offered a draft without a decision")
+	}
+	// An older host sends no draft. The answer field starts empty.
+	old := cli
+	t.Cleanup(func() { cli = old })
+	cli = &client.Client{Meta: client.Meta{HostID: "local", Commands: []string{"run", "answer"}}}
+	m := &model{section: "inbox", s: client.Snapshot{HostID: "local", Issues: []client.Issue{draftCard("")}}, w: 80, h: 24}
+	m.selectFirst()
+	press(m, "a")
+	if view := ansi.Strip(m.View()); m.editing != "answer" || m.draft != "" || strings.Contains(view, "ccept draft") {
+		t.Fatal(m.draft, view)
+	}
+}

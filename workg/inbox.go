@@ -397,6 +397,21 @@ func (m *model) newTask() {
 	m.feedback = false
 	m.bound, _ = m.current()
 }
+
+// draftAnswer returns the reply that the host drafted for a pending decision.
+// It is one line of text from the host. Remove control characters from it.
+func draftAnswer(i client.Issue) string {
+	if i.Attention == nil || i.Attention.Kind != "decision" {
+		return ""
+	}
+	return strings.TrimSpace(strings.ReplaceAll(safe(i.Attention.Suggested), "\n", " "))
+}
+
+// holdsDraft reports whether the answer field holds the host's draft with no
+// change from the operator.
+func (m model) holdsDraft() bool {
+	return m.section == "compose" && m.editing == "answer" && m.draft != "" && m.draft == draftAnswer(m.bound)
+}
 func (m model) inline() bool {
 	return m.section == "compose" && m.editChoice == nil && (m.editing == "review-edits" || m.editing == "answer" || m.editing == "follow-up" || m.editing == "reject-plan" || m.feedback || m.editing == "run" && len(m.taskChoices) == 0)
 }
@@ -577,6 +592,11 @@ func (m model) issueBody(i client.Issue, w int) []string {
 		(i.PR == nil || !strings.HasPrefix(a.Summary, "GitHub · ")) &&
 		(!loaded || d.Result == "" || i.Task == nil && a.Kind != "verified") {
 		outcome(a.Summary)
+	}
+	if draft := draftAnswer(i); draft != "" && reason == "" {
+		// A command is not Markdown. Show it as plain text.
+		lines = append(lines, "", accent.Render("Draft answer"))
+		plain(draft)
 	}
 	if reason == "" {
 		lines = append(lines, activityLines(i, d, loaded, w)...)

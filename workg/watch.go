@@ -466,6 +466,11 @@ func (m *model) action(kind string) tea.Cmd {
 	m.editing = kind
 	m.draft = ""
 	m.draftCursor = 0
+	if kind == "answer" {
+		// Put the host's draft in the field. Enter accepts it. Ctrl+U clears it.
+		m.draft = draftAnswer(i)
+		m.draftCursor = utf8.RuneCountInString(m.draft)
+	}
 	if m.section != "issue" {
 		m.scroll = 0
 	}
@@ -1713,6 +1718,9 @@ func (m model) layout(w, h int) screenLayout {
 	}
 	if m.section == "compose" {
 		hints = "↵ send  ↑↓ scroll  Esc cancel"
+		if m.holdsDraft() {
+			hints = "↵ accept draft  ^U clear  Esc cancel"
+		}
 		if m.editChoice != nil {
 			hints = "↵ start edits  Esc edit  a ask only"
 			if w >= 47 {

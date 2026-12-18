@@ -185,7 +185,7 @@ workg rex open
 
 Expect **active**, zero projects initially, **Pi in private task directory** and a **Workgraph** session with **Inbox** and **Command**. The preview submits nothing. The Rex installer records the CLI and profile locations. Rerun it if either moves.
 
-Try `workg run --preview --cwd . "Check the test suite"` inside a trusted Git checkout with a commit. To watch it permanently, use `workg subscribe .`. Existing eligible work can start immediately. For a new checkout, configure a test command that works in a clean worktree. For one-off work, answer a missing-check prompt with `/check COMMAND`. A real task can incur model charges.
+Try `workg run --preview --cwd . "Check the test suite"` inside a trusted Git checkout with a commit. To watch it permanently, use `workg subscribe .`. Existing eligible work can start immediately. For a new checkout, configure a test command that works in a clean worktree. For one-off work, answer a missing-check prompt with `/check COMMAND`, or accept the draft that the host offers when the request links one PR. A real task can incur model charges.
 
 For a checkout you use on request, run `workg workspaces add ~/Developer/example --name "example app"`, then `workg workspaces`. This gives a private PR review read-only file tools when exactly one named checkout matches the GitHub owner and repo. Naming a checkout leaves subscriptions and repository polling alone.
 

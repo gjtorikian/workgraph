@@ -66,6 +66,9 @@ type Attention struct {
 	Summary  string `json:"summary"`
 	Decision string `json:"decisionId,omitempty"`
 	Plan     string `json:"planId,omitempty"`
+	// Suggested is a reply that the host drafted for a decision. Show it to
+	// the operator. Send it only after the operator accepts it.
+	Suggested string `json:"suggestedAnswer,omitempty"`
 }
 type PR struct {
 	URL            string `json:"url"`
