@@ -224,7 +224,7 @@ If a one-off review has no configured or root check, Workgraph looks for a test 
 
 In a shell, use `workg follow REF "Handle all the MEDIUM/LOW work"` to start directly. Add `--preview` to inspect the request without starting it. Use `workg fix REF "Fix the failing test"` to review and confirm any wording. With no text, `workg fix REF` uses the most recent matching edit request on a one-off review or asks for all findings to be addressed.
 
-If a PR changed, choose **Review latest commit**. Edits from a one-off review need a named checkout of the repository. If the card says **Patch only**, name the checkout and start a new review. The checkout does not need the PR head. If the card shows **Source · PR base**, the review read the base commit, and the edit still starts from the PR head. The host fetches the head into the private copy of the edit, and your checkout does not change. The host rechecks the PR on GitHub when you confirm edits.
+If a PR changed, choose **Review latest commit**. Edits from a one-off review need a named checkout of the repository. If the card says **Patch only**, name the checkout and start a new review. The checkout does not need the PR head. If the card shows **Source · PR base**, the host could not fetch the PR head for the review. The edit still starts from the PR head. The host fetches the head into the private copy of the edit, and your checkout does not change. The host rechecks the PR on GitHub when you confirm edits.
 
 ## Why keep finished issues?
 
@@ -289,7 +289,7 @@ This saves a nickname. It starts no coordinator, creates no project store and ad
 
 For a private review from Slack, Rex or the CLI, the host first checks subscriptions. Otherwise it compares the PR's GitHub owner and repository with the `origin` of explicitly named checkouts. An exact match to one checkout gives Pi the PR title, description, patch and tools to list, search and read files in a single Git commit. Only name repositories you trust with the model.
 
-**Source** in Rex shows which commit the named review can read. Workgraph prefers the PR head if it's already local, then the PR base, then the checkout's current commit. The patch determines what changed. Follow-ups use the same source commit. These tools skip staged edits, untracked files and other changes in your working directory. They cannot run shell commands or fetch missing Git objects.
+**Source** in Rex shows which commit the named review can read. A new review reads the PR head. If your checkout does not have that commit, the host fetches it from GitHub into a private clone of the review. Your checkout does not change. If the host cannot fetch the commit, the review reads the PR base, then the checkout's current commit, and **Source** shows which one. The patch determines what changed. Follow-ups use the same source commit. These tools skip staged edits, untracked files and other changes in your working directory. They cannot run shell commands or fetch missing Git objects.
 
 If there is no match or several different named checkouts match, Pi gets the pinned patch alone with tools disabled. Search roots and similar folder names never grant access. The host sets no limit on the size of the patch. A patch that is larger than the context of your model fails at the model. Workgraph still checks the status of individual PRs linked to tasks. No review posts to GitHub.
 

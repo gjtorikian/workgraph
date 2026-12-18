@@ -59,6 +59,9 @@ function start(active = false, env: NodeJS.ProcessEnv = {}) {
     {
       env: {
         ...process.env,
+        // A test never uses the network through Git. A fetch from GitHub
+        // fails at once, unless the test supplies a local remote.
+        GIT_ALLOW_PROTOCOL: "file",
         WORKGRAPHD_CONFIG_DIR: tmp.root,
         WORKGRAPHD_STATE_DIR: path.join(tmp.root, "state"),
         WORKGRAPHD_PORT: String(port),
@@ -4620,7 +4623,7 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
     }
   });
 
-  it("reviews a large PR and starts edits when the checkout does not have the PR head", async () => {
+  it("reviews a large PR at its head and starts edits when the checkout does not have the PR head", async () => {
     const env = {
       GIT_ALLOW_PROTOCOL: "file",
       GIT_CONFIG_GLOBAL: "/dev/null",
@@ -4654,7 +4657,9 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
     run(author, "push", "-q", "origin", "HEAD:refs/pull/17/head");
     expect(() => git("cat-file", "-e", head + "^{commit}")).toThrow();
 
+    // GitHub answers a fetch only when the test permits it.
     const log = path.join(tmp.root, "operations");
+    const offline = path.join(tmp.root, "offline");
     const binary = execFileSync("sh", ["-c", "command -v git"], {
       encoding: "utf8",
     }).trim();
@@ -4664,6 +4669,10 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
 const fs=require('fs'), cp=require('child_process');
 let args=process.argv.slice(2);
 if(args.includes("fetch")){
+  if(fs.existsSync(${JSON.stringify(offline)})){
+    fs.appendFileSync(${JSON.stringify(log)},"no network\\n");
+    process.exit(128);
+  }
   fs.appendFileSync(${JSON.stringify(log)},"fetch "+args.at(-1)+"\\n");
   args=args.map(x=>x==="https://github.com/example/platform.git"?${JSON.stringify(bare)}:x);
 }
@@ -4698,17 +4707,26 @@ case "$1 $2" in
 esac
 `,
     );
-    const size = path.join(tmp.root, "review-input-size");
+    // The reviewer records its source, and reads one file from that commit.
+    const seen = path.join(tmp.root, "review-source");
     fs.writeFileSync(
       path.join(tmp.root, "pi"),
       `#!/bin/sh
 set -e
 case " $* " in *" --tools repo_read,repo_list,repo_search "*) ;; *) exit 1 ;; esac
-test "$WORKGRAPHD_REVIEW_COMMIT" = '${baseCommit}'
-wc -c | tr -d ' ' > '${size}'
-echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Read the base"}]}}'
+size=$(wc -c | tr -d ' ')
+notes=$('${binary}' -C "$WORKGRAPHD_REVIEW_REPO" cat-file blob "$WORKGRAPHD_REVIEW_COMMIT:notes.txt")
+echo "$WORKGRAPHD_REVIEW_COMMIT $WORKGRAPHD_REVIEW_REPO $size $notes" >> '${seen}'
+echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Read '"$notes"'"}]}}'
 `,
     );
+    const sources = () =>
+      fs
+        .readFileSync(seen, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => line.split(" "));
+    const state = fs.realpathSync(tmp.root) + "/state/tasks/";
     await up(true, { PWUI_GH_POLL_MS: "0", ...env });
     expect(
       (
@@ -4719,46 +4737,95 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
         })
       ).status,
     ).toBe(200);
-    const review = await submit(
-      (await preview({ description: reviewUrl })).choices[0].action,
-    );
-    expect(review.status, JSON.stringify(review.body)).toBe(200);
-    const reviewed = await waitFor(review.body.results[0].issueId, "delivered");
-    expect(reviewed.result).toBe("Read the base");
-    expect(Number(fs.readFileSync(size, "utf8"))).toBeGreaterThan(150_000);
-    // The review read the PR base, because the checkout has no PR head.
+    const review = async () => {
+      const receipt = await submit(
+        (await preview({ description: reviewUrl })).choices[0].action,
+      );
+      expect(receipt.status, JSON.stringify(receipt.body)).toBe(200);
+      return waitFor(receipt.body.results[0].issueId, "delivered");
+    };
+
+    // The host fetches the PR head into a private clone, and the review
+    // reads the files of the PR. The checkout does not get the commit.
+    const reviewed = await review();
+    expect(reviewed.result).toBe("Read from the PR");
     expect(reviewed.issue.task.reviewContext).toEqual({
+      kind: "head",
+      commit: head,
+    });
+    const id = reviewed.issue.target.issueId;
+    const [commit, repo, size] = sources()[0]!;
+    expect(commit).toBe(head);
+    expect(fs.realpathSync(repo!)).toBe(state + id + "/source");
+    expect(Number(size)).toBeGreaterThan(150_000);
+    expect(fs.readFileSync(log, "utf8")).toBe(
+      "fetch +refs/pull/17/head:refs/workgraph/review-head\n",
+    );
+    expect(() => git("cat-file", "-e", head + "^{commit}")).toThrow();
+    expect(git("status", "--porcelain")).toBe("");
+
+    // A question later uses the same private source. It needs no fetch.
+    fs.writeFileSync(offline, "");
+    const follow = await submit({
+      kind: "follow-up",
+      target: reviewed.issue.target,
+      instructions: "Which line is wrong?",
+    });
+    expect(follow.status, JSON.stringify(follow.body)).toBe(200);
+    await vi.waitFor(
+      async () =>
+        expect(
+          (await get("/projects/tasks/issues/" + id)).executions,
+        ).toHaveLength(2),
+      { timeout: 6000, interval: 50 },
+    );
+    await waitFor(id, "delivered");
+    expect(sources()[1]!.slice(0, 2)).toEqual([commit, repo]);
+    expect(fs.readFileSync(log, "utf8")).not.toContain("no network");
+
+    // With no network the review reads the PR base, as the card shows.
+    const base = await review();
+    expect(base.result).toBe("Read original");
+    expect(base.issue.task.reviewContext).toEqual({
       kind: "base",
       commit: baseCommit,
     });
-    expect(reviewed.issue.actions).toContain("review-edits");
-    expect(fs.existsSync(log)).toBe(false);
+    expect(sources()[2]!.slice(0, 2)).toEqual([baseCommit, checkout]);
+    expect(fs.readFileSync(log, "utf8")).toContain("no network");
 
-    const choice = (
-      await preview({
-        reviewTarget: reviewed.issue.target,
-        description: "fix the medium and low issues",
-      })
-    ).choices[0];
-    expect(choice.action).toMatchObject({
-      kind: "review-edits",
-      url: reviewUrl,
-      headSha: head,
-    });
-    const accepted = await submit(choice.action);
-    expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
-    const edit = await waitFor(accepted.body.results[0].issueId, "decision");
-    expect(edit.issue.attention.summary).toContain("No check detected");
-    // The edit starts from the PR head. The host fetched it into the private
-    // copy, and the checkout of the operator is as it was.
-    expect(run(edit.workspace, "rev-parse", "HEAD")).toBe(head);
-    expect(
-      fs.readFileSync(path.join(edit.workspace, "notes.txt"), "utf8"),
-    ).toBe("from the PR\n");
-    expect(fs.readFileSync(log, "utf8")).toBe("fetch refs/pull/17/head\n");
+    // Edits are available from each review. An edit starts from the PR head,
+    // which the host fetches into the private copy of the edit.
+    fs.unlinkSync(offline);
+    for (const card of [reviewed, base]) {
+      const current = (
+        await get("/projects/tasks/issues/" + card.issue.target.issueId)
+      ).issue;
+      expect(current.actions).toContain("review-edits");
+      const choice = (
+        await preview({
+          reviewTarget: current.target,
+          description: "fix the medium and low issues",
+        })
+      ).choices[0];
+      expect(choice.action).toMatchObject({
+        kind: "review-edits",
+        url: reviewUrl,
+        headSha: head,
+      });
+      const accepted = await submit(choice.action);
+      expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
+      const edit = await waitFor(accepted.body.results[0].issueId, "decision");
+      expect(edit.issue.attention.summary).toContain("No check detected");
+      expect(run(edit.workspace, "rev-parse", "HEAD")).toBe(head);
+      expect(
+        fs.readFileSync(path.join(edit.workspace, "notes.txt"), "utf8"),
+      ).toBe("from the PR\n");
+    }
+    expect(fs.readFileSync(log, "utf8")).toContain("fetch refs/pull/17/head\n");
     expect(git("rev-parse", "HEAD")).toBe(baseCommit);
     expect(() => git("cat-file", "-e", head + "^{commit}")).toThrow();
-  }, 30000);
+    expect(git("status", "--porcelain")).toBe("");
+  }, 40000);
 
   it("previews local edits and starts a distinct workflow only on the reviewed commit", async () => {
     const { checkout, git, add } = namedReviewFixture();

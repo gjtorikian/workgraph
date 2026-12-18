@@ -74,6 +74,7 @@ import {
   type RunAction,
 } from "./taskPlan.ts";
 import { inspectCopy, inspectRoot, removeInspectCopy } from "./inspectCopy.ts";
+import { fetchReviewHead, reviewHeadRoot } from "./reviewHead.ts";
 
 type State =
   | "queued"
@@ -122,6 +123,9 @@ type Task = {
     url: string;
     headSha: string;
     context?: ReviewContext;
+    // The source commit is in the private clone of this task, not in the
+    // checkout. The host fetched the PR head there.
+    private?: boolean;
     batchId?: string;
     title?: string;
     subscription?: string;
@@ -1727,12 +1731,15 @@ export class Tasks {
           if (!historical) throw err;
         }
       }
+      // A new review reads the PR head. Get it when the checkout has none.
+      if (source && t.plan.paths.length && !review.context)
+        await this.reviewHead(t);
       if (!this.stopped && version(this.get(t.id)) === version(t)) {
         // The GitHub call can outlive a change to the alias or its origin.
         this.validate(t.plan, t.review, t.edits);
         if (source && t.plan.paths.length) {
           const context = reviewContext(
-            t.plan.paths[0]!,
+            review.private ? reviewHeadRoot(t.id) : t.plan.paths[0]!,
             review.headSha,
             source.pullRequest?.baseSha,
             review.context,
@@ -1763,6 +1770,38 @@ export class Tasks {
       if (this.fetching.get(t.id) === latest(t).run) this.fetching.delete(t.id);
       if (!this.stopped) setImmediate(() => this.pump());
     }
+  }
+  // The reviewer reads committed files. The best source is the PR head. A
+  // checkout usually does not have the head of a PR of a different person,
+  // so the host fetches it into a private clone. If that is not possible,
+  // the review reads the PR base or a local commit, as the card then shows.
+  private async reviewHead(t: Task) {
+    const review = t.review!;
+    const root = t.plan.paths[0]!;
+    delete review.private;
+    if (
+      reviewContext(root, review.headSha, undefined, {
+        kind: "head",
+        commit: review.headSha,
+      })
+    )
+      return;
+    let remote: string;
+    try {
+      remote = destination({ source: root, repo: repository(root) }).remote;
+    } catch {
+      return;
+    }
+    const ref = "refs/pull/" + review.url.split("/").at(-1) + "/head";
+    if (
+      await fetchReviewHead(
+        root,
+        reviewHeadRoot(t.id),
+        { remote, ref },
+        review.headSha,
+      )
+    )
+      review.private = true;
   }
   // A read-only task with a shell never runs in the checkout of the
   // operator. The task stays queued until its private copy is complete, so a
@@ -1896,7 +1935,9 @@ export class Tasks {
         env: piEnv(
           snapshot
             ? {
-                WORKGRAPHD_REVIEW_REPO: t.plan.paths[0],
+                WORKGRAPHD_REVIEW_REPO: t.review?.private
+                  ? reviewHeadRoot(t.id)
+                  : t.plan.paths[0],
                 WORKGRAPHD_REVIEW_COMMIT: snapshot.commit,
               }
             : {},
