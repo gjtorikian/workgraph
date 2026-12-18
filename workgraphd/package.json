@@ -37,6 +37,7 @@
     "server",
     "shared",
     "contract",
+    "!contract/*.go",
     "scripts/launch-agent.py",
     "!**/*.test.ts",
     "!server/testStore.ts",

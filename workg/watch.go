@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +9,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/gjtorikian/workgraph/workg/client"
+	"github.com/gjtorikian/workgraph/workgraphd/contract"
 	"os"
 	"slices"
 	"strings"
@@ -17,11 +17,8 @@ import (
 	"unicode/utf8"
 )
 
-//go:embed fixtures/work.json
-var sample []byte
-
-//go:embed fixtures/events.json
-var sampleEvents []byte
+// The sample data is the example payload of the operator contract.
+var sample, sampleEvents = contract.Work, contract.Events
 
 func demo() client.Snapshot {
 	var s client.Snapshot
