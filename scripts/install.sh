@@ -60,6 +60,16 @@ mv "$cache/workg" "$bin/workg"
 
 if [ "$service" = 1 ]; then
   launchctl kickstart -k "$job"
+  # The next step reads the host. Wait until the new daemon answers.
+  tries=0
+  until "$bin/workg" status --json >/dev/null 2>&1; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge 60 ]; then
+      echo "The service did not answer in 30 seconds. Check it, then run workg rex install." >&2
+      exit 1
+    fi
+    sleep 0.5
+  done
 fi
 if [ "$extension" = 1 ]; then
   "$bin/workg" rex install
