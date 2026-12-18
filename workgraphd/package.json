@@ -27,7 +27,7 @@
     "@types/ws": "^8.5.13",
     "prettier": "^3.4.2",
     "typescript": "^5.7.2",
-    "vitest": "^3.0.0"
+    "vitest": "^5.1.2"
   },
   "bin": {
     "workgraphd": "bin/workgraphd"
@@ -43,5 +43,9 @@
     "!server/testStore.ts",
     "!server/fixtures",
     "!shared/board/fixtures.ts"
-  ]
+  ],
+  "allowScripts": {
+    "esbuild": false,
+    "fsevents": false
+  }
 }
