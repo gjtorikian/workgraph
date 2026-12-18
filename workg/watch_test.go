@@ -165,8 +165,10 @@ func TestIncludeOwnership(t *testing.T) {
 	if _, e := include(begin, ""); e == nil {
 		t.Fatal("broken include overwritten")
 	}
-	if digest(lua) != pin {
-		t.Fatal("bundle checksum")
+	// The CLI embeds the extension from the rex directory. The digest of that
+	// source names the installed file.
+	if !strings.Contains(lua, "rex.action") || bundlePath("/x/init.lua") != "/x/workgraph-"+digest(lua)[:12]+".lua" {
+		t.Fatal("bundle")
 	}
 }
 

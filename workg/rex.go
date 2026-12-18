@@ -2,9 +2,9 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"fmt"
+	extension "github.com/gjtorikian/workgraph/rex"
 	"github.com/gjtorikian/workgraph/workg/client"
 	"github.com/spf13/cobra"
 	"os"
@@ -16,10 +16,11 @@ import (
 	"time"
 )
 
-//go:embed assets/workgraph.lua
-var lua string
+// The extension has one source file, in the rex directory. Its digest names
+// the installed file and shows local changes to that file.
+var lua = extension.Bundle
+var pin = digest(lua)
 
-const pin = "5040a5fdb72d3cb31fe8fc799e6018522f6591bcc158291a642bf6e2cb11ff75"
 const begin = "-- >>> workg managed >>>"
 const end = "-- <<< workg managed <<<"
 
@@ -108,9 +109,6 @@ func bundlePath(file string) string {
 	return filepath.Join(filepath.Dir(file), "workgraph-"+pin[:12]+".lua")
 }
 func setupRex(remove bool) error {
-	if digest(lua) != pin {
-		return fail(5, "Bundle checksum mismatch")
-	}
 	cfg, e := rex("config", "check", "--json")
 	if e != nil {
 		return e
