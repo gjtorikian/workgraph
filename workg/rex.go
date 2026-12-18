@@ -5,7 +5,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"github.com/gjtorikian/workg/client"
+	"github.com/gjtorikian/workgraph/workg/client"
 	"github.com/spf13/cobra"
 	"os"
 	"os/exec"

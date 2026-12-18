@@ -1,4 +1,4 @@
-module github.com/gjtorikian/workg
+module github.com/gjtorikian/workgraph
 
 go 1.26.5
 

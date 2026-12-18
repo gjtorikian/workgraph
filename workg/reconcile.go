@@ -3,7 +3,7 @@ package main
 import (
 	"strings"
 
-	"github.com/gjtorikian/workg/client"
+	"github.com/gjtorikian/workgraph/workg/client"
 )
 
 // A reconciliation can only observe GitHub. The host matches the original

@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
-	"github.com/gjtorikian/workg/client"
+	"github.com/gjtorikian/workgraph/workg/client"
 )
 
 func plannedTask(t *testing.T) *model {

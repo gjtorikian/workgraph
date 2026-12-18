@@ -8,7 +8,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/gjtorikian/workg/client"
+	"github.com/gjtorikian/workgraph/workg/client"
 )
 
 // The single-PR session keeps focus on the message field. A printable

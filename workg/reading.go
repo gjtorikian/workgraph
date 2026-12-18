@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
-	"github.com/gjtorikian/workg/client"
+	"github.com/gjtorikian/workgraph/workg/client"
 )
 
 func (m model) splitView() bool {

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gjtorikian/workg/client"
+	"github.com/gjtorikian/workgraph/workg/client"
 	"github.com/spf13/cobra"
 )
 

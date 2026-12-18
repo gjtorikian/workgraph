@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/gjtorikian/workg/client"
+	"github.com/gjtorikian/workgraph/workg/client"
 )
 
 // Only translate the standard private workflow verdict. Leave free-form
