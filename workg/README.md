@@ -22,7 +22,7 @@ workg run --scratch "Draft a proposal"
 workg subscriptions
 ```
 
-`--cwd` and `--scratch` start directly. Use `--read-only` for file inspection. For a writable Git checkout, Workgraph uses the committed revision and keeps the implementation in a separate worktree. One-off work uses a private copy. Subscribe with `workg subscribe .` for ongoing monitoring, project check settings and discovery. Use trusted locations because agents and checks can run shell commands on the host. Use `workg unsubscribe NAME` to stop watching. The original `projects` commands still work.
+`--cwd` and `--scratch` start directly. Use `--read-only` for file inspection. Add `--shell` to let a read-only task run commands in a private copy of the checkout. For a writable Git checkout, Workgraph uses the committed revision and keeps the implementation in a separate worktree. One-off work uses a private copy. Subscribe with `workg subscribe .` for ongoing monitoring, project check settings and discovery. Use trusted locations because agents and checks can run shell commands on the host. Use `workg unsubscribe NAME` to stop watching. The original `projects` commands still work.
 
 
 ```sh

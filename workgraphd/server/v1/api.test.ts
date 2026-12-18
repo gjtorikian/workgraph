@@ -3850,6 +3850,322 @@ esac
     expect(snapshot.projects).toHaveLength(1);
   }, 20000);
 
+  it("makes one private review for each open PR of a PR list and leaves out a reviewed commit", async () => {
+    const { urls, file, setHead } = batchFixture();
+    const open = (numbers: string) => fs.writeFileSync(file("open"), numbers);
+    fs.writeFileSync(
+      file("gh"),
+      [
+        "#!/bin/sh",
+        "set -eu",
+        "root='" + tmp.root + "'",
+        'case "$1 $2" in',
+        ' "pr list")',
+        '  test "$4" = example/platform',
+        '  test "$8" = 21',
+        "  printf '['; sep=''",
+        '  for n in $(cat "$root/open"); do',
+        '   printf \'%s{"url":"https://github.com/example/platform/pull/%s","state":"OPEN"}\' "$sep" "$n"; sep=,',
+        "  done",
+        "  printf ']\\n' ;;",
+        ' "pr view")',
+        '  n=$(basename "$3"); head=$(cat "$root/head$n")',
+        '  printf \'{"url":"%s","state":"OPEN","headRefOid":"%s","title":"Title %s","body":"secret-PR-body","baseRefName":"main","headRefName":"topic%s","headRepositoryOwner":{"login":"example"},"headRepository":{"name":"platform"}}\\n\' "$3" "$head" "$n" "$n" ;;',
+        ' "pr diff") echo "patch-$(basename "$3")" ;;',
+        ' *) touch "$root/unexpected-write"; exit 1 ;;',
+        "esac",
+      ].join("\n"),
+    );
+    // GitHub gives the newest PR first. The batch has the order of the numbers.
+    open("19 17 18");
+    await up(true, { WORKGRAPHD_REVIEW_CONCURRENCY: "2" });
+    const description =
+      "can you add a task for each PR in https://github.com/example/platform/pulls and review each for correctness?";
+    const plan = await preview({ description });
+    expect(plan.choices, JSON.stringify(plan)).toHaveLength(1);
+    const { action } = plan.choices[0];
+    expect(action.kind).toBe("review-batch");
+    expect(action.items.map((i: any) => i.url)).toEqual(urls.slice(0, 3));
+    expect(plan.choices[0].label).toBe("Review 3 pull requests privately");
+    expect(plan.choices[0].location).not.toContain("already reviewed");
+    const cards = async () =>
+      (await get("/work")).issues.filter((i: any) => i.task);
+    // The operator approved three PRs. A fourth PR needs a new preview.
+    open("17 18 19 20");
+    expect((await submit(action)).status).toBe(409);
+    expect(await cards()).toEqual([]);
+    open("19 17 18");
+    const result = await submit(action);
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    expect(result.body.summary).toContain("Queued 3 private reviews");
+    expect(result.body.results.map((r: any) => r.sourceRef)).toEqual(
+      urls.slice(0, 3),
+    );
+    const ids: string[] = result.body.results.map((r: any) => r.issueId);
+    expect(new Set(ids).size).toBe(3);
+    for (const [n, id] of ids.entries()) {
+      const done = await waitFor(id, "delivered");
+      expect(done.issue.pullRequest.url).toBe(urls[n]);
+      expect(done.result).toBe("Private report " + (17 + n));
+    }
+    expect(await cards()).toHaveLength(3);
+    const input = fs.readFileSync(file("input18"), "utf8");
+    expect(input).toContain("patch-18");
+    expect(input).toContain(
+      "one private review for each open PR in example/platform",
+    );
+    expect(input).toContain("for correctness");
+    expect(input).not.toMatch(/patch-17|patch-19|secret-PR-body/);
+
+    // The same request later: one PR is new and one has a new commit.
+    open("20 19 18 17");
+    setHead(17, "c");
+    const later = await preview({ description });
+    expect(later.choices[0].action.items.map((i: any) => i.url)).toEqual([
+      urls[0],
+      urls[3],
+    ]);
+    expect(later.choices[0].label).toBe("Review 2 pull requests privately");
+    expect(later.choices[0].location).toContain(
+      "2 already reviewed at this commit",
+    );
+    const second = await submit(later.choices[0].action);
+    expect(second.status, JSON.stringify(second.body)).toBe(200);
+    for (const r of second.body.results) await waitFor(r.issueId, "delivered");
+    expect(await cards()).toHaveLength(5);
+
+    // An archived card still counts as a review of its commit.
+    const archived = (await get("/projects/tasks/issues/" + ids[2])).issue;
+    expect(
+      (await submit({ kind: "close", target: archived.target })).status,
+    ).toBe(200);
+    const none = await preview({ description });
+    expect(none.message).toContain("already has a review");
+    expect(await cards()).toHaveLength(4);
+
+    // One PR with a new commit gives a batch of one.
+    setHead(18, "d");
+    const single = await preview({
+      description: "review https://github.com/example/platform/pulls",
+    });
+    expect(single.choices[0].label).toBe("Review 1 pull request privately");
+    expect(single.choices[0].action.items.map((i: any) => i.url)).toEqual([
+      urls[1],
+    ]);
+    const last = await submit(single.choices[0].action);
+    expect(last.body.summary).toContain("Queued 1 private review.");
+    await waitFor(last.body.results[0].issueId, "delivered");
+
+    open("");
+    expect((await preview({ description })).message).toContain("No open PRs");
+    open(Array.from({ length: 21 }, (_, n) => n + 1).join(" "));
+    expect((await preview({ description })).message).toContain(
+      "more than 20 open PRs",
+    );
+    expect(fs.existsSync(file("unexpected-write"))).toBe(false);
+  }, 40000);
+
+  it("gives a read-only task a shell only in a private copy of the checkout", async () => {
+    const repo = path.join(tmp.repo("inspected"), "widget");
+    committed(repo);
+    fs.writeFileSync(path.join(repo, "draft.txt"), "not committed\n");
+    const capture = path.join(tmp.root, "shell-run");
+    fs.writeFileSync(
+      path.join(tmp.root, "pi"),
+      `#!/bin/sh
+set -e
+case " $* " in
+ *" --tools read,grep,find,ls,bash "*) ;;
+ *) echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Files only"}]}}'; exit 0;;
+esac
+pwd >> '${capture}.cwd'
+cat > '${capture}.input'
+test -f notes.txt
+test ! -e draft.txt
+if grep -q changed notes.txt; then text="Same copy"; else text="Ran in a copy"; fi
+echo changed > notes.txt
+echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"'"$text"'"}]}}'
+`,
+    );
+    await up(true);
+    const description = "Run the tests and explain the result";
+    const plan = await preview({
+      paths: [repo],
+      description,
+      readOnly: true,
+      shell: true,
+    });
+    expect(plan.choices, JSON.stringify(plan)).toHaveLength(1);
+    expect(plan.choices[0].label).toBe(
+      "Read-only inspection · shell in a private copy",
+    );
+    const { action } = plan.choices[0];
+    expect(action).toMatchObject({ mode: "inspect", shell: true });
+    expect(action.baseCommit).toBeUndefined();
+    const receipt = await submit(action);
+    expect(receipt.status, JSON.stringify(receipt.body)).toBe(200);
+    const id = receipt.body.results[0].issueId;
+    const done = await waitFor(id, "delivered");
+    expect(done.result).toBe("Ran in a copy");
+    const copy = path.join(tmp.root, "state", "tasks", id, "copy");
+    const cwd = fs.readFileSync(capture + ".cwd", "utf8").trim();
+    expect(cwd).not.toContain("\n");
+    expect(fs.realpathSync(cwd)).toBe(fs.realpathSync(copy));
+    // The command changed the copy. The checkout of the operator is the same.
+    expect(fs.readFileSync(path.join(copy, "notes.txt"), "utf8")).toBe(
+      "changed\n",
+    );
+    expect(fs.readFileSync(path.join(repo, "notes.txt"), "utf8")).toBe(
+      "original\n",
+    );
+    expect(fs.readFileSync(path.join(repo, "draft.txt"), "utf8")).toBe(
+      "not committed\n",
+    );
+    const input = JSON.parse(
+      fs
+        .readFileSync(capture + ".input", "utf8")
+        .trim()
+        .split("\n")
+        .at(-1)!,
+    );
+    expect(input.workspaces.map((w: string) => fs.realpathSync(w))).toEqual([
+      fs.realpathSync(copy),
+    ]);
+    expect(input.workspaceCommit).toMatch(/^[\da-f]{40}$/);
+    expect(JSON.stringify(input)).not.toContain(repo);
+
+    // A follow-up uses the same copy, with the change of the first run.
+    const follow = await submit({
+      kind: "follow-up",
+      target: done.issue.target,
+      instructions: "Run them again",
+    });
+    expect(follow.status, JSON.stringify(follow.body)).toBe(200);
+    await vi.waitFor(
+      async () => {
+        const item = await get("/projects/tasks/issues/" + id);
+        expect(item.executions).toHaveLength(2);
+        expect(item.result).toBe("Same copy");
+      },
+      { timeout: 6000, interval: 50 },
+    );
+    expect(
+      fs
+        .readFileSync(capture + ".cwd", "utf8")
+        .trim()
+        .split("\n"),
+    ).toEqual([cwd, cwd]);
+
+    // Read-only alone keeps the file tools and the checkout as its place.
+    const plain = await preview({
+      paths: [repo],
+      description: "Explain the layout",
+      readOnly: true,
+    });
+    expect(plain.choices[0].label).toBe("Read-only inspection");
+    expect(plain.choices[0].action.shell).toBeUndefined();
+    const files = await submit(plain.choices[0].action);
+    const read = await waitFor(files.body.results[0].issueId, "delivered");
+    expect(read.result).toBe("Files only");
+
+    // A question about a PR needs GitHub, which the files do not have. For
+    // a question about failed checks the host supplies the data.
+    const pull = "https://github.com/example/platform/pull/17";
+    const question = await preview({
+      paths: [repo],
+      description: "what does " + pull + " change?",
+    });
+    expect(question.choices[0].label).toBe(
+      "Read-only inspection · shell in a private copy",
+    );
+    const failing = await preview({
+      paths: [repo],
+      description: "why is " + pull + " failing?",
+    });
+    expect(failing.choices[0].label).toBe("Read-only inspection");
+    expect(failing.choices[0].action.shell).toBeUndefined();
+
+    // With no workspace there is nothing to keep unchanged.
+    const scratch = await preview({
+      scratch: true,
+      description: "List the open PRs of example/demo",
+      readOnly: true,
+      shell: true,
+    });
+    expect(scratch.choices[0].action.mode).toBe("standalone");
+    expect(scratch.choices[0].action.shell).toBeUndefined();
+
+    // A folder outside Git has no commit to copy.
+    const folder = path.join(tmp.repo("plain"), "notes");
+    fs.mkdirSync(folder, { recursive: true });
+    const refused = await preview({
+      paths: [folder],
+      description,
+      readOnly: true,
+      shell: true,
+    });
+    expect(refused.message).toContain("needs one Git checkout root");
+    const compare = await preview({
+      paths: [repo, folder],
+      description,
+      readOnly: true,
+      shell: true,
+    });
+    expect(compare.message).toContain("needs one Git checkout root");
+
+    // The archive removes the copy and keeps the history.
+    const card = (await get("/projects/tasks/issues/" + id)).issue;
+    expect((await submit({ kind: "close", target: card.target })).status).toBe(
+      200,
+    );
+    await vi.waitFor(() => expect(fs.existsSync(copy)).toBe(false));
+    expect((await get("/projects/tasks/issues/" + id)).executions).toHaveLength(
+      2,
+    );
+  }, 30000);
+
+  it("lets the planner choose the shell of a read-only request apart from the read-only choice", async () => {
+    const root = tmp.repo("one");
+    committed(path.join(root, "widget"));
+    fs.writeFileSync(
+      path.join(tmp.root, "workspaces.json"),
+      JSON.stringify({ roots: [root], aliases: {} }),
+    );
+    const intent = path.join(tmp.root, "intent");
+    fs.writeFileSync(
+      path.join(tmp.root, "pi"),
+      `#!/bin/sh
+case " $* " in *" --no-tools "*) cat '${intent}'; exit 0;; esac
+exit 1
+`,
+    );
+    await up(true);
+    const description = "why do the tests fail in widget";
+    const choice = async (answer: object) => {
+      fs.writeFileSync(intent, JSON.stringify(answer));
+      return (await preview({ description })).choices?.[0];
+    };
+    const names = ["widget"];
+    const shell = await choice({ names, readOnly: true, shell: true });
+    expect(shell.label).toBe("Read-only inspection · shell in a private copy");
+    expect(shell.action).toMatchObject({ mode: "inspect", shell: true });
+    for (const answer of [
+      { names, readOnly: true, shell: false },
+      { names, readOnly: true },
+    ]) {
+      const files = await choice(answer);
+      expect(files.label).toBe("Read-only inspection");
+      expect(files.action.shell).toBeUndefined();
+    }
+    // A task that can edit has a shell already.
+    const edit = await choice({ names, readOnly: false, shell: true });
+    expect(edit.action.mode).toBe("workflow");
+    expect(edit.action.shell).toBeUndefined();
+    expect(
+      await choice({ names, readOnly: true, shell: "yes" }),
+    ).toBeUndefined();
+  });
+
   it("accepts typed review requests from an older Inbox only for the original card and commit", async () => {
     const { urls, file, setHead } = batchFixture();
     await up(true);

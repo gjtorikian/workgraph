@@ -73,6 +73,7 @@ import {
   taskFlags,
   type RunAction,
 } from "./taskPlan.ts";
+import { inspectCopy, inspectRoot, removeInspectCopy } from "./inspectCopy.ts";
 
 type State =
   | "queued"
@@ -1161,6 +1162,20 @@ export class Tasks {
       throw new HttpError(409, "Review workspace changed. Preview again.");
     this.submit(plan, r, { review: { url, headSha } });
   }
+  // The PR commits that have a review in progress or a review result. An
+  // archived card counts, because its result stays in the history. A failed
+  // or stopped review does not count.
+  reviewedHeads() {
+    return new Set(
+      this.all(true)
+        .filter(
+          (t) =>
+            t.review &&
+            (running(t) || t.state === "decision" || t.state === "delivered"),
+        )
+        .map((t) => t.review!.url.toLowerCase() + " " + t.review!.headSha),
+    );
+  }
   reviewBatch(batch: ReviewBatch, r: Receipt) {
     if (this.stopped) throw new HttpError(503, "The host is stopping.");
     const ids = new Map(batch.items.map((item) => [item.url, taskId()]));
@@ -1232,7 +1247,11 @@ export class Tasks {
         outcome: "queued",
       });
     r.summary =
-      "Queued " + jobs.length + " private reviews. Nothing posted to GitHub.";
+      "Queued " +
+      jobs.length +
+      " private review" +
+      (jobs.length === 1 ? "" : "s") +
+      ". Nothing posted to GitHub.";
     setImmediate(() => this.pump());
   }
 
@@ -1387,6 +1406,7 @@ export class Tasks {
         delete t.pushRequest;
         t.closed = true;
         this.save(t);
+        if (t.plan.shell) removeInspectCopy(t.id);
       } else {
         if (action.kind !== "answer") delete t.pushRequest;
         if (action.kind === "answer" && action.decisionId !== latest(t).run)
@@ -1551,6 +1571,9 @@ export class Tasks {
             controller,
             done: this.runWorkflow(t, deps, controller.signal),
           });
+        } else if (t.plan.mode === "inspect" && t.plan.shell) {
+          this.fetching.set(t.id, latest(t).run);
+          void this.copyThenRun(t, deps);
         } else {
           this.run(t, deps);
         }
@@ -1735,6 +1758,30 @@ export class Tasks {
       if (!this.stopped) setImmediate(() => this.pump());
     }
   }
+  // A read-only task with a shell never runs in the checkout of the
+  // operator. The task stays queued until its private copy is complete, so a
+  // restart can make the copy again.
+  private async copyThenRun(t: Task, deps: Task[]) {
+    try {
+      const copy = await inspectCopy(t.plan.paths[0]!, inspectRoot(t.id));
+      if (!this.stopped && version(this.get(t.id)) === version(t)) {
+        this.validate(t.plan, t.review, t.edits);
+        this.run(t, deps, undefined, undefined, copy);
+      }
+    } catch (e) {
+      if (!this.stopped && version(this.get(t.id)) === version(t))
+        this.finish(
+          t,
+          "failed",
+          e instanceof HttpError
+            ? clean(e.message)
+            : "Cannot copy the workspace for the inspection. Check Git and the selected checkout.",
+        );
+    } finally {
+      if (this.fetching.get(t.id) === latest(t).run) this.fetching.delete(t.id);
+      if (!this.stopped) setImmediate(() => this.pump());
+    }
+  }
   private run(
     t: Task,
     deps: Task[],
@@ -1742,18 +1789,26 @@ export class Tasks {
     githubChecks?:
       | Awaited<ReturnType<typeof inspectChecks>>
       | { url: string; unavailable: true },
+    copy?: Awaited<ReturnType<typeof inspectCopy>>,
   ) {
     // Keep Pi out of the real checkout. Only the explicit extension sees the
     // source root, and its tools can read objects from one fixed commit.
     const snapshot = t.review?.context;
     const cwd = t.review
       ? path.join(process.env.WORKGRAPHD_STATE_DIR!, "tasks", t.id)
-      : this.cwd(t);
+      : (copy?.dir ?? this.cwd(t));
     if (t.review || !t.plan.paths.length)
       fs.mkdirSync(cwd, { recursive: true, mode: 0o700 });
     const inspect = !!source || t.plan.mode === "inspect";
     const context = {
-      workspaces: t.review ? undefined : t.plan.paths,
+      // A task in a private copy must not get the path of the source.
+      workspaces: t.review ? undefined : copy ? [copy.dir] : t.plan.paths,
+      ...(copy
+        ? {
+            workspaceCommit: copy.commit,
+            githubRepository: repository(t.plan.paths[0]!),
+          }
+        : {}),
       ...source,
       githubChecks,
       headSha: t.review?.headSha,
@@ -1790,9 +1845,11 @@ export class Tasks {
           ? "Answer the question using the saved findings for the specified head. No new diff was fetched. Do not claim to have reviewed newer code. "
           : inspect && !t.plan.paths.length
             ? "Answer from the supplied request alone. You have no tools or workspaces. Do not claim to have taken external actions. "
-            : inspect
-              ? "Only inspect the named workspaces. No changes. "
-              : "Stay within the selected workspace. Do not publish, push, send messages, or change external systems. Check any edits and report what you verified. ") +
+            : copy
+              ? "The workspace is a private copy of the checkout at the commit in workspaceCommit. Files that are not committed are absent. You have a shell. Use it to read, build and test in this copy, and to read GitHub. This task changes nothing: do not publish, push, post, comment, merge, send messages, or change external systems. Name the commit when your result depends on it. "
+              : inspect
+                ? "Only inspect the named workspaces. No changes. "
+                : "Stay within the selected workspace. Do not publish, push, send messages, or change external systems. Check any edits and report what you verified. ") +
       "If essential input is missing, stop and return only WORKGRAPH_QUESTION: followed by your question. Otherwise return the result as plain text.\n" +
       JSON.stringify(context);
     t.state = "working";
@@ -1821,9 +1878,11 @@ export class Tasks {
             ? ["--no-tools"]
             : [
                 "--tools",
-                inspect
-                  ? "read,grep,find,ls"
-                  : "read,grep,find,ls,bash,write,edit",
+                copy
+                  ? "read,grep,find,ls,bash"
+                  : inspect
+                    ? "read,grep,find,ls"
+                    : "read,grep,find,ls,bash,write,edit",
               ]),
       ],
       {

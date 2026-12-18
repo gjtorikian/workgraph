@@ -39,7 +39,7 @@ var reviewHead = regexp.MustCompile(`^[a-f0-9]{40}([a-f0-9]{24})?$`)
 
 func taskCommand() *cobra.Command {
 	var paths, after []string
-	var scratch, readOnly, preview bool
+	var scratch, readOnly, shell, preview bool
 	cmd := &cobra.Command{Use: "run [TEXT]", Short: "Start a task with or without a project", RunE: func(_ *cobra.Command, args []string) error {
 		if !slices.Contains(cli.Meta.Commands, "run") {
 			return fail(4, "Task execution requires an active work host.")
@@ -55,6 +55,16 @@ func taskCommand() *cobra.Command {
 			return fail(2, "Describe a task.")
 		}
 		req := obj{"hostId": cli.Meta.HostID, "description": description, "readOnly": readOnly, "scratch": scratch}
+		// A read-only task reads files only. The shell is a separate choice.
+		if shell {
+			if !readOnly {
+				return fail(2, "Use --shell with --read-only. A task that can edit has a shell.")
+			}
+			if !slices.Contains(cli.Meta.Capabilities, "read-only-shell") {
+				return fail(4, "Update workgraphd for a read-only task with a shell.")
+			}
+			req["shell"] = true
+		}
 		for j, p := range paths {
 			if p == "" {
 				return fail(2, "Expected a workspace path.")
@@ -118,7 +128,8 @@ func taskCommand() *cobra.Command {
 	f.StringArrayVar(&paths, "cwd", nil, "workspace on the host (repeat for a read-only comparison)")
 	f.StringArrayVar(&after, "after", nil, "wait for a host task's result (repeatable)")
 	f.BoolVar(&scratch, "scratch", false, "use a private task directory without inferring a repository")
-	f.BoolVar(&readOnly, "read-only", false, "inspect files with read-only Pi tools")
+	f.BoolVar(&readOnly, "read-only", false, "keep the workspace unchanged and read files only")
+	f.BoolVar(&shell, "shell", false, "with --read-only, run commands in a private copy of the checkout")
 	f.BoolVar(&preview, "preview", false, "resolve workspaces without starting work")
 	cmd.MarkFlagsMutuallyExclusive("scratch", "cwd")
 	return cmd

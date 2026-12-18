@@ -579,6 +579,9 @@ func write(name string, args []string) error {
 	if name == "review" && len(args) > 1 {
 		return reviewLinks(args)
 	}
+	if name == "review" && listURL.MatchString(strings.TrimSpace(args[0])) {
+		return reviewList(strings.TrimSpace(args[0]))
+	}
 	s, e := cli.Work(ctx, true)
 	if e != nil {
 		return e

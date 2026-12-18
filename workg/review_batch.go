@@ -16,7 +16,16 @@ func validateBatch(plans taskPlans, description string, slack bool) error {
 	}
 	a := plans.Choices[0].Action
 	items, ok := a["items"].([]any)
-	if !ok || len(items) < 2 || len(items) > 20 || a["kind"] != "review-batch" || len(a) != 3 {
+	// A PR list can have one open PR. Explicit links make a batch from two.
+	list := ""
+	if !slack {
+		list = listRepository(description)
+	}
+	least := 2
+	if list != "" {
+		least = 1
+	}
+	if !ok || len(items) < least || len(items) > 20 || a["kind"] != "review-batch" || len(a) != 3 {
 		return bad()
 	}
 	seen := map[string]bool{}
@@ -49,6 +58,16 @@ func validateBatch(plans taskPlans, description string, slack bool) error {
 		if val(a, "description") != description {
 			return bad()
 		}
+		// The request names the repository, not the PRs. Accept only PRs of
+		// that repository.
+		if list != "" {
+			for _, url := range urls {
+				if !strings.HasPrefix(strings.ToLower(url), "https://github.com/"+list+"/pull/") {
+					return bad()
+				}
+			}
+			return nil
+		}
 		for _, url := range urls {
 			if !regexp.MustCompile(`(?i)(?:^|[\s(<\[])` + regexp.QuoteMeta(url) + `(?:$|[\s/>?#)\],!;:]|\.(?:\s|$))`).MatchString(description) {
 				return bad()
@@ -56,6 +75,28 @@ func validateBatch(plans taskPlans, description string, slack bool) error {
 		}
 	}
 	return nil
+}
+
+// The link of the PR list of a repository, for example
+// https://github.com/example/demo/pulls. The host reads the open PRs.
+var pullList = regexp.MustCompile(`(?i)(?:^|[\s(<\[])https://github\.com/([\w-]+/[\w.-]+)/pulls(?:$|[\s/>?#)\],!;:]|\.(?:\s|$))`)
+var pullLink = regexp.MustCompile(`(?i)https://github\.com/[\w-]+/[\w.-]+/pull/[1-9]`)
+
+// listRepository returns the repository of a request that has one PR list
+// link and no PR link. The result is in lower case.
+func listRepository(description string) string {
+	if pullLink.MatchString(description) {
+		return ""
+	}
+	repo := ""
+	for _, m := range pullList.FindAllStringSubmatch(description, -1) {
+		name := strings.ToLower(m[1])
+		if repo != "" && repo != name {
+			return ""
+		}
+		repo = name
+	}
+	return repo
 }
 
 func batchText(c taskChoice) string {
@@ -117,12 +158,33 @@ func reviewLinks(args []string) error {
 	return reviewBatch(plans.Choices[0])
 }
 
+// A request for each open PR of one repository. The host reads the list and
+// leaves out a PR that has a review of its current commit.
+var listURL = regexp.MustCompile(`^https://github\.com/[\w-]+/[\w.-]+/pulls/?$`)
+
+func reviewList(link string) error {
+	if opt.again || opt.ref != "" {
+		return fail(2, "Choose one task reference for a re-review.")
+	}
+	if !slices.Contains(cli.Meta.Capabilities, "review-lists") {
+		return fail(4, "Update workgraphd to review a PR list.")
+	}
+	plans, e := resolveTask(obj{"hostId": cli.Meta.HostID, "description": "review " + link})
+	if e != nil {
+		return e
+	}
+	if len(plans.Choices) != 1 || plans.Choices[0].Action["kind"] != "review-batch" {
+		return fail(4, "Expected a private review batch. Nothing submitted.")
+	}
+	return reviewBatch(plans.Choices[0])
+}
+
 func reviewBatch(c taskChoice) error {
 	text := batchText(c)
 	if opt.preview {
 		return listResult(c.Action, text)
 	}
-	if !confirm(text + "\nStart these private reviews?") {
+	if !confirm(text + "\nStart the private reviews?") {
 		return fail(2, "No reviews submitted. Use --preview to inspect or --yes to start.")
 	}
 	return send(envelope(c.Action))

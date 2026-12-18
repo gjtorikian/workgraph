@@ -4,7 +4,12 @@ import express, { type Express, type ErrorRequestHandler } from "express";
 import type { IncomingMessage, Server } from "node:http";
 import { WebSocketServer } from "ws";
 import { planTasks, TASKS, type PlanRequest } from "./taskPlan.ts";
-import { batchLinks, batchChoice, planReviews } from "./reviewBatch.ts";
+import {
+  batchLinks,
+  batchChoice,
+  listRequest,
+  planBatch,
+} from "./reviewBatch.ts";
 import { resolveSlackReviews, slackReviewRequest } from "./slackReview.ts";
 import { parseSlackUrl } from "../slack.ts";
 import { namedWorkspaces } from "./workspaces.ts";
@@ -137,6 +142,8 @@ export function api(app: Express, v: View, c: Commands) {
           ? [
               "host-tasks",
               "review-batches",
+              "review-lists",
+              "read-only-shell",
               "review-edits",
               "review-edit-push",
               "review-latest",
@@ -272,17 +279,20 @@ export function api(app: Express, v: View, c: Commands) {
     const links = slack ? await resolveSlackReviews(slack) : [];
     if (
       links.length > 1 ||
-      (!slack && automatic && batchLinks(request.description).length)
+      (!slack &&
+        automatic &&
+        (batchLinks(request.description).length ||
+          listRequest(request.description)))
     ) {
       // Slack supplies just the canonical links. No message text goes to Pi.
-      const action = await planReviews(
+      const { action, skipped } = await planBatch(
         v,
         slack ? "review " + links.join("\n") : request.description,
       );
       return void res.json({
         hostId,
         ...(slack ? { via: "slack" } : {}),
-        choices: [batchChoice(action)],
+        choices: [batchChoice(action, skipped)],
       });
     }
     const url = slack

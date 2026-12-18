@@ -1302,6 +1302,34 @@ export async function openPulls(
     ];
   });
 }
+// The links of the open PRs of one repository, from the lowest number to the
+// highest. GitHub returns the newest PRs first. A result with `limit` links
+// can be a part of the list only.
+export async function openPullList(cwd: string, repo: string, limit: number) {
+  const raw = await ghRunner(cwd, [
+    "pr",
+    "list",
+    "-R",
+    repo,
+    "--state",
+    "open",
+    "--limit",
+    String(limit),
+    "--json",
+    "url,state",
+  ]);
+  const links = new Map<number, string>();
+  for (const row of parseGhRows(raw, "pr list")) {
+    const ref = parsePullRequestUrl(text(row.url));
+    if (
+      ref &&
+      row.state === "OPEN" &&
+      ref.repository.toLowerCase() === repo.toLowerCase()
+    )
+      links.set(Number(ref.url.split("/").at(-1)), ref.url);
+  }
+  return [...links].sort(([a], [b]) => a - b).map(([, url]) => url);
+}
 // An incomplete file list cannot tell us which packages need checks.
 function changedPaths(row: Record<string, unknown>) {
   if (

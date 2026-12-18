@@ -124,3 +124,70 @@ func TestQueuedReviewShowsBlockerThenPositionAndKeepsQuestionsPrivate(t *testing
 		t.Fatal("missing action")
 	}
 }
+
+func TestBatchForAPullListAcceptsOnlyThatRepository(t *testing.T) {
+	list := "https://github.com/example/platform/pulls"
+	text := "can you add a task for each PR in " + list + " and review each for correctness?"
+	batch := func(description string, urls ...string) taskPlans {
+		var items []any
+		for _, url := range urls {
+			items = append(items, obj{"url": url, "headSha": strings.Repeat("a", 40), "title": "Limits"})
+		}
+		return taskPlans{HostID: "local", Choices: []taskChoice{{Label: "Review", Action: obj{"kind": "review-batch", "description": description, "items": items}}}}
+	}
+	// The request names the repository. The host supplies the PRs, and a
+	// repository can have one open PR.
+	for _, urls := range [][]string{{githubPR}, {githubPR, githubPR + "1"}} {
+		if err := validateBatch(batch(text, urls...), text, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, p := range map[string]taskPlans{
+		"other repository":     batch(text, "https://github.com/example/api/pull/3"),
+		"repository as prefix": batch(text, "https://github.com/example/platform-api/pull/3"),
+		"changed request":      batch("review "+list, githubPR),
+		"no items":             batch(text),
+	} {
+		if err := validateBatch(p, text, false); err == nil {
+			t.Fatalf("accepted %s", name)
+		}
+	}
+	// One item is a batch only for a PR list.
+	single := "review " + githubPR
+	if err := validateBatch(batch(single, githubPR), single, false); err == nil {
+		t.Fatal("accepted a batch of one explicit link")
+	}
+	for text, want := range map[string]string{
+		"Review HTTPS://GitHub.com/Example/Platform/pulls.":            "example/platform",
+		"review <" + list + ">":                                        "example/platform",
+		"review " + list + " and " + githubPR:                          "",
+		"review " + list + " and https://github.com/example/api/pulls": "",
+		"review https://github.com/example/platform/pullsome":          "",
+		"review the open PRs":                                          "",
+	} {
+		if got := listRepository(text); got != want {
+			t.Fatalf("%q: repository %q, expected %q", text, got, want)
+		}
+	}
+	if !listURL.MatchString(list) || !listURL.MatchString(list+"/") || listURL.MatchString(list+"?q=is%3Aopen") || listURL.MatchString(githubPR) {
+		t.Fatal("PR list link")
+	}
+}
+
+func TestReviewOfAPullListNeedsACurrentHost(t *testing.T) {
+	list := "https://github.com/example/platform/pulls"
+	p := taskPlans{HostID: "local", Choices: []taskChoice{{Label: "Review 1 pull request privately", Location: "0 dependencies", Action: obj{
+		"kind": "review-batch", "description": "review " + list, "items": []any{
+			obj{"url": githubPR, "headSha": strings.Repeat("a", 40), "title": "Limits"},
+		}}}}}
+	calls := planHost(t, p)
+	if err := reviewList(list); err == nil || !strings.Contains(err.Error(), "Update workgraphd") || calls.Load() != 0 {
+		t.Fatalf("an older host got a request: %v", err)
+	}
+	cli.Meta.Capabilities = append(cli.Meta.Capabilities, "review-batches", "review-lists")
+	opt.preview = true
+	t.Cleanup(func() { opt.preview = false })
+	if err := reviewList(list); err != nil || calls.Load() != 1 {
+		t.Fatalf("preview of a PR list: %v after %d calls", err, calls.Load())
+	}
+}

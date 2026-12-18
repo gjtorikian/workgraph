@@ -1,9 +1,11 @@
 import { it, expect } from "vitest";
 import {
   latestReviewIntent,
+  batchChoice,
   batchLinks,
   dependencies,
   instructionsFor,
+  listRequest,
 } from "./reviewBatch.ts";
 
 const url = (n: number) => "https://github.com/example/demo/pull/" + n;
@@ -111,5 +113,82 @@ it("infers only unambiguous, same-repository dependencies and rejects cycles", (
   );
   expect(() => dependencies([child, pr(1, "topic", "next")])).toThrow(
     "Circular",
+  );
+});
+
+it("reads a review request for the PR list of one repository", () => {
+  const list = "https://github.com/example/demo/pulls";
+  for (const text of [
+    list,
+    list + "/",
+    "review " + list,
+    "Review " + list + ".",
+    "can you review " + list + "?",
+    "please review each PR in " + list + " for correctness",
+    "re-review all open PRs in <" + list + ">",
+    "can you add a task for each PR in " +
+      list +
+      " and review each for correctness?",
+    "create one card per PR in " + list + ", then review them",
+    "queue reviews for every PR in " + list,
+    "add a review task for each pull request in " + list,
+  ])
+    expect(listRequest(text), text).toBe("example/demo");
+  for (const text of [
+    "",
+    "review https://github.com/example/demo/pull/7",
+    "review " + list + " and https://github.com/example/demo/pull/7",
+    "how many PRs in " + list + " need a review?",
+    "which PR in " + list + " should I review first?",
+    "summarize " + list,
+    "list the PRs in " + list + " that I have to review",
+    "do not review " + list,
+    "fix the lint errors on each PR in " + list,
+    "review https://github.com/example/demo/pullsome",
+    "review this branch against " + list,
+  ])
+    expect(listRequest(text), text).toBeUndefined();
+  expect(() =>
+    listRequest("review " + list + " and https://github.com/example/api/pulls"),
+  ).toThrow("one PR list");
+  for (const filtered of [
+    list + "?q=is%3Aopen+author%3Aexample",
+    list + "/assigned",
+  ])
+    expect(() => listRequest("review " + filtered), filtered).toThrow(
+      "filtered PR list",
+    );
+  // A PR link in the request keeps the rules for explicit links.
+  expect(batchLinks("review " + list)).toEqual([]);
+});
+it("tells each reviewer of a PR list that the host made the reviews", () => {
+  const text = instructionsFor(
+    "add a task for each PR in https://github.com/example/demo/pulls and review each for correctness",
+    url(4),
+  );
+  expect(text).toContain("one private review for each open PR in example/demo");
+  expect(text).toContain("Review this PR only");
+  expect(text).toContain("for correctness");
+});
+it("shows the number of reviews and of PRs left out", () => {
+  const item = { url: url(1), headSha: "a".repeat(40), title: "One" };
+  const one = batchChoice({
+    kind: "review-batch",
+    description: "review",
+    items: [item],
+  });
+  expect(one.label).toBe("Review 1 pull request privately");
+  expect(one.location).not.toContain("already reviewed");
+  const two = batchChoice(
+    {
+      kind: "review-batch",
+      description: "review",
+      items: [item, { ...item, url: url(2), after: url(1) }],
+    },
+    3,
+  );
+  expect(two.label).toBe("Review 2 pull requests privately");
+  expect(two.location).toBe(
+    "1 dependency · 3 already reviewed at this commit · paced by CPU and memory · no GitHub posts",
   );
 });

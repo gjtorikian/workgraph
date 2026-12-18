@@ -157,7 +157,7 @@ local function forHost(binary, profile, host, rehearsal)
   local function review_batch(data, choice)
     local action=choice.action
     local items=action.items
-    if not enabled(data.commands,"review-batch") or not items or #items<2 or #items>20 then
+    if not enabled(data.commands,"review-batch") or not items or #items<1 or #items>20 then
       return skip("Private review batch unavailable")
     end
     local options={{id="cancel",title="Cancel"}}
@@ -166,7 +166,7 @@ local function forHost(binary, profile, host, rehearsal)
       if item.after then detail="After "..pull_name(item.after).." · "..detail end
       table.insert(options,{id=tostring(index),title=pull_name(item.url),subtitle=item.title,detail=detail})
     end
-    table.insert(options,{id="start",title="Start "..#items.." private reviews",subtitle=choice.location})
+    table.insert(options,{id="start",title="Start "..#items.." private review"..(#items==1 and "" or "s"),subtitle=choice.location})
     while true do
       local key,why=pick(choice.label,options)
       if key=="start" then return cli({"submit"},{hostId=host,commandId=data.commandId,action=action}) end

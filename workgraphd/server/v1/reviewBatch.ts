@@ -1,5 +1,5 @@
 import { parsePullRequestUrl } from "../../shared/pullRequest.ts";
-import { headFor, openPulls } from "../github.ts";
+import { headFor, openPullList, openPulls } from "../github.ts";
 import { HttpError } from "../httpError.ts";
 import { clean } from "./journal.ts";
 import { pullLinks } from "./slackReview.ts";
@@ -99,9 +99,66 @@ export function batchLinks(text: string) {
   return links;
 }
 
+// The link of the PR list of a repository, with the part that follows it. A
+// filter or a tab after the link selects a different set of PRs.
+const listLink =
+  /(?:^|[\s(<\[])https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/pulls(?![\w-])([/?][^\s<>)\]]*)?/gi;
+
+// A request to review each open PR of one repository. The operator gives the
+// link of the PR list, not the links of the PRs. The same rule as for a batch
+// applies: only an explicit review request starts paid reviewers. Thus a
+// question, a comparison or a request for different work is not a batch.
+export function listRequest(text: string) {
+  const value = text.trim();
+  const found = [...value.matchAll(listLink)];
+  if (!found.length || pullLinks(value).length) return;
+  const words = value
+    .replace(/https:\/\/github\.com\/\S+/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^(?:(?:can|could|would|will) you |please )+/i, "");
+  if (!/^[\s()<>\[\],;.!?-]*$/.test(words)) {
+    if (
+      /^(?:why|what|which|how|when|who|whose|is|are|was|were|does|do|did|should|has|have)\b/i.test(
+        words,
+      ) ||
+      /\b(?:not|don't|never|without)\b[^.]*\breview/i.test(words) ||
+      /\b(?:against|compared (?:to|with)|versus|vs\.?|in the context of|for (?:context|reference))\b/i.test(
+        words,
+      )
+    )
+      return;
+    if (
+      !/^(?:re-?)?review\b/i.test(words) &&
+      !/(?:\b(?:and|then)|,)\s+(?:re-?)?review\b/i.test(words) &&
+      !/^(?:queue|start|run|add|create|make|open)\b.*\breviews?\b/i.test(words)
+    )
+      return;
+  }
+  const repos = new Map(found.map((m) => [m[1]!.toLowerCase(), m[1]!]));
+  if (repos.size > 1)
+    throw new HttpError(400, "Name one PR list in a request. Nothing queued.");
+  if (found.some((m) => !/^[/?]?$/.test(m[2] ?? "")))
+    throw new HttpError(
+      400,
+      "A filtered PR list is not supported. Use the link that ends in /pulls or supply the PR links. Nothing queued.",
+    );
+  return [...repos.values()][0]!;
+}
+
 // Strip the other targets and their list entries. The user may still have
 // shared criteria before and after the list, including a requested order.
 export function instructionsFor(description: string, target: string) {
+  // The request for a PR list names no PR. Tell the reviewer that the host
+  // made one review for each PR, so that it does not try to make tasks.
+  const repo = listRequest(description);
+  if (repo)
+    return (
+      "The host started one private review for each open PR in " +
+      repo +
+      ". Review this PR only. The request of the operator: " +
+      description.trim()
+    );
   return description
     .split("\n")
     .flatMap((line) => {
@@ -174,14 +231,42 @@ export function dependencies(pulls: Pull[], sequential = false) {
   return parents;
 }
 
-export async function planReviews(
-  v: View,
-  description: string,
-): Promise<ReviewBatch> {
-  const urls = batchLinks(description);
-  if (urls.length < 2)
+// The open PRs of the repository in a PR list request, in the order of their
+// numbers. The order must not change between the preview and the start.
+async function listedPulls(repo: string) {
+  const urls = await openPullList(
+    process.env.WORKGRAPHD_STATE_DIR!,
+    repo,
+    maxReviews + 1,
+  ).catch(() => {
+    throw new HttpError(
+      409,
+      "Cannot read the open PRs of " + repo + ". Nothing queued.",
+    );
+  });
+  if (!urls.length)
+    throw new HttpError(409, "No open PRs in " + repo + ". Nothing queued.");
+  if (urls.length > maxReviews)
+    throw new HttpError(
+      400,
+      repo +
+        " has more than " +
+        maxReviews +
+        " open PRs. Supply up to " +
+        maxReviews +
+        " PR links. Nothing queued.",
+    );
+  return urls;
+}
+
+// `skipped` counts the PRs of a list that already have a review of their
+// current commit. Explicit PR links always get a new review.
+export async function planBatch(v: View, description: string) {
+  const repo = listRequest(description);
+  const urls = repo ? await listedPulls(repo) : batchLinks(description);
+  if (!repo && urls.length < 2)
     throw new HttpError(400, "Supply two or more distinct GitHub PR links.");
-  const pulls: Pull[] = [];
+  const all: Pull[] = [];
   let cursor = 0;
   const read = async () => {
     while (cursor < urls.length) {
@@ -200,10 +285,22 @@ export async function planReviews(
           409,
           "Cannot verify one open PR at " + url + ". Nothing queued.",
         );
-      pulls[pos] = found[0]!;
+      all[pos] = found[0]!;
     }
   };
   await Promise.all(Array.from({ length: Math.min(4, urls.length) }, read));
+  const reviewed = repo ? v.tasks?.reviewedHeads() : undefined;
+  const pulls = all.filter(
+    (pr) => !reviewed?.has(pr.url.toLowerCase() + " " + pr.headSha),
+  );
+  const skipped = all.length - pulls.length;
+  if (!pulls.length)
+    throw new HttpError(
+      409,
+      "Each open PR in " +
+        repo +
+        " already has a review of its current commit. Nothing queued.",
+    );
   const parents = dependencies(
     pulls,
     /\b(?:sequentially|serially|one at a time)\b/i.test(description),
@@ -231,18 +328,25 @@ export async function planReviews(
       ...(plan.paths.length ? { workspaceVersion: plan.workspaceVersion } : {}),
     };
   });
-  return { kind: "review-batch", description, items };
+  const action: ReviewBatch = { kind: "review-batch", description, items };
+  return { action, skipped };
 }
 
-export function batchChoice(action: ReviewBatch) {
+export async function planReviews(v: View, description: string) {
+  return (await planBatch(v, description)).action;
+}
+
+export function batchChoice(action: ReviewBatch, skipped = 0) {
   const n = action.items.length,
     count = action.items.filter((i) => !!i.after).length;
   return {
-    label: "Review " + n + " pull requests privately",
+    label:
+      "Review " + n + " pull request" + (n === 1 ? "" : "s") + " privately",
     location:
       count +
       " " +
       (count === 1 ? "dependency" : "dependencies") +
+      (skipped ? " · " + skipped + " already reviewed at this commit" : "") +
       " · paced by CPU and memory · no GitHub posts",
     action,
   };

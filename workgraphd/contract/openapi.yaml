@@ -858,7 +858,8 @@ components:
         paths: { $ref: '#/components/schemas/Paths' }
         after: { $ref: '#/components/schemas/Prerequisites' }
         scratch: { type: boolean }
-        readOnly: { type: boolean }
+        readOnly: { type: boolean, description: Keep the workspace unchanged. With no shell the task reads files only. }
+        shell: { type: boolean, description: Give a read-only task a shell. The shell runs in a private copy of one Git checkout. With no workspace the task runs in a private directory. }
     TaskPlans:
       type: object
       required: [hostId, choices]
@@ -889,6 +890,7 @@ components:
         kind: { const: run }
         description: { $ref: '#/components/schemas/Text' }
         mode: { enum: [workflow, inspect, standalone] }
+        shell: { const: true, description: An inspection with a shell in a private copy of the checkout. The checkout does not change. }
         paths: { $ref: '#/components/schemas/Paths' }
         projectId: { $ref: '#/components/schemas/Id' }
         workspaceVersion: { $ref: '#/components/schemas/Id' }
@@ -986,13 +988,13 @@ components:
       type: object
       additionalProperties: false
       required: [kind, description, items]
-      description: A single private review batch. Each PR has its own task, head, dependency and timeout. Revalidated together before dispatch.
+      description: A single private review batch. Each PR has its own task, head, dependency and timeout. Revalidated together before dispatch. The description has the PR links, or the link of the PR list of one repository. A PR list gives one item for each open PR that has no review of its current commit, and can give one item only.
       properties:
         kind: { const: review-batch }
         description: { $ref: '#/components/schemas/Text' }
         items:
           type: array
-          minItems: 2
+          minItems: 1
           maxItems: 20
           uniqueItems: true
           items:

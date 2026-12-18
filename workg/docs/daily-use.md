@@ -64,7 +64,9 @@ The host matches the GitHub owner and repository against subscribed checkouts an
 
 **Read-only inspection · GitHub checks and failure excerpts** means that starting the task reads the PR's check status and short error excerpts from up to three failed GitHub Actions jobs. This requires one matching GitHub checkout. The preview reads no logs. Pi can inspect local files and receives the checked commit ID when available. Your checkout can be on a different commit.
 
-For other requests a preview can use your configured Pi model to identify repository names. The host looks them up locally. Only the text of your request goes into that model prompt. Your checkout inventory stays local. An unknown workspace name stops the request. A preview starts no work. Both inference and execution may incur model charges.
+The two choices of a read-only task are separate. **Read-only** means that the workspace does not change. **Shell** means that Pi can run commands. A question about a PR, other than a question about failed checks, gets a shell, because the PR is on GitHub and not in the files.
+
+For other requests a preview can use your configured Pi model to identify repository names. The same model answers two questions: does the request change files, and does it need commands, Git history or GitHub. A request that changes no files and needs commands gets **Read-only inspection · shell in a private copy**. The host looks them up locally. Only the text of your request goes into that model prompt. Your checkout inventory stays local. An unknown workspace name stops the request. A preview starts no work. Both inference and execution may incur model charges.
 
 **For an exact destination**, use the following forms. They skip inference and begin immediately. Use `--preview` first to see the destination without starting.
 
@@ -73,17 +75,20 @@ workg run --scratch "Write a launch checklist"
 workg run --cwd . "Fix the flaky test"
 workg run --cwd ../api --cwd ../web "Compare login flows"
 workg run --read-only --cwd . "Explain the build"
+workg run --read-only --shell --cwd . "Run the tests and explain the failures"
 ```
 
 - **Scratch** gives a standalone task its own directory on the work host. The name describes where it runs. The result, files and conversation survive for follow-ups. Use `workg show REF` to find them.
 - **One unsubscribed Git checkout** gets a private copy of the selected commit for this task. Your staged, untracked and uncommitted files stay in the source checkout. The task appears as `tasks/ID`. No subscription or store is added to your repo.
 - **A folder outside Git** runs Pi directly in the selected directory. Like scratch work, it has no Git review or PR step.
 - **One subscribed checkout** sends changes through the usual Pi Workgraph workflow, with its planning, review and check rules.
-- **Multiple workspaces** or `--read-only` give Pi only file inspection tools. To change code in several repositories, submit a task for each.
+- **`--read-only`** keeps the workspace unchanged. Pi gets file inspection tools only. It reads the checkout as it is, with the files that are not committed. **Multiple workspaces** always work this way. To change code in several repositories, submit a task for each.
+- **`--read-only --shell`** also gives Pi a shell. The preview shows **Read-only inspection · shell in a private copy**. The host copies the committed revision of one Git checkout. Pi runs commands, tests and `gh` in that copy. Your checkout does not change. Files that are not committed are not in the copy. The copy stays for follow-ups until you archive the card. With no workspace, the task runs in a private directory.
 - **A PR URL** pasted into New task or passed to `workg review` starts a private review. Workgraph fetches the diff and verifies the PR commit. A subscribed project or a unique [named checkout](#name-a-checkout-without-subscribing) gives Pi read-only tools. Other reviews use the patch alone. GitHub checks and approvals refresh separately, so **GitHub status pending** can appear after the review is ready.
+- **A PR list URL** such as `review https://github.com/example/demo/pulls` starts one private review for each open PR of that repository. Each review has its own card. See [Review each open PR of a repository](#review-each-open-pr-of-a-repository).
 - **A Slack message link** can identify one or several GitHub PRs. Use the link alone or type `review` before it. See [Status and Slack](#status-and-slack).
 
-Writable standalone runs have the work host's permissions, including shell access. A working directory does not sandbox the agent. Review inferred destinations before confirming them. In scripts, `--yes` confirms a single inference. Multiple matches always require selection.
+Writable standalone runs have the work host's permissions, including shell access. A working directory does not sandbox the agent. A read-only task with a shell has the same permissions. Its private copy protects your checkout from the effects of commands. The copy is not a sandbox. Review inferred destinations before confirming them. In scripts, `--yes` confirms a single inference. Multiple matches always require selection.
 
 ### Why a task is queued
 
@@ -379,6 +384,25 @@ workg review "$link"
 Pi’s Slack MCP reads the linked message under your Slack account. The host resolves the GitHub links and pins each PR to its current commit. The lookup uses no model. Reviewers receive the PRs without the Slack conversation or Slack tools. Explicit `--scratch`, `--cwd` and `--after` requests skip the lookup.
 
 **Review several PRs.** Paste up to 20 distinct PR URLs into **New task** or use `workg review "$first" "$second" --preview`. Check the list and any dependencies, then run the same command with `--yes` to queue it. Each PR gets a separate private review. If one PR targets another PR’s branch, its review waits for the parent. A preview spends no model credits. A review can use credits for every PR.
+
+### Review each open PR of a repository
+
+Give the link of the PR list, which ends in `/pulls`. Type the request in **New task**, or use the command.
+
+```sh
+workg review https://github.com/example/demo/pulls --preview
+workg run "add a task for each PR in https://github.com/example/demo/pulls and review each for correctness"
+```
+
+The host reads the open PRs and shows one line for each PR. Each PR gets its own card, in the order of the PR numbers. The words of your request go to each reviewer as review criteria.
+
+- The host leaves out a PR that already has a review of its current commit. This includes a review in progress and a card that you archived. The preview shows the number of PRs that it left out.
+- A PR with a new commit gets a new review. To review the same commit again, use `workg review tasks/t-123 --again`.
+- The limit is 20 open PRs. For a larger repository, supply the PR links.
+- A link with a filter, for example `/pulls?q=author%3Aname`, is not supported.
+- If the list changes between the preview and the start, the host queues nothing. Preview again.
+
+Only a request for a review starts a batch. A question such as `how many PRs in LINK need a review?` is an ordinary task.
 
 A “PR changed before review” message means the patch moved before Pi started. Retrying the old request would fetch the same outdated commit, so the card hides **Resume**. Your earlier results remain in the history.
 
