@@ -88,14 +88,12 @@ func deliver(i client.Issue, preview bool) error {
 	if preview {
 		return listResult(p, p.text())
 	}
-	if !confirm(p.text() + "\nPublish this change?") {
-		return fail(2, "No PR created. Preview with workg deliver --preview REF. For scripts, confirm with --yes.")
-	}
+	show(p.text())
 	return send(envelope(p.Action))
 }
 func deliveryCommand() *cobra.Command {
 	var preview bool
-	c := &cobra.Command{Use: "deliver REF", Short: "Push the verified change and open a PR after confirmation", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
+	c := &cobra.Command{Use: "deliver REF", Short: "Push the verified change and open a PR", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
 		s, err := cli.Work(ctx, true)
 		if err != nil {
 			return err

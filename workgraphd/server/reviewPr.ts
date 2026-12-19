@@ -80,7 +80,7 @@ function rexMonitor(label: string, client: string, profile: string) {
   console.log(
     "Join " +
       label +
-      " in Rex. Type a question for Pi or /merge to open a confirmation for GitHub.",
+      " in Rex. Type a question for Pi, or /merge to approve and merge on GitHub.",
   );
   return () => {
     try {

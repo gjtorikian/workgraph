@@ -120,7 +120,8 @@ func TestQueuedReviewShowsBlockerThenPositionAndKeepsQuestionsPrivate(t *testing
 	if k, _ := m.prompt(); k != "follow-up" || canSuggest(i) || strings.Contains(m.menuName(k), "edits") {
 		t.Fatalf("unexpected follow up %s", k)
 	}
-	if m.menuName("review-again") != "Review latest commit…" {
+	// The action runs at once, so its name has no ellipsis.
+	if m.menuName("review-again") != "Review latest commit" {
 		t.Fatal("missing action")
 	}
 }

@@ -110,8 +110,10 @@ func TestManualDeliveryMobile(t *testing.T) {
 	if !strings.Contains(m.View(), "example/demo") || m.draft != "" || m.editing != "deliver" {
 		t.Fatal(m.View())
 	}
-	if enter() != nil {
-		t.Fatal("empty submission published a change")
+	// The preview has no text field. A typed word changes nothing.
+	key("yes")
+	if m.draft != "" || m.busy || strings.Contains(m.View(), "Type yes") || !strings.Contains(m.View(), "push and open PR") {
+		t.Fatal(m.View())
 	}
 	update(tea.KeyMsg{Type: tea.KeyDown})
 	if m.scroll != 1 {
@@ -125,7 +127,6 @@ func TestManualDeliveryMobile(t *testing.T) {
 		t.Fatal("d did not request preview")
 	}
 	update(deliveryPreview{plan: plan})
-	key("yes")
 	m.s.Issues[0].Target.Version = "changed"
 	if enter() != nil || m.busy {
 		t.Fatal("changed result accepted")
@@ -137,6 +138,6 @@ func TestManualDeliveryMobile(t *testing.T) {
 	}
 	m.delivery = plan
 	if enter() == nil || !m.busy {
-		t.Fatal("explicit confirmation rejected", m.View())
+		t.Fatal("Enter on the preview did not publish", m.View())
 	}
 }

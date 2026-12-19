@@ -39,7 +39,7 @@ Scratch work, non-Git folders, comparisons and patch-only reviews use the existi
 
 New implementations use `planned` unless System One reports at least 60% probability of low priority. That shortcut selects `reviewed` and skips the written plan. Both paths stop locally. `PWUI_TRIAGE=0` disables the shortcut. The daemon suppresses automatic finalization and outcome jobs even when an older registry or environment includes them. `workgraph_delivery=manual` carries the same boundary to the core. Existing historical issues keep their previous state.
 
-The Inbox projects a closed, accepted issue with matching proof as **verified**. `workg diff REF` compares the reviewed Git tree with its base. `workg close REF` archives it locally. `workg deliver REF --preview` reads only local data. After operator confirmation, the versioned `deliver` command checks the proof and GitHub destination again, verifies the branch is unused and the remote base matches, creates a commit from the reviewed tree, pushes a new branch and opens one pull request with `gh`. It never merges. An uncertain response leaves a receipt for inspection and blocks another publication attempt for the issue.
+The Inbox projects a closed, accepted issue with matching proof as **verified**. `workg diff REF` compares the reviewed Git tree with its base. `workg close REF` archives it locally. `workg deliver REF --preview` reads only local data. The operator starts the delivery from that preview or with `workg deliver REF`. The versioned `deliver` command then checks the proof and GitHub destination again, verifies the branch is unused and the remote base matches, creates a commit from the reviewed tree, pushes a new branch and opens one pull request with `gh`. It never merges. An uncertain response leaves a receipt for inspection and blocks another publication attempt for the issue.
 
 Delivery honors `commit.gpgSign` in the original checkout, including repository-specific signing keys for one-off tasks. A required signature must succeed before the push. If Git cannot sign, the verified change stays local and can be retried. The preview never signs. A remote using SSH may also require separate approval to read or push. For example, a locked 1Password vault can block either step even when the app remembers a previous approval.
 
@@ -129,9 +129,9 @@ workgraphd review-pr "$pr" --rex
 Join the **Review OWNER/REPO PR #123 …** session in Rex. Scroll with the arrow keys. **Tab** shows reviewer runs and **Enter** opens tool events.
 
 - **Ask Pi** by typing a question or suggestion and pressing **Enter**. Each message starts a read-only Pi run with the patch and previous findings and may incur model charges.
-- **Approve & Merge** by typing `/merge` or `merge` and pressing **Enter** after a completed review. Check the PR and commit, then type `yes` and press **Enter** to confirm. **Esc** cancels.
+- **Approve & Merge** by typing `/merge` or `merge` and pressing **Enter** after a completed review. The merge of the displayed PR and commit starts at once. Check the PR and commit before you type the command.
 
-Only the confirmed merge command can write to GitHub in this session. It uses the host's `gh` account to approve when needed and squash-merge the reviewed commit. It requires successful checks and a repository that allows squash merges. Missing checks, unfinished checks and failed checks stop the action. If the revision changes, start a fresh review. GitHub may retain an approval even if the merge fails. No merge is queued for later.
+Only the merge command can write to GitHub in this session. It uses the host's `gh` account to approve when needed and squash-merge the reviewed commit. It requires successful checks and a repository that allows squash merges. Missing checks, unfinished checks and failed checks stop the action. If the revision changes, start a fresh review. GitHub may retain an approval even if the merge fails. No merge is queued for later.
 
 Leave the launcher open while you work. It prints the first review. Revised findings appear in Rex. After you finish, press Return at the launcher's final prompt to close the monitor and remove the temporary checkout and history. Omit `--rex` to print a single review and exit without opening a monitor.
 
@@ -171,7 +171,7 @@ The active host tracks only PRs linked to project issues and private tasks. It r
 
 For silent Slack intake, set up the bot's [reaction listener](https://github.com/gjtorikian/gjt-bot-ian#board-reactions). Its authenticated heartbeat reports only configured reactions, mode and the most recent disposition. Restarting the host clears this status until the next heartbeat.
 
-See the [daily guide](../workg/docs/daily-use.md) or run `workg guide`. Register trusted Git roots with `workg projects add .` while the host is running. Eligible local work may launch immediately. `workg projects remove NAME` requires confirmation and an idle project. It keeps the checkout and store. Both operations use authenticated v1 commands and receipts. The offline admin commands below are still available during maintenance.
+See the [daily guide](../workg/docs/daily-use.md) or run `workg guide`. Register trusted Git roots with `workg projects add .` while the host is running. Eligible local work may launch immediately. `workg projects remove NAME` requires an idle project and asks no question. It keeps the checkout and store. Both operations use authenticated v1 commands and receipts. The offline admin commands below are still available during maintenance.
 
 `workg discover` uses the host's GitHub CLI account for a one-time search. It filters up to 100 recent results in each category to registered GitHub origins and reports limits and partial failures. Discovery never imports work. `workg status` includes last contact from a Slack adapter that identifies itself with `X-Workgraph-Client: slack` on an authenticated Inbox read. This timestamp resets at restart.
 
@@ -239,7 +239,7 @@ WORKGRAPHD_REHEARSAL_BOT="$HOME/Developer/gjt-bot-ian" \
 ```
 
 1. Keep the launcher open and join the temporary **Workgraph rehearsal** session on both devices. In the iPhone palette, choose **Workgraph · Inspect rehearsal**. Only this action uses the temporary profile. Return in the launcher also requests the picker.
-2. Choose **Sample decision → implementer · interrupted → tool-end · check → Answer decision**. The compatibility failure is a fixture. Type an answer, cancel at the preview and confirm the sample still needs a decision. Repeat and choose **Send answer** once.
+2. Choose **Sample decision → implementer · interrupted → tool-end · check → Answer decision**. The compatibility failure is a fixture. Press **Esc** in the answer field and make sure that the sample still needs a decision. Repeat, type an answer and send it once.
 3. Press Return in the launcher if it is waiting. It checks for an existing answer before opening a picker. After restart it verifies the receipt, exactly one answer, and the ready state. Press Esc back to the Inbox on both devices. The separate sample PR can still need attention.
 4. Press Return in the launcher to finish. To stop early, type **q** and Return at its prompt. The launcher closes its temporary monitor and stops the test server.
 

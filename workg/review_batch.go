@@ -184,8 +184,6 @@ func reviewBatch(c taskChoice) error {
 	if opt.preview {
 		return listResult(c.Action, text)
 	}
-	if !confirm(text + "\nStart the private reviews?") {
-		return fail(2, "No reviews submitted. Use --preview to inspect or --yes to start.")
-	}
+	show(text)
 	return send(envelope(c.Action))
 }

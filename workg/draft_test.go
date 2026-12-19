@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -208,6 +209,132 @@ func TestArchiveSendsWithNoConfirmation(t *testing.T) {
 		if m.busy || !strings.Contains(m.notice, "Task archived") {
 			t.Fatal(m.notice)
 		}
+	}
+}
+
+// The operator chooses an action by its name. No action asks for a typed word
+// before it goes to the host.
+func TestActionsSendWithNoSecondQuestion(t *testing.T) {
+	head := strings.Repeat("a", 40)
+	pull := "https://github.com/example/demo/pull/7"
+	var sent atomic.Value
+	connectTestHost(t, httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/meta":
+			json.NewEncoder(w).Encode(client.Meta{HostID: "local", APIMajor: 1, Commands: []string{"run", "review-again", "merge", "delete", "halt", "resume", "approve-plan"}})
+		case "GET /api/v1/review-targets":
+			json.NewEncoder(w).Encode([]obj{{"url": pull, "headSha": head}})
+		case "POST /api/v1/commands":
+			var req obj
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Error(err)
+			}
+			sent.Store(req)
+			json.NewEncoder(w).Encode(obj{"hostId": "local", "commandId": req["commandId"], "state": "applied", "summary": "Done", "results": []obj{}, "warnings": []string{}})
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+			http.NotFound(w, r)
+		}
+	})))
+	card := client.Issue{
+		Target: client.Target{ProjectID: "tasks", IssueID: "t-1", Version: "v1"},
+		Title:  "Review " + pull, Status: "open", State: "ready",
+		Task:      &client.Task{State: "delivered", Mode: "inspect"},
+		PR:        &client.PR{URL: pull, Head: head, State: "OPEN", Changed: true},
+		Attention: &client.Attention{ID: "a1", Kind: "plan", Plan: "plan-1"},
+		Actions:   []string{"follow-up", "review-again", "merge", "approve-plan", "resume", "halt", "delete", "close"},
+	}
+	for kind, want := range map[string]obj{
+		"review-again": {"kind": "review-again", "url": pull, "headSha": head, "projectId": "tasks"},
+		"merge":        {"kind": "merge", "headSha": head, "confirmed": true},
+		"approve-plan": {"kind": "approve-plan", "planId": "plan-1"},
+		"resume":       {"kind": "resume"},
+		"halt":         {"kind": "halt"},
+		"delete":       {"kind": "delete", "confirmed": true},
+	} {
+		sent = atomic.Value{}
+		m := &model{section: "inbox", s: client.Snapshot{HostID: "local", Issues: []client.Issue{card}}, w: 80, h: 24}
+		m.selectFirst()
+		press(m, "?")
+		if !slices.Contains(m.actions, kind) {
+			// The Inbox keeps the stop and the delete under More options.
+			for m.actions[m.choice] != "more" {
+				press(m, "j")
+			}
+			press(m, "enter")
+		}
+		for n := 0; m.actions[m.choice] != kind; n++ {
+			if n > len(m.actions) {
+				t.Fatal(kind, m.actions)
+			}
+			press(m, "j")
+		}
+		if view := ansi.Strip(m.View()); strings.Contains(view, m.menuName(kind)+"…") {
+			t.Fatal(view)
+		}
+		cmd := press(m, "enter")
+		if cmd == nil || !m.busy || m.section != "inbox" || m.editing != "" {
+			t.Fatal(kind, m.notice, m.section, m.editing)
+		}
+		if view := ansi.Strip(m.View()); strings.Contains(view, "Type yes") || strings.Contains(view, "confirm") {
+			t.Fatal(view)
+		}
+		// A second key cannot send the action again while the first one runs.
+		if press(m, "enter") != nil {
+			t.Fatal(kind, "sent twice")
+		}
+		next, _ := m.Update(cmd())
+		*m = next.(model)
+		req, _ := sent.Load().(obj)
+		action, _ := req["action"].(obj)
+		target, _ := action["target"].(obj)
+		if target["issueId"] != "t-1" || target["version"] != "v1" || len(action) != len(want)+1 {
+			t.Fatal(kind, req)
+		}
+		for name, value := range want {
+			if action[name] != value {
+				t.Fatal(kind, name, req)
+			}
+		}
+		if m.busy || !strings.Contains(m.notice, "Done") {
+			t.Fatal(kind, m.notice)
+		}
+	}
+	// An action that needs words still opens its field.
+	m := &model{section: "inbox", s: client.Snapshot{HostID: "local", Issues: []client.Issue{card}}, w: 80, h: 24}
+	m.selectFirst()
+	if cmd := m.action("follow-up"); cmd != nil || m.busy || m.section != "compose" || m.editing != "follow-up" {
+		t.Fatal(m.section, m.editing)
+	}
+	// The word "merge" in the reply field of a project review sends the merge
+	// and closes the field.
+	project := card
+	project.Task, project.Target.ProjectID = nil, "demo"
+	project.PR = &client.PR{URL: pull, Head: head, State: "OPEN"}
+	sent = atomic.Value{}
+	m = &model{section: "inbox", s: client.Snapshot{HostID: "local", Issues: []client.Issue{project}}, w: 80, h: 24}
+	m.selectFirst()
+	press(m, "f")
+	if m.section != "compose" || !m.feedback {
+		t.Fatal(m.section, m.editing, m.feedback)
+	}
+	press(m, "merge")
+	cmd := press(m, "enter")
+	if cmd == nil || !m.busy || m.section != "inbox" || m.editing != "" || m.draft != "" || m.feedback {
+		t.Fatal(m.notice, m.section, m.editing, m.draft)
+	}
+	next, _ := m.Update(cmd())
+	*m = next.(model)
+	req, _ := sent.Load().(obj)
+	if action, _ := req["action"].(obj); action["kind"] != "merge" || action["headSha"] != head || action["confirmed"] != true {
+		t.Fatal(req)
+	}
+	// A merge needs the commit of a review.
+	m = &model{section: "inbox", s: client.Snapshot{HostID: "local", Issues: []client.Issue{card}}, w: 80, h: 24}
+	m.s.Issues[0].PR = nil
+	m.selectFirst()
+	if cmd := m.action("merge"); cmd != nil || m.busy || !strings.Contains(m.notice, "Review the latest commit") {
+		t.Fatal(m.notice)
 	}
 }
 

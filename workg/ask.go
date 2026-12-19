@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -98,7 +99,11 @@ func interpret(text string, d *detail) error {
 		return printResult(obj{"explanation": out.Explanation, "proposal": env}, out.Explanation+"\n"+pretty(env))
 	}
 	fmt.Println(safe(out.Explanation) + "\n" + pretty(env))
-	if opt.yes || !confirm("Submit this exact operation?") {
+	// A model wrote this operation from data that is not trusted. Only a
+	// person at the terminal can approve it. No option gives the approval.
+	fmt.Fprint(os.Stderr, "Submit this exact operation? [y/N] ")
+	answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	if !strings.EqualFold(strings.TrimSpace(answer), "y") {
 		return fail(2, "Proposal left unsubmitted")
 	}
 	return send(env)

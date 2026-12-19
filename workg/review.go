@@ -14,10 +14,11 @@ import (
 // The single-PR session keeps focus on the message field. A printable
 // character is always text, even if it is an Inbox shortcut elsewhere.
 type reviewEditor struct {
-	text    []rune
-	cursor  int
-	target  client.Target
-	confirm *client.PR
+	text   []rune
+	cursor int
+	target client.Target
+	// The PR of a merge that waits for the answer of GitHub.
+	merging *client.PR
 }
 
 func (e *reviewEditor) insert(text string) {
@@ -51,11 +52,6 @@ func (m model) canMerge(i client.Issue) bool {
 	return !m.offline && m.mergeResult == "" && i.PR != nil && i.PR.State == "OPEN" &&
 		i.PR.Head != "" && slices.Contains(i.Actions, "merge") &&
 		m.detail.Issue.Target == i.Target && m.detail.Review != ""
-}
-
-func (m model) canConfirm() bool {
-	i, ok := m.current()
-	return ok && m.canMerge(i) && m.editor.target == i.Target && m.editor.confirm != nil && *i.PR == *m.editor.confirm
 }
 
 func sendReview(action obj) tea.Cmd {
@@ -104,55 +100,20 @@ func prLabel(pr *client.PR) string {
 	return strings.Replace(strings.TrimPrefix(pr.URL, "https://github.com/"), "/pull/", " #", 1)
 }
 
-func (m model) confirmation(w int) []string {
-	pr := m.editor.confirm
+func (m model) mergePanel(w int) []string {
+	pr := m.editor.merging
 	lines := []string{accent.Render("Approve & Merge")}
 	lines = append(lines, wrap(prLabel(pr)+" · "+pr.Head[:min(12, len(pr.Head))], w)...)
 	lines = append(lines, "")
-	lines = append(lines, wrap("If checks pass, use your GitHub account to approve if needed and squash-merge. Approval can remain if the merge fails.", w)...)
+	lines = append(lines, wrap("If checks pass, your GitHub account approves if needed and squash-merges. Approval can remain if the merge fails.", w)...)
 	lines = append(lines, "")
-	if m.busy {
-		return append(lines, highlight.Render("Waiting for GitHub…"))
-	}
-	return append(lines, "Type yes and press Enter", "› "+string(m.editor.text)+"▏", dim.Render("Esc cancel"))
-}
-
-func (m *model) confirmKey(k tea.KeyMsg) tea.Cmd {
-	e := &m.editor
-	if k.Type == tea.KeyEsc || !m.canConfirm() {
-		*e = reviewEditor{}
-		m.notice = "Merge canceled"
-		return nil
-	}
-	if m.w < 25 || len(m.confirmation(m.w)) > m.h {
-		return nil
-	}
-	switch k.Type {
-	case tea.KeyEnter:
-		if string(e.text) == "yes" {
-			m.busy = true
-			return sendReview(obj{"kind": "merge", "target": e.target, "headSha": e.confirm.Head, "confirmed": true})
-		}
-		e.text = nil
-	case tea.KeyBackspace, tea.KeyCtrlH:
-		e.text = e.text[:max(0, len(e.text)-1)]
-	case tea.KeyCtrlU:
-		e.text = nil
-	case tea.KeyRunes, tea.KeySpace:
-		t := safe(typed(string(e.text), k))
-		if len(t) > 12 || strings.Contains(t, "\n") {
-			e.text = nil
-		} else {
-			e.text = []rune(t)
-		}
-	}
-	return nil
+	return append(lines, highlight.Render("Waiting for GitHub…"))
 }
 
 func (m *model) reviewKey(k tea.KeyMsg) tea.Cmd {
 	e := &m.editor
-	if e.confirm != nil {
-		return m.confirmKey(k)
+	if e.merging != nil {
+		return nil
 	}
 	i, ok := m.current()
 	switch k.String() {
@@ -217,8 +178,12 @@ func (m *model) reviewKey(k tea.KeyMsg) tea.Cmd {
 				m.notice = "Merge unavailable for this review"
 				return nil
 			}
+			// The typed command is the decision. Send the merge of the displayed
+			// commit with no second question.
 			pr := *i.PR
-			*e = reviewEditor{target: i.Target, confirm: &pr}
+			*e = reviewEditor{target: i.Target, merging: &pr}
+			m.busy = true
+			return sendReview(obj{"kind": "merge", "target": i.Target, "headSha": pr.Head, "confirmed": true})
 		case !ok || i.PR == nil || !slices.Contains(i.Actions, "review-again"):
 			m.notice = "Wait for Pi to finish first"
 		case requestsEdits(text):
@@ -301,11 +266,11 @@ func (m model) reviewLines(i client.Issue, w int) []string {
 }
 
 func (m model) reviewView(w, h int) string {
-	if m.editor.confirm != nil {
-		if panel := m.confirmation(w); w >= 25 && len(panel) <= h {
+	if m.editor.merging != nil {
+		if panel := m.mergePanel(w); w >= 25 && len(panel) <= h {
 			return strings.Join(panel, "\n")
 		}
-		return strings.Join(wrap("Expand to confirm or Esc to cancel", w), "\n")
+		return strings.Join(wrap("Waiting for GitHub…", w), "\n")
 	}
 	i, ok := m.current()
 	title, state := "Pull request", "Preparing review…"

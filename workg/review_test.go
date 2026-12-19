@@ -114,24 +114,25 @@ func TestReviewMergeConfirmation(t *testing.T) {
 	for _, msg := range []string{"Do not merge", "Is it safe to merge?", "/merge\nyes", "do a squash merge later"} {
 		m = fresh()
 		text(msg)
-		if key(tea.KeyEnter) == nil || m.editor.confirm != nil || !m.busy {
+		if key(tea.KeyEnter) == nil || m.editor.merging != nil || !m.busy {
 			t.Fatalf("expected feedback for %q", msg)
 		}
 	}
-	open := func(msg string) {
+	// The typed command is the decision. The merge goes out with no second step.
+	start := func(msg string) {
 		t.Helper()
 		m = fresh()
 		text(msg)
-		if key(tea.KeyEnter) != nil || m.busy || m.editor.confirm == nil {
+		if key(tea.KeyEnter) == nil || !m.busy || m.editor.merging == nil || m.editor.merging.Head != head {
 			t.Fatal(m.View())
 		}
 		frame := m.View()
-		for _, part := range []string{"Approve & Merge", "example/project", "12", head[:12], "squash-merge", "yes", "Esc"} {
+		for _, part := range []string{"Approve & Merge", "example/project", "12", head[:12], "squash-merge", "Waiting for GitHub"} {
 			if !strings.Contains(frame, part) {
 				t.Fatal(frame)
 			}
 		}
-		if strings.Count(frame, "\n") >= m.h {
+		if strings.Contains(frame, "yes") || strings.Count(frame, "\n") >= m.h {
 			t.Fatal(frame)
 		}
 		for _, line := range strings.Split(frame, "\n") {
@@ -140,52 +141,44 @@ func TestReviewMergeConfirmation(t *testing.T) {
 			}
 		}
 	}
-	open("merge")
-	if key(tea.KeyEnter) != nil {
-		t.Fatal("blank approval")
+	for _, msg := range []string{"merge", "/merge", "Approve & Merge"} {
+		start(msg)
+		// A second Enter cannot send a second merge.
+		if key(tea.KeyEnter) != nil {
+			t.Fatal("sent a merge twice")
+		}
 	}
-	text("yes")
-	key(tea.KeyEsc)
-	if m.editor.confirm != nil || len(m.editor.text) > 0 || key(tea.KeyEnter) != nil {
-		t.Fatal(m.View())
+	m = fresh()
+	m.offline = true
+	text("/merge")
+	if key(tea.KeyEnter) != nil || m.busy || m.editor.merging != nil {
+		t.Fatal("merged while offline")
 	}
-	open("/merge")
-	text("yes")
-	update(refresh{err: client.Fail(5, "offline")})
-	if m.editor.confirm != nil || key(tea.KeyEnter) != nil {
-		t.Fatal("offline approval")
-	}
-	open("Approve & Merge")
-	text("yes")
-	changed := i
-	changed.Target.Version = "v2"
-	update(refresh{s: client.Snapshot{Issues: []client.Issue{changed}}})
-	if m.editor.confirm != nil || key(tea.KeyEnter) != nil {
-		t.Fatal("stale approval")
+	m = fresh()
+	stale := i
+	stale.Target.Version = "v2"
+	text("/merge")
+	update(refresh{s: client.Snapshot{Issues: []client.Issue{stale}}})
+	if key(tea.KeyEnter) != nil || m.busy || m.editor.merging != nil {
+		t.Fatal("merged a review that changed")
 	}
 	m = fresh()
 	m.s.Issues[0].Actions = []string{"review", "review-again"}
 	text("merge")
-	if key(tea.KeyEnter) != nil || m.editor.confirm != nil || m.busy || strings.Contains(m.View(), "Approve & Merge") {
+	if key(tea.KeyEnter) != nil || m.editor.merging != nil || m.busy || strings.Contains(m.View(), "Approve & Merge") {
 		t.Fatal(m.View())
 	}
-	open("/merge")
-	text("yes")
+	start("/merge")
 	update(tea.WindowSizeMsg{Width: 26, Height: 7})
-	if key(tea.KeyEnter) != nil {
-		t.Fatal("confirmed a clipped dialog")
+	if !strings.Contains(m.View(), "Waiting for GitHub") {
+		t.Fatal(m.View())
 	}
 	update(tea.WindowSizeMsg{Width: 37, Height: 16})
-	if key(tea.KeyEnter) == nil || !m.busy || key(tea.KeyEnter) != nil {
-		t.Fatal(m.View())
-	}
 	update(sent{err: &client.Failure{Exit: 4, Problem: obj{"message": "Tests still running on GitHub", "receipt": obj{"state": "rejected"}}}})
-	if m.editor.confirm != nil || !strings.Contains(m.View(), "Tests still running") || m.busy {
+	if m.editor.merging != nil || !strings.Contains(m.View(), "Tests still running") || m.busy {
 		t.Fatal(m.View())
 	}
 	text("merge")
-	key(tea.KeyEnter)
-	text("yes")
 	if key(tea.KeyEnter) == nil {
 		t.Fatal(m.View())
 	}

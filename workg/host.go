@@ -48,9 +48,6 @@ func registerHostCommands(root *cobra.Command) {
 		if e != nil {
 			return e
 		}
-		if !confirm("Unregister " + flat(p.Name) + " and forget its check override? Files and history stay on disk.") {
-			return fail(2, "Removal cancelled. For scripts confirm with --yes.")
-		}
 		return send(envelope(obj{"kind": "project-remove", "projectId": p.ID, "version": p.Version, "confirmed": true}))
 	}
 	addCmd := func(use string) *cobra.Command {

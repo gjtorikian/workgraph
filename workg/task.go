@@ -117,10 +117,9 @@ func taskCommand() *cobra.Command {
 			}
 			choice = n - 1
 		}
-		if !scratch && len(paths) == 0 && !confirm(lines[choice]+"\nStart this task?") {
-			f := fail(2, "No task submitted. Use --preview to inspect the plan or --cwd or --scratch for an explicit workspace.")
-			f.Problem["choices"] = plans.Choices
-			return f
+		if !scratch && len(paths) == 0 {
+			// The host inferred the workspace. Show it with the result.
+			show(lines[choice])
 		}
 		return send(envelope(plans.Choices[choice].Action))
 	}}

@@ -460,20 +460,49 @@ func (m *model) action(kind string) tea.Cmd {
 		m.notice = "Reading verified change…"
 		return func() tea.Msg { p, e := previewDelivery(i); return deliveryPreview{p, e} }
 	}
-	if kind == "close" {
-		// The archive keeps the history and the checkout. A follow-up opens the
-		// card again. Send the command with no second question.
-		if m.section == "palette" {
+	if !takesText(kind) && !m.feedback {
+		// The operator chose this action by its name. Send the command with no
+		// second question.
+		a := obj{"kind": kind, "target": i.Target}
+		switch kind {
+		case "approve-plan":
+			if i.Attention == nil || i.Attention.Plan == "" {
+				m.notice = "Plan unavailable · ask for a revised plan"
+				return nil
+			}
+			a["planId"] = i.Attention.Plan
+		case "merge":
+			if i.PR == nil || i.PR.Head == "" {
+				m.notice = "Review the latest commit first"
+				return nil
+			}
+			a["confirmed"] = true
+			a["headSha"] = i.PR.Head
+		case "delete":
+			a["confirmed"] = true
+		}
+		// A typed word in a text field can also choose the action. Close the
+		// field, because the action has no text.
+		if m.section == "palette" || m.section == "compose" {
 			m.section = m.returnTo
 		}
-		m.editing = ""
+		m.editing, m.draft, m.draftCursor = "", "", 0
 		m.busy = true
-		m.notice = "Archiving…"
-		demo := m.s.Demo
-		a := obj{"kind": kind, "target": i.Target}
+		m.notice = "Sending " + kind + "…"
+		if kind == "close" {
+			m.notice = "Archiving…"
+		}
+		s := m.s
 		return func() tea.Msg {
-			if demo {
+			if s.Demo {
 				return sent{obj{"state": "applied", "summary": "Sample saved"}, nil}
+			}
+			if kind == "review" || kind == "review-again" {
+				resolved, e := reviewTarget(s, i.Target.Ref(), kind == "review-again")
+				if e != nil {
+					return sent{nil, e}
+				}
+				a = resolved
 			}
 			return sendReview(a)()
 		}
@@ -554,6 +583,20 @@ func (m *model) submit() tea.Cmd {
 	k := m.editing
 	a := obj{"kind": k, "target": i.Target}
 	t := strings.TrimSpace(m.draft)
+	if k == "deliver" {
+		// The preview shows the plan. Enter publishes that plan.
+		if !m.delivery.matches(i.Target) {
+			m.notice = "Delivery changed. Preview again."
+			return nil
+		}
+		m.busy = true
+		m.notice = "Sending " + k + "…"
+		a = m.delivery.Action
+		if m.s.Demo {
+			return func() tea.Msg { return sent{obj{"state": "applied", "summary": "Sample saved"}, nil} }
+		}
+		return sendReview(a)
+	}
 	if t == "" {
 		m.notice = "Enter text first"
 		return nil
@@ -596,58 +639,41 @@ func (m *model) submit() tea.Cmd {
 			a["feedback"] = t
 		}
 	case "review-again":
-		if m.feedback {
-			if mergeRequest(t) {
-				return m.action("merge")
-			}
-			if requestsEdits(t) {
-				return m.previewEdits(i, t)
-			}
-			if !canSuggest(i) || utf8.RuneCountInString(t) > 4000 {
-				m.notice = "Check the review and 4,000 character limit"
-				return nil
-			}
-			a = projectQuestion(i, t)
-		} else if t != "yes" {
-			m.notice = "Type yes to confirm"
+		// Only a question or an edit request has a text field for this action.
+		if !m.feedback {
+			m.notice = "Action unavailable for this issue"
 			return nil
 		}
+		if mergeRequest(t) {
+			return m.action("merge")
+		}
+		if requestsEdits(t) {
+			return m.previewEdits(i, t)
+		}
+		if !canSuggest(i) || utf8.RuneCountInString(t) > 4000 {
+			m.notice = "Check the review and 4,000 character limit"
+			return nil
+		}
+		a = projectQuestion(i, t)
 	default:
-		if t != "yes" {
-			m.notice = "Type yes to confirm"
-			return nil
-		}
-		switch k {
-		case "deliver":
-			if !m.delivery.matches(i.Target) {
-				m.notice = "Delivery changed. Preview again."
-				return nil
-			}
-			a = m.delivery.Action
-		case "approve-plan":
-			a["planId"] = i.Attention.Plan
-		case "merge":
-			a["confirmed"] = true
-			a["headSha"] = i.PR.Head
-		case "delete":
-			a["confirmed"] = true
-		}
+		m.notice = "Action unavailable for this issue"
+		return nil
 	}
 	m.busy = true
 	m.notice = "Sending " + k + "…"
-	return func() tea.Msg {
-		if m.s.Demo {
-			return sent{obj{"state": "applied", "summary": "Sample saved"}, nil}
-		}
-		if k == "review" || k == "review-again" && !m.feedback {
-			resolved, e := reviewTarget(m.s, i.Target.Ref(), k == "review-again")
-			if e != nil {
-				return sent{nil, e}
-			}
-			a = resolved
-		}
-		return sendReview(a)()
+	if m.s.Demo {
+		return func() tea.Msg { return sent{obj{"state": "applied", "summary": "Sample saved"}, nil} }
 	}
+	return sendReview(a)
+}
+
+// takesText is true when the action needs words from the operator.
+func takesText(kind string) bool {
+	switch kind {
+	case "answer", "follow-up", "reject-plan", "review-edits":
+		return true
+	}
+	return false
 }
 func typed(t string, k tea.KeyMsg) string {
 	if k.Type == tea.KeyBackspace {
@@ -771,10 +797,6 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 				m.editChoice = nil
 				m.notice = "Preview canceled. Review the current PR."
 			}
-		}
-		if m.editor.confirm != nil && !m.busy && !m.canConfirm() {
-			m.editor = reviewEditor{}
-			m.notice = "Merge canceled. Recheck the PR."
 		}
 		if m.publish {
 			next := badges(m.s, m.offline)
@@ -912,15 +934,19 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 			m.taskChoices = nil
 		}
 		m.busy = false
-		if m.editor.confirm != nil {
+		if m.editor.merging != nil {
 			m.finishMerge(v)
 			return m, nil
 		}
 		if v.err != nil {
 			m.notice = v.err.Error()
 			var failure *client.Failure
-			if m.editing == "merge" || m.editing == "deliver" || (errors.As(v.err, &failure) && failure.Exit == 6) {
-				// Never leave "yes" armed after a partial or uncertain write.
+			if m.editing == "" {
+				// An action with no text field failed. A write to GitHub can be
+				// partial. Read the host again.
+				m.refreshNow()
+			} else if m.editing == "deliver" || (errors.As(v.err, &failure) && failure.Exit == 6) {
+				// Never leave a preview open after a partial or uncertain write.
 				m.editing, m.draft, m.section = "", "", "issue"
 				m.feedback = false
 				m.refreshNow()
@@ -1102,6 +1128,9 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 					m.scroll = max(0, m.scroll-1)
 				}
 			default:
+				if m.editing == "deliver" {
+					break
+				}
 				m.edit(v)
 				if !m.inline() {
 					m.scroll = 0
@@ -1563,11 +1592,10 @@ func (m model) pane(w, h int) []string {
 		}
 		if m.editing == "deliver" {
 			l = wrap(m.delivery.text(), w)
-			keep := max(0, h-1)
-			start := min(m.scroll, max(0, len(l)-keep))
-			return append(l[start:min(len(l), start+keep)], clipped("Type yes to publish > "+m.draft+"▏", w))
+			start := min(m.scroll, max(0, len(l)-h))
+			return l[start:min(len(l), start+h)]
 		}
-		question := "Type yes to confirm " + m.editing
+		question := ""
 		switch m.editing {
 		case "answer":
 			question = m.bound.Attention.Summary
@@ -1575,13 +1603,11 @@ func (m model) pane(w, h int) []string {
 			question = "Send new instructions"
 		case "reject-plan":
 			question = "Type approve to proceed, or describe what must change."
-		case "merge":
-			question = "Approve and merge " + m.bound.PR.URL + " " + m.bound.PR.Head + "? Type yes"
-		case "delete":
-			question = "Delete this issue and history? Type yes"
 		}
 		l = append(l, wrap(m.menuName(m.editing)+" · "+refLabel(m.s, m.bound), w)...)
-		l = append(l, wrap(question, w)...)
+		if question != "" {
+			l = append(l, wrap(question, w)...)
+		}
 		l = append(l, "")
 		l = append(l, wrap("> "+m.draft+"▏", w)...)
 		start := max(0, len(l)-h-m.scroll)
@@ -1733,6 +1759,9 @@ func (m model) layout(w, h int) screenLayout {
 	}
 	if m.section == "compose" {
 		hints = "↵ send  ↑↓ scroll  Esc cancel"
+		if m.editing == "deliver" {
+			hints = "↵ push and open PR  ↑↓ scroll  Esc cancel"
+		}
 		if m.holdsDraft() {
 			hints = "↵ accept draft  ^U clear  Esc cancel"
 		}

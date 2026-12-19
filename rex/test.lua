@@ -4,7 +4,9 @@ local ctx={session_id="session:1",block_id="block:1"}
 local stale_delivery=false
 local named_url="https://github.com/example/platform/pull/17"
 local slack_link="review https://example.slack.com/archives/C0123/p1700000000000001"
-local last_picker,host_notices,batch_plan,latest_action,edit_action,previous_request
+local last_picker,host_notices,batch_plan,latest_action,edit_action,previous_request,plan_only
+-- Each step of a flow must use its pick or its text. A value that stays is a step that left the flow.
+local function used() assert(#picks==0 and #prompts==0,"a pick or a text was not used") end
 local task_links, url_opened, open_error, copied, example_plan
 local marked,opened=0,0
 local target={projectId="demo",issueId="i",version="v1"}
@@ -71,7 +73,7 @@ rex={
     opened=opened+1
   elseif argv[6]=="edit-preview" then
     assert(opts.stdin.hostId=="h" and opts.stdin.target==view.issues[1].target and opts.stdin.reviewPush)
-    data={hostId="h",action=edit_action,location="/repos/docs",askOnly=not edit_action,headSha=view.issues[1].pullRequest.headSha,url=view.issues[1].pullRequest.url,startLocal=not opts.stdin.explicit}
+    data={hostId="h",action=edit_action,location="/repos/docs",askOnly=not edit_action,headSha=view.issues[1].pullRequest.headSha,url=view.issues[1].pullRequest.url,startLocal=not opts.stdin.explicit and not plan_only}
   elseif argv[6]=="details" then
     data={hostId="h",editRequest=previous_request,links=task_links,plan=example_plan,runs={{traceId="t",role="tester",state="failed"}},events={{kind="tool-end",tool="read",summary="Missing file"}}}
   elseif argv[6]=="resolve" then data={hostId="h",action=latest_action or {kind="review",projectId="demo",url="https://github.com/example/demo/pull/1",headSha="abc"}}
@@ -83,14 +85,15 @@ dofile("workgraph.lua")("/path with space/workg","/profile","h")
 assert(actions.workgraph_answer({session_id="other"}).skipped)
 assert(actions.workgraph_answer(ctx).skipped)
 picks={"1"};assert(actions.workgraph_answer(ctx).skipped)
-picks={"1","cancel"};prompts={"private"};assert(actions.workgraph_answer(ctx).skipped)
+-- Esc in the text field cancels. No list asks a second question after the text.
+picks={"1"};prompts={};assert(actions.workgraph_answer(ctx).skipped)
 assert(#sent==0)
--- The answer field starts with the host's draft. Nothing goes out before the confirmation.
+-- The answer field starts with the host's draft. Nothing goes out when the operator leaves the field.
 view.issues[1].attention.suggestedAnswer="/check make lint"
-picks={"1","cancel"};prompts={"/check make lint"};copied=nil
+picks={"1"};prompts={};copied=nil
 assert(actions.workgraph_answer(ctx).skipped and copied=="/check make lint" and #sent==0)
 view.issues[1].attention.suggestedAnswer=nil
-picks={"1","cancel"};prompts={"private"};copied="stale"
+picks={"1"};prompts={};copied="stale"
 assert(actions.workgraph_answer(ctx).skipped and copied==nil and #sent==0)
 task_links={{label="PR",url=named_url},{label="Source",url="https://github.com/example/platform/pull/11#discussion_r22"}}
 picks={"1"}
@@ -105,15 +108,18 @@ open_error="Action not supported"
 picks={"1","link:1"}
 assert(actions.workgraph_inspect(ctx).skipped and copied==named_url and #sent==0)
 task_links,open_error=nil,nil
-picks={"1","t","1","answer","send"};prompts={"private"}
+-- The typed answer goes to the host at once.
+picks={"1","t","1","answer"};prompts={"private"}
 assert(actions.workgraph_inspect(ctx).state=="applied")
 assert(#sent==1 and sent[1].action.target==target and sent[1].action.decisionId=="d1")
 assert(sent[1].commandId=="uuid" and sent[1].action.instructions=="private")
-picks={"1","send"};prompts={"https://example.test/a https://example.test/b"}
+assert(last_picker.title~="answer · demo/i");used()
+picks={"1"};prompts={"https://example.test/a https://example.test/b"}
 actions.workgraph_import(ctx)
-assert(#sent[2].action.urls==2)
-picks={"1","send"};actions.workgraph_review(ctx)
-assert(sent[3].action.headSha=="abc")
+assert(#sent[2].action.urls==2);used()
+-- The review of the chosen work starts with no second list.
+picks={"1"};actions.workgraph_review(ctx)
+assert(#sent==3 and sent[3].action.headSha=="abc" and last_picker.title=="Choose work");used()
 view.hostId="different"
 assert(not pcall(actions.workgraph_answer,ctx) and #sent==3)
 
@@ -121,14 +127,18 @@ view.hostId="h"
 assert(actions.workgraph_status(ctx).lines[1]=="Inbox")
 assert(actions.workgraph_discover({session_id="other"}).skipped)
 assert(actions.workgraph_projects(ctx).skipped)
-picks={"add","cancel"};prompts={"~/private/repo"}
+picks={"add"};prompts={}
 assert(actions.workgraph_projects(ctx).skipped)
-picks={"1","cancel"};assert(actions.workgraph_projects(ctx).skipped)
-picks={"all","1","cancel"};assert(actions.workgraph_discover(ctx).skipped)
+-- A row of the subscription list or of the discovery list names no action.
+-- The next list shows the action as its one row. Esc cancels.
+picks={"1"};assert(actions.workgraph_projects(ctx).skipped)
+assert(#last_picker.items==1 and last_picker.items[1].id=="send" and last_picker.items[1].title:find("Unsubscribe",1,true))
+picks={"all","1"};assert(actions.workgraph_discover(ctx).skipped)
+assert(#last_picker.items==1 and last_picker.items[1].title=="Queue private review")
 assert(#sent==3)
-picks={"add","send"};prompts={"~/private/repo"}
+picks={"add"};prompts={"~/private/repo"}
 actions.workgraph_projects(ctx)
-assert(sent[4].action.kind=="project-add" and sent[4].action.path=="~/private/repo")
+assert(sent[4].action.kind=="project-add" and sent[4].action.path=="~/private/repo");used()
 picks={"1","send"};actions.workgraph_projects(ctx)
 assert(sent[5].action.kind=="project-remove" and sent[5].action.confirmed and sent[5].action.version=="p1")
 picks={"reviews","1","send"};actions.workgraph_discover(ctx)
@@ -139,26 +149,29 @@ assert(#sent==7)
 
 assert(actions.workgraph_run({session_id="other"}).skipped)
 assert(actions.workgraph_run(ctx).skipped)
-prompts={"private"};picks={"1","cancel"};assert(actions.workgraph_run(ctx).skipped)
-assert(#sent==7)
-prompts={"private"};picks={"2","send"};actions.workgraph_run(ctx)
-assert(#sent==8 and sent[8].action.kind=="run" and sent[8].action.paths[1]=="/b")
+prompts={"private"};picks={};assert(actions.workgraph_run(ctx).skipped)
+assert(#sent==7 and last_picker.title=="Choose a workspace")
+-- The choice of a workspace starts the task.
+prompts={"private"};picks={"2"};actions.workgraph_run(ctx)
+assert(#sent==8 and sent[8].action.kind=="run" and sent[8].action.paths[1]=="/b");used()
 table.insert(view.commands,"deliver")
 table.insert(view.issues[1].actions,"deliver")
 assert(actions.workgraph_deliver({session_id="other"}).skipped)
-picks={"1","cancel"};assert(actions.workgraph_deliver(ctx).skipped)
-picks={"1","cancel"};prompts={"make a PR"};assert(actions.workgraph_follow_up(ctx).skipped)
-picks={"1","cancel"};prompts={"make a PR"};assert(actions.workgraph_run(ctx).skipped)
+-- The delivery list shows the plan. Its first row publishes. Esc cancels.
+picks={"1"};assert(actions.workgraph_deliver(ctx).skipped)
+assert(last_picker.items[1].id=="send" and last_picker.items[1].detail=="workgraph/change" and #last_picker.items==2)
+picks={"1"};prompts={"make a PR"};assert(actions.workgraph_follow_up(ctx).skipped)
+picks={"1"};prompts={"make a PR"};assert(actions.workgraph_run(ctx).skipped)
 assert(#sent==8)
 stale_delivery=true
 picks={"1"};assert(actions.workgraph_deliver(ctx).skipped)
 stale_delivery=false
-picks={"1","deliver","cancel"};assert(actions.workgraph_inspect(ctx).skipped)
+picks={"1","deliver"};assert(actions.workgraph_inspect(ctx).skipped)
 assert(#sent==8)
 picks={"1","send"};prompts={"Please make a PR!"};actions.workgraph_follow_up(ctx)
 assert(#sent==9 and sent[9].action.kind=="deliver" and sent[9].action.target==target)
-picks={"1","send"};prompts={"don't make a PR"};actions.workgraph_follow_up(ctx)
-assert(#sent==10 and sent[10].action.kind=="follow-up")
+picks={"1"};prompts={"don't make a PR"};actions.workgraph_follow_up(ctx)
+assert(#sent==10 and sent[10].action.kind=="follow-up");used()
 picks={"1","send"};actions.workgraph_deliver(ctx)
 assert(#sent==11 and sent[11].action.kind=="deliver")
 assert(actions.workgraph_brief({session_id="other"}).skipped)
@@ -173,26 +186,27 @@ first.pullRequest={url="https://github.com/example/demo/pull/1",headSha="abc"}
 first.canSuggest=true
 table.insert(view.commands,"review-again")
 table.insert(first.actions,"review-again")
-picks={"1","review-again","cancel"};prompts={"private"}
+picks={"1","review-again"};prompts={}
 assert(actions.workgraph_inspect(ctx).skipped and #sent==11)
-picks={"1","review-again","send"};prompts={"private"}
+picks={"1","review-again"};prompts={"private"}
 assert(actions.workgraph_inspect(ctx).state=="applied" and sent[12].action.kind=="review-again")
-assert(sent[12].action.instructions=="private" and sent[12].action.headSha=="abc")
+assert(sent[12].action.instructions=="private" and sent[12].action.headSha=="abc");used()
 first.pullRequest.changed=true
 picks={"1","review-again"}
 assert(actions.workgraph_inspect(ctx).skipped and #sent==12)
 first.canSuggest=nil
-prompts={named_url};picks={"cancel"}
+-- The host found one plan for the new task. One row shows it. Esc cancels.
+prompts={named_url};picks={}
 assert(actions.workgraph_run(ctx).skipped and #sent==12)
 prompts={named_url};picks={"send"}
 assert(actions.workgraph_run(ctx).state=="applied" and #sent==13)
 local named=sent[13].action
 assert(named.kind=="review" and named.projectId=="tasks" and named.url==named_url)
 assert(named.workspaceVersion=="workspace-1" and named.headSha=="abc" and named.paths==nil)
-prompts={slack_link};picks={"cancel"}
+prompts={slack_link};picks={}
 assert(actions.workgraph_run(ctx).skipped and #sent==13)
-assert(last_picker.items[2].title=="Queue private review")
-assert(last_picker.items[2].subtitle=="example/platform#17 · bbbbbbbb · via Slack")
+assert(#last_picker.items==1 and last_picker.items[1].title=="Queue private review")
+assert(last_picker.items[1].subtitle=="example/platform#17 · bbbbbbbb · via Slack")
 prompts={slack_link};picks={"send"}
 assert(actions.workgraph_run(ctx).state=="applied" and #sent==14)
 local resolved=sent[14].action
@@ -202,10 +216,9 @@ local thread_url=slack_link:sub(8).."?thread_ts=1699999999.000001"
 picks={"1"};prompts={thread_url}
 assert(actions.workgraph_import(ctx).skipped and #sent==14)
 view.capabilities={"slack-thread-imports"}
-picks={"1","cancel"};prompts={thread_url}
+picks={"1"};prompts={}
 assert(actions.workgraph_import(ctx).skipped and #sent==14)
-assert(last_picker.items[2].title=="Copy full thread and start work")
-picks={"1","send"};prompts={thread_url}
+picks={"1"};prompts={thread_url}
 assert(actions.workgraph_import(ctx).state=="applied" and #sent==15)
 assert(sent[15].action.kind=="import" and sent[15].action.urls[1]==thread_url and sent[15].action.projectId=="demo")
 table.insert(view.commands,"review-batch")
@@ -215,8 +228,9 @@ local batch={kind="review-batch",description="review "..named_url.."\n"..second_
   {url=second_url,headSha=string.rep("a",40),title="Scopes",after=named_url}
 }}
 batch_plan={hostId="h",choices={{label="Review 2 pull requests privately",location="1 dependency · no GitHub posts",action=batch}}}
-picks={"2","back","cancel"};prompts={batch.description}
+picks={"2","back"};prompts={batch.description}
 assert(actions.workgraph_run(ctx).skipped and #sent==15)
+assert(last_picker.items[1].id=="start" and #last_picker.items==3)
 assert(last_picker.items[3].detail:find("After example/platform#17",1,true))
 picks={"start"};prompts={"different"}
 assert(actions.workgraph_run(ctx).skipped and #sent==15)
@@ -226,9 +240,10 @@ assert(sent[16].action==batch)
 batch_plan=nil
 table.insert(view.commands,"reconcile")
 host_notices={{kind="uncertain-effect",noticeId="earlier",summary="Merge refused",canReconcile=true}}
-picks={"notice:1","cancel"}
-assert(actions.workgraph_status(ctx).skipped and #sent==16)
-picks={"notice:1","send"}
+picks={}
+assert(actions.workgraph_status(ctx).lines[1]=="Inbox" and #sent==16)
+assert(last_picker.items[2].title=="Reconcile merge" and last_picker.items[2].detail:find("No merge",1,true))
+picks={"notice:1"}
 assert(actions.workgraph_status(ctx).state=="applied" and #sent==17)
 assert(sent[17].action.kind=="reconcile" and sent[17].action.receiptId=="earlier")
 host_notices=nil
@@ -236,20 +251,22 @@ local prev=view.issues[1]
 local private={target={projectId="tasks",issueId="t-1",version="1"},ref="tasks/t-1",title="Review",actions={"review-again","follow-up"},canSuggest=false}
 view.issues[1]=private
 latest_action={kind="review-again",projectId="tasks",target=private.target,url=named_url,headSha=string.rep("d",40)}
-picks={"1","review","send"}
+-- "Review latest commit" starts the review. It asks no question.
+picks={"1","review"}
 assert(actions.workgraph_inspect(ctx).state=="applied" and sent[18].action==latest_action)
+assert(last_picker.title=="Review");used()
 view.issues[1]={target=target,ref="demo/i",title="Plan",actions={"approve-plan"},attention={kind="plan",planId="plan1"}}
 example_plan="1. Run checks"
 table.insert(view.commands,"approve-plan")
-picks={"1","approve-plan","cancel"}
+picks={"1"}
 assert(actions.workgraph_inspect(ctx).skipped and #sent==18)
-picks={"1","approve-plan","send"}
+picks={"1","approve-plan"}
 assert(actions.workgraph_inspect(ctx).state=="applied" and sent[19].action.planId=="plan1" and sent[19].action.kind=="approve-plan")
 view.capabilities={"pr-push"}
 view.issues[1]={target=target,ref="demo/i",title="Work",actions={"follow-up"},attention={kind="verified"},pullRequest={url=named_url}}
-picks={"1","push","cancel"}
+picks={"1"}
 assert(actions.workgraph_inspect(ctx).skipped and #sent==19)
-picks={"1","push","send"}
+picks={"1","push"}
 assert(actions.workgraph_inspect(ctx).state=="applied" and sent[20].action.kind=="follow-up" and sent[20].action.instructions=="push")
 private.pullRequest={url=named_url,headSha=string.rep("e",40)}
 private.reviewTask=true
@@ -272,30 +289,35 @@ assert(can_start and #sent==20)
 private.related=nil
 previous_request="Handle all the MEDIUM/LOW work"
 edit_action={kind="review-edits",instructions=previous_request,headSha=private.pullRequest.headSha,url=named_url,target=private.target,workspaceVersion="v1"}
-picks={"1","review-edits","cancel"};prompts={previous_request}
+picks={"1","review-edits"};prompts={}
 assert(actions.workgraph_inspect(ctx).skipped and copied==previous_request and #sent==20)
-picks={"1","review-edits","send"};prompts={previous_request}
-assert(actions.workgraph_inspect(ctx).state=="applied" and sent[21].action.kind=="review-edits")
+-- The operator chose the edit action and typed the request. The edits start.
+picks={"1","review-edits"};prompts={previous_request}
+assert(actions.workgraph_inspect(ctx).state=="applied" and sent[21].action.kind=="review-edits");used()
 picks={"1"};prompts={previous_request}
 assert(actions.workgraph_follow_up(ctx).state=="applied" and sent[22].action.kind=="review-edits" and sent[22].action.instructions==previous_request)
 edit_action.headSha=string.rep("a",40)
-picks={"1","review-edits","send"};prompts={previous_request}
+picks={"1","review-edits"};prompts={previous_request}
 assert(actions.workgraph_inspect(ctx).skipped and #sent==22)
 edit_action=nil
-picks={"1","send"};prompts={"Why?"}
-assert(actions.workgraph_follow_up(ctx).state=="applied" and sent[23].action.kind=="follow-up")
+picks={"1"};prompts={"Why?"}
+assert(actions.workgraph_follow_up(ctx).state=="applied" and sent[23].action.kind=="follow-up");used()
 first.canSuggest=true
 first.pullRequest.changed=false
 view.issues[1]=first
 edit_action={kind="follow-up",target=first.target,instructions=previous_request}
-picks={"1","follow-up","cancel"};prompts={previous_request}
-assert(actions.workgraph_inspect(ctx).skipped and last_picker.items[2].title=="Start local edits" and #sent==23)
+-- The host read an edit request in a reply. One row shows the edit plan. Esc cancels.
+plan_only=true
+picks={"1"};prompts={previous_request}
+assert(actions.workgraph_follow_up(ctx).skipped and #sent==23)
+assert(#last_picker.items==1 and last_picker.items[1].title=="Start local edits" and last_picker.items[1].subtitle:find("Project worktree",1,true))
+plan_only=nil
 picks={"1","review-again"};prompts={previous_request}
 assert(actions.workgraph_inspect(ctx).state=="applied" and sent[24].action.kind=="follow-up")
 picks={"1"};prompts={previous_request}
 assert(actions.workgraph_follow_up(ctx).state=="applied" and sent[25].action.kind=="follow-up" and sent[25].action.instructions==previous_request)
 edit_action={kind="follow-up",target=private.target,instructions=previous_request}
-picks={"1","follow-up","send"};prompts={previous_request}
+picks={"1","follow-up"};prompts={previous_request}
 assert(actions.workgraph_inspect(ctx).skipped and #sent==25)
 first.canSuggest=nil
 view.issues[1]=private
@@ -303,7 +325,7 @@ table.insert(view.capabilities,"review-edit-push")
 local approve="ok make the edits"
 edit_action={kind="review-edits",target=private.target,instructions=approve,url=named_url,
   workspaceVersion="v1",headSha=private.pullRequest.headSha,pushReviewedHead=private.pullRequest.headSha}
-picks={"1","review-edits","send"};prompts={approve}
+picks={"1","review-edits"};prompts={approve}
 assert(actions.workgraph_inspect(ctx).skipped and #sent==25)
 edit_action.pushReviewedHead=string.rep("b",40)
 picks={"1"};prompts={approve}
@@ -348,10 +370,12 @@ rex.ui.pick=function(opts)
   if opts.title=="Choose work" then assert(#opts.items==1 and opts.items[1].title=="Example") end
   return pick(opts)
 end
-picks={"1","t","1","answer","cancel"};prompts={"private"}
+picks={"1","t","1","answer"};prompts={}
 assert(rehearsal(ctx).skipped and answers==0)
-picks={"1","t","1","answer","send"};prompts={"private"}
+picks={"1","t","1","answer"};prompts={"private"}
 assert(rehearsal(ctx).state=="applied" and answers==1)
 view.issues[2].attention=nil
 assert(rehearsal(ctx).skipped and answers==1)
+-- No list has a row that only cancels. Esc cancels each list.
+for line in io.lines("workgraph.lua") do assert(not line:find('id="cancel"',1,true),line) end
 print("Rex prompts, cancellation, host checks, drill-down, answers, imports, review and rehearsal isolation passed.")

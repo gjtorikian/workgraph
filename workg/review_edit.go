@@ -434,8 +434,6 @@ func fixReview(i client.Issue, args []string, direct bool) error {
 	if opt.preview {
 		return listResult(obj{"hostId": cli.Meta.HostID, "action": action, "location": location}, preview)
 	}
-	if !direct && !confirm(preview+"\nStart work?") {
-		return fail(2, "Fix cancelled. Use --preview to inspect or --yes to confirm.")
-	}
+	show(preview)
 	return send(envelope(action))
 }

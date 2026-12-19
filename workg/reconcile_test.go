@@ -9,16 +9,21 @@ import (
 	"github.com/gjtorikian/workgraph/workg/client"
 )
 
-func TestPartialMergeDoesNotLeaveYesArmed(t *testing.T) {
+func TestPartialMergeShowsTheCauseAndReadsTheHostAgain(t *testing.T) {
 	m := plannedTask(t)
-	m.section, m.editing, m.draft, m.busy = "compose", "merge", "yes", true
+	// A merge has no text field. The Inbox sends it from the action menu.
+	m.section, m.editing, m.busy = "issue", "", true
+	m.retry = make(chan struct{}, 1)
 	m.w, m.h = 39, 20
 	e := client.Fail(6, "Approved on GitHub. The base branch policy prevented the merge.")
 	updated, _ := m.Update(sent{nil, e})
 	n := updated.(model)
 	view := ansi.Strip(n.View())
-	if n.draft != "" || n.editing != "" || n.section != "issue" || n.busy || !strings.Contains(view, "prevented the merge") || len(strings.Split(view, "\n")) != n.h {
+	if n.draft != "" || n.editing != "" || n.section != "issue" || n.busy || !strings.Contains(n.notice, "prevented the merge") || len(strings.Split(view, "\n")) != n.h {
 		t.Fatal(view)
+	}
+	if len(n.retry) != 1 {
+		t.Fatal("a failed merge must read the host again")
 	}
 }
 

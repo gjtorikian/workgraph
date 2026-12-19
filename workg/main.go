@@ -64,16 +64,13 @@ func printResult(o any, t string) error {
 	return err
 }
 func tty() bool { return term.IsTerminal(os.Stdout.Fd()) && term.IsTerminal(os.Stdin.Fd()) }
-func confirm(prompt string) bool {
-	if opt.yes {
-		return true
+
+// show prints the plan of a command that starts at once. A command does not
+// ask a question: the --preview option shows the same plan and starts nothing.
+func show(plan string) {
+	if !opt.json {
+		fmt.Fprintln(os.Stderr, safe(plan))
 	}
-	if !tty() || opt.json {
-		return false
-	}
-	fmt.Fprint(os.Stderr, safe(prompt)+" [y/N] ")
-	s, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-	return strings.EqualFold(strings.TrimSpace(s), "y")
 }
 func input(args []string, prompt string) (string, error) {
 	if len(args) > 0 && args[0] != "-" {
@@ -639,9 +636,6 @@ func write(name string, args []string) error {
 			}
 			a["urls"] = args[1:]
 			if opt.force {
-				if !confirm("Create duplicates in " + p.Name + "?") {
-					return fail(2, "Import cancelled")
-				}
 				a["force"] = true
 			}
 			if opt.instructions != "" {
@@ -732,22 +726,19 @@ func write(name string, args []string) error {
 				if err != nil {
 					return err
 				}
-				if d.Issue.Target != i.Target || !confirm(planText(d.Plan)+"\n"+name+"?") {
-					return fail(4, "Plan decision cancelled")
+				if d.Issue.Target != i.Target {
+					return fail(4, "The plan changed. Run the command again.")
 				}
+				show(planText(d.Plan))
 			}
 		case "delete", "merge":
-			preview := "Delete " + i.Target.Ref() + " and its issue history?"
 			if name == "merge" {
 				if i.PR == nil || i.PR.Head == "" {
 					return fail(4, "Review a current head first")
 				}
 				a["headSha"] = i.PR.Head
-				preview = "Approve if needed and merge " + i.PR.URL + " at " + i.PR.Head + "?"
 			}
-			if !confirm(preview) {
-				return fail(2, "Confirmation required")
-			}
+			// The contract field stays. The command itself is the decision.
 			a["confirmed"] = true
 		}
 		if e != nil {
@@ -782,7 +773,9 @@ func rootCommand() *cobra.Command {
 	f.BoolVar(&opt.json, "json", false, "machine output, no prompts")
 	f.BoolVar(&opt.plain, "plain", false, "no screen controls")
 	f.BoolVar(&opt.all, "all", false, "include archived work")
-	f.BoolVarP(&opt.yes, "yes", "y", false, "confirm the selected operation")
+	// No command asks a question. Old scripts can still pass this option.
+	f.BoolVarP(&opt.yes, "yes", "y", false, "accepted for old scripts, has no effect")
+	_ = f.MarkHidden("yes")
 	f.StringVar(&opt.id, "id", "", "command UUID or artifact ID")
 	add := func(parent *cobra.Command, use, desc string, n, m int, run func([]string) error) *cobra.Command {
 		c := &cobra.Command{Use: use, Short: desc, Args: cobra.RangeArgs(n, m), RunE: func(_ *cobra.Command, args []string) error { return run(args) }}

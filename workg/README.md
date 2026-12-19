@@ -6,9 +6,9 @@ Manage work from a terminal or the Workgraph palette in Rex. Go 1.26 builds one 
 
 ## Start here
 
-In Rex choose **Workgraph · New task** or press **n** in the Inbox. Describe the work, check the workspace and confirm. One-off tasks share the Inbox with project workflows.
+In Rex choose **Workgraph · New task** or press **n** in the Inbox. Describe the work and check the workspace. Press **Enter** to start. No action asks you to type `yes`. One-off tasks share the Inbox with project workflows.
 
-Paste a Slack message link into **New task** to preview the PRs in it. The host uses your [Pi Slack connection](docs/setup.md#optional-slack) even if the bot is offline. In a shell, preview several PRs with `workg review "$first" "$second" --preview`. Use `--yes` to start separate private reviews. Use `workg review REF --again` to review the latest commit on an existing card.
+Paste a Slack message link into **New task** to preview the PRs in it. The host uses your [Pi Slack connection](docs/setup.md#optional-slack) even if the bot is offline. In a shell, preview several PRs with `workg review "$first" "$second" --preview`. Run the same command with no `--preview` to start separate private reviews. Use `workg review REF --again` to review the latest commit on an existing card.
 
 To have Pi work on a whole Slack discussion, use **Import** or `workg import PROJECT "$link"`. This copies the parent and replies into a project issue and starts work. A private PR review only uses the PR URL from the linked message.
 
@@ -41,7 +41,7 @@ While your usual daemon is an observer, test one real PR with `workgraphd review
 In a single-PR Rex session, type directly below the findings.
 
 - **Ask Pi** by typing a question or suggestion and pressing **Enter**. Pi revisits the same commit using your model provider. **Esc** clears the draft.
-- **Approve & Merge** by typing `/merge` or `merge` and pressing **Enter**. This opens a confirmation for the displayed PR and commit. **Esc** cancels. Type `yes` and press **Enter** to use your GitHub account to approve if needed and squash-merge. This requires passing checks. An approval can remain if GitHub blocks the merge.
+- **Approve & Merge** by typing `/merge` or `merge` and pressing **Enter**. The merge of the displayed PR and commit starts at once. Your GitHub account approves if needed and squash-merges. This requires passing checks. An approval can remain if GitHub blocks the merge.
 
 Use **↑↓** to scroll. **Tab** shows reviewer runs and takes you back to the findings without losing your draft. From a run, press **Enter** to inspect tool calls.
 
@@ -49,7 +49,7 @@ Use **↑↓** to scroll. **Tab** shows reviewer runs and takes you back to the 
 
 System One can skip the written plan for low-priority work. A missing score keeps planning on. Checks and independent review still apply. If a one-off repo has no default check, the Inbox asks for one. When the request links one PR in that repo, the host drafts the command. Press **a**, then **Enter** to accept the draft, or edit it first. With no draft, answer with `/check` and a single verification command for that task.
 
-A **verified** result waits locally. Use **v** to view the diff and **f** for changes. Choose **Workgraph · Make a PR** in Rex or press **d** to preview. Confirming pushes the reviewed tree to a new branch and opens one PR. A follow-up of “make a PR” opens the same preview. Cancel to leave the work local, or use `workg close REF` to archive it.
+A **verified** result waits locally. Use **v** to view the diff and **f** for changes. Choose **Workgraph · Make a PR** in Rex or press **d** to preview. **Enter** on the preview pushes the reviewed tree to a new branch and opens one PR. A follow-up of “make a PR” opens the same preview. Press **Esc** to leave the work local, or use `workg close REF` to archive it.
 
 For an existing linked PR, `workg push REF` requests a verified update to that exact branch. Use `workg status` for host load and queue counts, `workg show REF` for the reason a task is waiting, and `workg reconcile` to check the outcome of an uncertain merge without retrying it.
 
@@ -111,7 +111,7 @@ workg coordinator stop api
 workg coordinator start api
 ```
 
-`review this` uses the current branch and origin. The Rex action uses the focused issue or an explicit picker. Both require an exact open PR and bind the observed head. Review queues a read-only Pi run. `fix` previews a new implementation request. `merge` can approve on GitHub and merge. `delete` removes work and history from the issue store after cancellation. Confirm these explicitly. Use `halt`, `resume`, `retry` and `close` for issue control. Project stops persist until manual start. The optional `ask` and `why` commands pass work data to your configured Pi model with tools and extensions disabled. A proposed action needs human confirmation.
+`review this` uses the current branch and origin. The Rex action uses the focused issue or an explicit picker. Both require an exact open PR and bind the observed head. Review queues a read-only Pi run. `fix` previews a new implementation request. `merge` can approve on GitHub and merge. `delete` removes work and history from the issue store after cancellation. These commands start at once and ask no question. Use `--preview` where a command has it. The `--yes` option has no effect. Use `halt`, `resume`, `retry` and `close` for issue control. Project stops persist until manual start. The optional `ask` and `why` commands pass work data to your configured Pi model with tools and extensions disabled. An action that the model proposes is the one exception: a person must approve it at the terminal.
 
 Machine output uses a single JSON document or newline-delimited watch events. For a previously displayed decision send a complete envelope from stdin to `workg submit --json`, or supply `--version` and `--decision` to `answer` with private text on stdin. The contract and its example payloads are in [workgraphd/contract](../workgraphd/contract). A lost response leaves a command ID in `$XDG_STATE_HOME/workg/pending` or `~/.local/state/workg/pending`. Recover via `workg command UUID`. Reuse the exact original envelope to replay a receipt. Inspect uncertain outcomes before issuing a different command. Exit 0 includes queued work, 1 failed operation, 2 invalid input, 3 unresolved reference, 4 changed state, 5 service or credentials, 6 partial or uncertain effect.
 

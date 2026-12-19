@@ -44,7 +44,7 @@ An interactive `workg brief` marks its displayed changes read after printing or 
 
 ## Start a task anywhere
 
-In Rex, choose **Workgraph · New task** or press **Tab** or **n** in the Inbox. Describe the task or paste a PR URL. Check the proposed workspace and whether Pi can edit files. Pick a checkout if several match. Confirm to start, or cancel to leave the task unsubmitted. In the terminal use **←** and **→** for choices and **Esc** to edit the draft.
+In Rex, choose **Workgraph · New task** or press **Tab** or **n** in the Inbox. Describe the task or paste a PR URL. Check the proposed workspace and whether Pi can edit files. Pick a checkout if several match. Press **Enter** to start, or **Esc** to leave the task unsubmitted. In the terminal use **←** and **→** for choices and **Esc** to edit the draft.
 
 ```sh
 workg run "Draft a blog post about SQLite"
@@ -88,7 +88,7 @@ workg run --read-only --shell --cwd . "Run the tests and explain the failures"
 - **A PR list URL** such as `review https://github.com/example/demo/pulls` starts one private review for each open PR of that repository. Each review has its own card. See [Review each open PR of a repository](#review-each-open-pr-of-a-repository).
 - **A Slack message link** can identify one or several GitHub PRs. Use the link alone or type `review` before it. See [Status and Slack](#status-and-slack).
 
-Writable standalone runs have the work host's permissions, including shell access. A working directory does not sandbox the agent. A read-only task with a shell has the same permissions. Its private copy protects your checkout from the effects of commands. The copy is not a sandbox. Review inferred destinations before confirming them. In scripts, `--yes` confirms a single inference. Multiple matches always require selection.
+Writable standalone runs have the work host's permissions, including shell access. A working directory does not sandbox the agent. A read-only task with a shell has the same permissions. Its private copy protects your checkout from the effects of commands. The copy is not a sandbox. `workg run` starts a task in a single inferred workspace at once and prints the workspace. Use `--preview` to see the workspace first. Multiple matches always require selection.
 
 ### Why a task is queued
 
@@ -104,7 +104,7 @@ The clock starts when a worker starts. Queue time doesn’t count against it. A 
 
 Run `workg archive REF` (also called `workg close REF`) to remove a finished result or a stopped task from the Inbox. This keeps the history and checkout, even for a failed run. It leaves the PR open on GitHub. In the Inbox, press **?** and choose the archive action when available. The Inbox sends it at once and does not ask again. To open an archived card again, press **h**, select the card and send a follow-up.
 
-Use `workg halt REF` first if you intend to stop a running task. Wait for confirmation before archiving. `workg delete` removes history. To read an archived card, press **h**, or run `workg inbox --all` and `workg show REF`.
+Use `workg halt REF` first if you intend to stop a running task. Wait until the card shows that the worker stopped before archiving. `workg delete` removes history at once and asks no question. To read an archived card, press **h**, or run `workg inbox --all` and `workg show REF`.
 
 ## From a local change to a PR
 
@@ -121,10 +121,10 @@ To change an existing PR, name the PR as the place of the work: `fix the lint er
 - **Inspect** with **v** or `workg diff REF`.
 - **Request changes** with **f**, **Follow up**, or `workg follow REF "Add a regression test"`. The next version gets another review.
 - **Keep it local** with **?** then **Keep local and archive**, or `workg close REF`. This archives the result.
-- **Preview** with **Make a PR** then **Cancel**, or `workg deliver REF --preview`.
+- **Preview** with **Make a PR** then **Esc**, or `workg deliver REF --preview`.
 - **Open a PR** with **Make a PR** or type **make a PR** in **Follow up**. In a shell, use `workg follow REF "make a PR"` or `workg deliver REF`.
 
-Use **Workgraph · New task** and type **make a PR** to choose among eligible results. Pressing **d** in the terminal opens the same preview. Check the repo, base, branch and title. Only **Push branch and open PR** or the terminal confirmation publishes. Cancel keeps the result local. Scripts can confirm with `--yes`.
+Use **Workgraph · New task** and type **make a PR** to choose among eligible results. Pressing **d** in the terminal opens the same preview. Check the repo, base, branch and title. **Push branch and open PR** in Rex, or **Enter** on the terminal preview, publishes. **Esc** keeps the result local. `workg deliver REF` publishes at once, and `workg deliver REF --preview` only shows the plan.
 
 Wait for **verified locally** before asking for a PR. Use `make a PR` by itself. A combined request like `open the PR, babysit` leaves the current run alone. After publication, Workgraph tracks checks and reviews for the linked PR. Fixes, replies and merges need a separate request.
 
@@ -136,7 +136,7 @@ Delivery creates a new branch with the exact reviewed tree. Later edits in the w
 
 A push authorizes the update to that branch only. For a new PR, use **Make a PR**. For approval or merge, use the separate review actions.
 
-**To merge from Rex**, run `workgraphd review-pr "PR_URL" --rex` on the host and join the dedicated **Review** session. Read the review, then type `/merge` to see the GitHub confirmation. Confirming can publish your approval and squash-merge the PR. Typing `merge it` on an implementation card leaves the task unchanged.
+**To merge from Rex**, run `workgraphd review-pr "PR_URL" --rex` on the host and join the dedicated **Review** session. Read the review, then type `/merge` and press **Enter**. This publishes your approval if needed and squash-merges the PR at once. Typing `merge it` on an implementation card leaves the task unchanged.
 
 ## Follow a task
 
@@ -222,9 +222,9 @@ A one-off review needs a [named checkout](#name-a-checkout-without-subscribing) 
 
 If a one-off review has no configured or root check, Workgraph looks for a test script in each changed package. It supports Rush projects and independent npm packages with lockfiles. If the file list is incomplete or any package lacks a usable check, answer with `/check COMMAND`. On older review edit tasks already waiting for a command, `/check auto` retries detection against the same PR commit and keeps your original instruction.
 
-In a shell, use `workg follow REF "Handle all the MEDIUM/LOW work"` to start directly. Add `--preview` to inspect the request without starting it. Use `workg fix REF "Fix the failing test"` to review and confirm any wording. With no text, `workg fix REF` uses the most recent matching edit request on a one-off review or asks for all findings to be addressed.
+In a shell, use `workg follow REF "Handle all the MEDIUM/LOW work"` to start directly. Add `--preview` to inspect the request without starting it. Use `workg fix REF "Fix the failing test"` to start the same edits. The command prints the plan and asks no question. With no text, `workg fix REF` uses the most recent matching edit request on a one-off review or asks for all findings to be addressed.
 
-If a PR changed, choose **Review latest commit**. Edits from a one-off review need a named checkout of the repository. If the card says **Patch only**, name the checkout and start a new review. The checkout does not need the PR head. If the card shows **Source · PR base**, the host could not fetch the PR head for the review. The edit still starts from the PR head. The host fetches the head into the private copy of the edit, and your checkout does not change. The host rechecks the PR on GitHub when you confirm edits.
+If a PR changed, choose **Review latest commit**. Edits from a one-off review need a named checkout of the repository. If the card says **Patch only**, name the checkout and start a new review. The checkout does not need the PR head. If the card shows **Source · PR base**, the host could not fetch the PR head for the review. The edit still starts from the PR head. The host fetches the head into the private copy of the edit, and your checkout does not change. The host rechecks the PR on GitHub when you start edits.
 
 ## Why keep finished issues?
 
@@ -251,6 +251,7 @@ Use **↑↓** in **Inbox** to select the task. Read the question and press **a*
 | Type an answer in the open task | **Tab** or **a** |
 | Read the numbered plan or full context | **p** for the plan, **o** for the request and saved reports. Press **Esc** to return to your place. |
 | Send the typed answer | **Enter**. Use **Ctrl-J** for a new line or **Esc** to cancel. |
+| Run an action from the action list | **?**, select the action, then **Enter**. The action starts at once. No action asks you to type `yes`. |
 | Inspect recorded tool calls | **Enter** on the open task, then **Enter** on a run and again on an event |
 | Go back one level | **Esc** |
 
@@ -295,7 +296,7 @@ If there is no match or several different named checkouts match, Pi gets the pin
 
 ## Subscribe to a repository
 
-Subscribe for ongoing monitoring, GitHub discovery, shared issue history and project check settings. A one-off task needs no subscription. In Rex open the command palette, choose **Workgraph · Subscriptions → Subscribe to a checkout…**, enter the folder on the host, and confirm. From the shell, replace `demo` with your checkout name.
+Subscribe for ongoing monitoring, GitHub discovery, shared issue history and project check settings. A one-off task needs no subscription. In Rex open the command palette, choose **Workgraph · Subscriptions → Subscribe to a checkout…**, and enter the folder on the host. The subscription starts when you send the path. From the shell, replace `demo` with your checkout name.
 
 ```sh
 cd ~/Developer/demo
@@ -305,7 +306,7 @@ workg subscriptions -f demo
 
 Register only trusted checkouts. Use the Git root on the host. The Rex prompt accepts an absolute path or `~/Developer/demo`. Registration starts watching the local store immediately. Existing eligible work can start. GitHub backlog stays on GitHub.
 
-The older commands `workg projects`, `workg projects add .` and `workg projects remove demo` still work. To stop watching, run `workg unsubscribe demo` and confirm. The project must be idle with no outstanding work or reviews. Removal forgets the project's check override and keeps the checkout, SQLite store and issue history. Automation can pass `--yes` to confirm. Other projects stay online.
+The older commands `workg projects`, `workg projects add .` and `workg projects remove demo` still work. To stop watching, run `workg unsubscribe demo`. The command asks no question. The project must be idle with no outstanding work or reviews. Removal forgets the project's check override and keeps the checkout, SQLite store and issue history. Other projects stay online.
 
 ## Find work on GitHub
 
@@ -318,7 +319,7 @@ workg discover --reviews -f demo
 
 Use `-f` to narrow results by project, title or URL. Each search runs once using the host's signed-in GitHub CLI account. Reviews are open PRs requesting your review. Assigned items are open issues assigned to you. Each category checks up to 100 recently updated matches across GitHub, then keeps registered GitHub origins. A warning tells you if a search hit its limit or failed.
 
-Choose **Workgraph · Discover** on the phone to filter, select a result and preview it. Cancel to leave it on GitHub. Confirm to queue a private PR review or start work on an issue. Those actions can use paid models.
+Choose **Workgraph · Discover** on the phone to filter, select a result and preview it. Press **Esc** to leave it on GitHub. Choose the one row of the preview to queue a private PR review or start work on an issue. Those actions can use paid models.
 
 The Inbox watches local stores about once a second. Roughly every ten minutes, the work host checks PRs linked to project issues, private patch reviews and one-off deliveries. `workg prs --refresh` requests a sweep now. Use `workg prs --all` to include history. Merges are final. A closed PR may reopen. A failed lookup leaves the last good observation and its timestamp in place.
 
@@ -357,7 +358,7 @@ workg follow demo/api-42 "Check old callers"
 
 **Inspect run** lets you drill into attempts and recorded tool events. **Answer decision** responds to a pending question. **Follow up** sends new instructions. In the live Inbox press **/** to search or **!** for work needing attention.
 
-For a dedicated PR screen with feedback input, run `workgraphd review-pr "PR_URL" --rex`. Keep the launcher open and join its separate **Review** session. That session uses a temporary store. Closing the launcher removes its temporary history. Confirming `/merge` there can publish an approval and squash-merge on GitHub.
+For a dedicated PR screen with feedback input, run `workgraphd review-pr "PR_URL" --rex`. Keep the launcher open and join its separate **Review** session. That session uses a temporary store. Closing the launcher removes its temporary history. `/merge` there publishes an approval if needed and squash-merges on GitHub at once.
 
 ## If the Inbox stops updating
 
@@ -369,11 +370,11 @@ On the host, run `workg status` to check active workers. If a response to a subm
 
 | Goal | In Rex | In the terminal | What enters Workgraph |
 | --- | --- | --- | --- |
-| Check which PR a message links to | **New task** → **Preview** → **Cancel** | `workg run --preview "review $link"` | No new task |
+| Check which PR a message links to | **New task** → **Preview** → **Esc** | `workg run --preview "review $link"` | No new task |
 | Review that PR privately | **New task** → **Queue private review** | `workg review "$link"` | A review of the GitHub PR at the displayed commit |
 | Start project work from a conversation | **Import** → choose the project → **Copy full thread and start work** | `workg import demo "$link"` | One issue with the parent and all replies, even from a reply link |
 
-**Paste a link from Slack.** Copy the link to the exact message or reply with the PR. In **Rex → Workgraph · New task**, paste it and tap **Preview**. Check the repository, PR number and commit. **Queue private review** starts work. **Cancel** leaves the Inbox unchanged. You can do this even in a channel the bot hasn't joined.
+**Paste a link from Slack.** Copy the link to the exact message or reply with the PR. In **Rex → Workgraph · New task**, paste it and tap **Preview**. Check the repository, PR number and commit. **Queue private review** starts work. **Esc** leaves the Inbox unchanged. You can do this even in a channel the bot hasn't joined.
 
 ```sh
 link='https://example.slack.com/archives/C0123/p1700000000000001'
@@ -383,7 +384,7 @@ workg review "$link"
 
 Pi’s Slack MCP reads the linked message under your Slack account. The host resolves the GitHub links and pins each PR to its current commit. The lookup uses no model. Reviewers receive the PRs without the Slack conversation or Slack tools. Explicit `--scratch`, `--cwd` and `--after` requests skip the lookup.
 
-**Review several PRs.** Paste up to 20 distinct PR URLs into **New task** or use `workg review "$first" "$second" --preview`. Check the list and any dependencies, then run the same command with `--yes` to queue it. Each PR gets a separate private review. If one PR targets another PR’s branch, its review waits for the parent. A preview spends no model credits. A review can use credits for every PR.
+**Review several PRs.** Paste up to 20 distinct PR URLs into **New task** or use `workg review "$first" "$second" --preview`. Check the list and any dependencies, then run the same command with no `--preview` to queue it. Each PR gets a separate private review. If one PR targets another PR’s branch, its review waits for the parent. A preview spends no model credits. A review can use credits for every PR.
 
 ### Review each open PR of a repository
 
@@ -421,7 +422,7 @@ When the PR changes, choose **Review latest commit** or run `workg review tasks/
 
 If Slack access fails, check [Pi on the work host](setup.md#optional-slack) or use exact GitHub PR URLs. A failed lookup leaves the task unsubmitted.
 
-**Import a thread for implementation.** In **Workgraph · Import**, choose a subscribed project and paste either the parent link or a reply link. Check that you want the entire conversation stored in the project and shared with its agents before confirming. Running `workg import PROJECT "$link"` starts work immediately. The host uses Pi to fetch the thread text and authors, including later pages. It stops if it cannot verify the complete thread. Attachments stay in Slack.
+**Import a thread for implementation.** In **Workgraph · Import**, choose a subscribed project and paste either the parent link or a reply link. The import starts when you send the link, so first make sure that you want the entire conversation stored in the project and shared with its agents. Running `workg import PROJECT "$link"` starts work immediately. The host uses Pi to fetch the thread text and authors, including later pages. It stops if it cannot verify the complete thread. Attachments stay in Slack.
 
 The project keeps a snapshot. Later Slack replies won't update it. Importing a link to the same thread in that project returns the existing issue. Use a follow-up for new instructions. `--force` explicitly creates a duplicate.
 

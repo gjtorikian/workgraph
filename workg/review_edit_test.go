@@ -394,7 +394,7 @@ func TestFixUsesSameReviewPreviewInShell(t *testing.T) {
 	m, previews, sends := editableInbox(t, "fix that e2e test")
 	saved := opt
 	t.Cleanup(func() { opt = saved })
-	opt.json, opt.preview, opt.yes = true, true, true
+	opt.json, opt.preview = true, true
 	ref := m.selected
 	if err := write("fix", []string{ref}); err != nil || sends.Load() != 0 || previews.Load() != 1 {
 		t.Fatal(err)
@@ -408,11 +408,11 @@ func TestFixUsesSameReviewPreviewInShell(t *testing.T) {
 	if err := write("follow", []string{ref, "why did the check fail?"}); err != nil || sends.Load() != 0 || previews.Load() != 3 {
 		t.Fatal(err)
 	}
-	opt.preview, opt.yes = false, false
+	// A command starts the work with no question, in a script too.
+	opt.preview = false
 	if err := write("follow", []string{ref, "fix that e2e test"}); err != nil || sends.Load() != 1 || previews.Load() != 4 {
 		t.Fatal(err)
 	}
-	opt.yes = true
 	if err := write("fix", []string{ref}); err != nil || sends.Load() != 2 || previews.Load() != 5 {
 		t.Fatal(err)
 	}
