@@ -63,6 +63,7 @@ export const allCommands = [
   "approve-plan",
   "reject-plan",
   "close",
+  "reopen",
   "merge",
   "delete",
   "start-coordinator",

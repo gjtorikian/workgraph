@@ -104,6 +104,8 @@ A single-agent host task has no limit on its total time. The host stops it when 
 
 Run `workg archive REF` (also called `workg close REF`) to remove a finished result or a stopped task from the Inbox. This keeps the history and checkout, even for a failed run. It leaves the PR open on GitHub. In the Inbox, press **?** and choose the archive action when available. The Inbox sends it at once and does not ask again. To open an archived card again, press **h**, select the card and send a follow-up.
 
+To move an archived task back to the Inbox with no new run, press **h**, select the card and press **u**, or run `workg unarchive REF` (also called `workg reopen REF`). The card comes back as it was. This works for host tasks, the cards under **Tasks**. A follow-up on an archived card also opens it again, and starts a worker.
+
 Use `workg halt REF` first if you intend to stop a running task. Wait until the card shows that the worker stopped before archiving. `workg delete` removes history at once and asks no question. To read an archived card, press **h**, or run `workg inbox --all` and `workg show REF`.
 
 ## From a local change to a PR

@@ -492,6 +492,9 @@ func (m *model) action(kind string) tea.Cmd {
 		if kind == "close" {
 			m.notice = "Archiving…"
 		}
+		if kind == "reopen" {
+			m.notice = "Moving back from the archive…"
+		}
 		s := m.s
 		return func() tea.Msg {
 			if s.Demo {
@@ -1248,6 +1251,14 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 				if v.Paste && m.inline() {
 					m.edit(v)
 				}
+				return m, cmd
+			}
+		}
+		// In the archive, u moves the card back to the Inbox. No worker starts.
+		if key == "u" && !v.Paste && !m.review && (m.section == "issue" || m.section == "inbox") {
+			if i, ok := m.current(); ok && supports(i, "reopen") {
+				m.returnTo = m.section
+				cmd = m.action("reopen")
 				return m, cmd
 			}
 		}

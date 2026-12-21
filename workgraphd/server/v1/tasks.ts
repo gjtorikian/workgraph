@@ -527,8 +527,10 @@ export class Tasks {
     // event. Use the coordinator's last observation for that entire gap.
     const phase =
       t.state === "working" ? this.workflows.get(t.id)?.phase : undefined;
+    // An archived task can move back to the Inbox with no new run. A task
+    // that is done because its PR is merged was not archived by the operator.
     const actions = done
-      ? ["follow-up"]
+      ? ["follow-up", ...(t.closed ? ["reopen"] : [])]
       : active
         ? ["halt"]
         : t.state === "decision"
@@ -1623,6 +1625,10 @@ export class Tasks {
           terminate(active.child);
         }
         this.finish(t, "halted", "Stopped by operator.");
+      } else if (action.kind === "reopen") {
+        // Only the archive mark changes. No worker starts.
+        t.closed = false;
+        this.save(t);
       } else if (action.kind === "close") {
         delete t.pushRequest;
         t.closed = true;
@@ -1691,11 +1697,13 @@ export class Tasks {
     });
     r.summary = t.closed
       ? "Task archived"
-      : t.state === "queued"
-        ? freshHead
-          ? "Private review queued for " + freshHead.slice(0, 8)
-          : "Task queued"
-        : "Task stopped";
+      : "kind" in action && action.kind === "reopen"
+        ? "Task moved back from the archive"
+        : t.state === "queued"
+          ? freshHead
+            ? "Private review queued for " + freshHead.slice(0, 8)
+            : "Task queued"
+          : "Task stopped";
     if (pin)
       r.summary =
         "Edits queued. After checks and independent review, push to " +

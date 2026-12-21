@@ -142,6 +142,9 @@ func (m model) readingPage(i client.Issue, w, h int) readingPage {
 	case m.section == "tool" || m.background():
 		keys = []string{"Esc back", "Space page", "G end"}
 	case m.section == "inbox":
+		if supports(i, "reopen") {
+			keys = append(keys, "u Unarchive")
+		}
 		if i.Edits != nil && supports(i, "pull-edits") {
 			keys = append(keys, "e Start edits")
 		}
@@ -161,6 +164,9 @@ func (m model) readingPage(i client.Issue, w, h int) readingPage {
 		}
 		keys = append(keys, "↵ Focus")
 	default:
+		if supports(i, "reopen") {
+			keys = append(keys, "u Unarchive")
+		}
 		if i.Edits != nil && supports(i, "pull-edits") {
 			keys = append(keys, "e Start edits")
 		}

@@ -348,7 +348,7 @@ func (m model) menu(i client.Issue, selected, more bool) []string {
 	if _, saved := m.savedEdit(i); saved || hasLocalDiff(i) {
 		out = append(out, "diff")
 	}
-	for _, k := range []string{"answer", "approve-plan", "reject-plan", "deliver", "comment", "pull-edits", "review-again", "review", "follow-up", "resume", "close", "merge"} {
+	for _, k := range []string{"answer", "approve-plan", "reject-plan", "deliver", "comment", "pull-edits", "review-again", "review", "follow-up", "resume", "close", "reopen", "merge"} {
 		if k == "review" && supports(i, "review-again") {
 			continue
 		}
@@ -400,7 +400,7 @@ func (m model) menuName(k string) string {
 		"answer": "Answer question…", "deliver": "Make a PR…", "follow-up": "Send a follow-up…", "comment": "Post comment…", "pull-edits": "Start edits…",
 		"diff": "Inspect local diff", "close": "Archive result", "review": "Review privately", "review-again": "Review latest commit",
 		"merge": "Approve and merge", "reject-plan": "Suggest a plan change…", "approve-plan": "Approve plan",
-		"halt": "Stop work", "delete": "Delete issue and history", "resume": "Resume work",
+		"halt": "Stop work", "delete": "Delete issue and history", "resume": "Resume work", "reopen": "Move back from archive",
 		"new": "New task…", "filter": "Search Inbox…", "toggle archive": "Show archive", "supervisor": "Host and project status",
 		"needs attention": "Only show needs you", "more": "More options…", "retry connection": "Retry connection",
 		"brief": "Catch up", "prs": "Linked PRs", "stats": "Quality and cost",

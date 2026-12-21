@@ -1096,7 +1096,7 @@ components:
       additionalProperties: false
       required: [kind, target]
       properties:
-        kind: { enum: [halt, resume, close] }
+        kind: { enum: [halt, resume, close, reopen], description: "reopen moves an archived host task back to the Inbox. It starts no worker." }
         target: { $ref: '#/components/schemas/Target' }
         acceptanceCriteria: { $ref: '#/components/schemas/Text' }
       if:

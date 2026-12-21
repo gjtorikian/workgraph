@@ -3069,7 +3069,9 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"th
     ).toBe(200);
     const closed = (await waitFor(id, "decision")).issue;
     expect(closed.attention).toBeUndefined();
-    expect(closed.actions).toEqual(["follow-up"]);
+    // An archived card can move back to the Inbox. It still has no answer
+    // action while it is in the archive.
+    expect(closed.actions).toEqual(["follow-up", "reopen"]);
     expect(
       (
         await submit({
@@ -3846,6 +3848,51 @@ esac
     expect(queued.executions).toHaveLength(1);
     expect(queued.workspace).toContain(waiting.issueId);
     expect((await get("/work")).taskCapacity.running).toBe(0);
+  });
+  it("moves an archived task back to the Inbox with no new run", async () => {
+    mockPi();
+    await up(true);
+    const action = (await preview({ description: "first", scratch: true }))
+      .choices[0].action;
+    const id = (await submit(action)).body.results[0].issueId;
+    const done = await waitFor(id, "delivered");
+    expect(done.issue.actions).toEqual(["follow-up", "close"]);
+    // A task that is not in the archive has no such action.
+    expect(
+      (await submit({ kind: "reopen", target: done.issue.target })).status,
+    ).toBe(409);
+    expect(
+      (await submit({ kind: "close", target: done.issue.target })).status,
+    ).toBe(200);
+    const archived = await get("/projects/tasks/issues/" + id);
+    expect(archived.issue.status).toBe("closed");
+    expect(archived.issue.actions).toEqual(["follow-up", "reopen"]);
+    expect((await get("/meta")).commands).toContain("reopen");
+    // The version of the card from before the archive is old.
+    expect(
+      (await submit({ kind: "reopen", target: done.issue.target })).status,
+    ).toBe(409);
+    const moved = await submit({
+      kind: "reopen",
+      target: archived.issue.target,
+    });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    expect(moved.body.summary).toBe("Task moved back from the archive");
+    expect(moved.body.results).toEqual([
+      { projectId: "tasks", issueId: id, outcome: "delivered" },
+    ]);
+    // The card is the same as before the archive. No worker started.
+    const back = await get("/projects/tasks/issues/" + id);
+    check("Detail", back);
+    expect(back.issue.status).toBe("open");
+    expect(back.issue.task.state).toBe("delivered");
+    expect(back.issue.actions).toEqual(["follow-up", "close"]);
+    expect(back.result).toBe(done.result);
+    expect(back.turns).toHaveLength(1);
+    expect(back.executions).toHaveLength(done.executions.length);
+    expect(
+      (await submit({ kind: "reopen", target: back.issue.target })).status,
+    ).toBe(409);
   });
   it("posts a PR comment only as the text that the operator sends, to the PR of the request", async () => {
     const link = "https://github.com/example/platform/pull/17";
