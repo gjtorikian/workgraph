@@ -7,6 +7,8 @@ import reviewSourceExtension, {
   reviewContext,
   sourceToolNames,
   sourceTools,
+  WRAP_UP,
+  wrapUp,
 } from "./review-source-extension.ts";
 
 const roots: string[] = [];
@@ -142,5 +144,65 @@ describe("named review source", () => {
     });
     expect(tools).toEqual(sourceToolNames);
     expect(tools).toEqual(["repo_read", "repo_list", "repo_search"]);
+  });
+  it("adds the wrap-up notice to each result only after the review time", async () => {
+    const { dir, git } = fixture();
+    fs.writeFileSync(path.join(dir, "big"), "wide line\n".repeat(4000));
+    git("add", "big");
+    // Commit this file only. The fixture has a staged change that stays private.
+    git("commit", "-qm", "Big", "--", "big");
+    const tip = git("rev-parse", "HEAD");
+    let time = 1000;
+    const notice = wrapUp("MARK-1", 60_000, () => time);
+    const [read, list, search] = sourceTools(dir, tip, notice);
+    const call = async (tool: typeof read, input: object) =>
+      (await tool!.execute("test", input)).content[0]!.text;
+    const end = "\nMARK-1 " + WRAP_UP;
+    time += 59_999;
+    expect(await call(read, { path: "src/index.ts" })).toBe(
+      "1: committed\n2: line two\n3: ",
+    );
+    time += 1;
+    expect(await call(read, { path: "src/index.ts" })).toBe(
+      "1: committed\n2: line two\n3: " + end,
+    );
+    expect(await call(list, { path: "src" })).toBe("index.ts\n" + end);
+    expect(await call(search, { query: "no such text" })).toBe("(empty)" + end);
+    // A long result is cut. The notice stays complete after the cut.
+    const long = await call(search, { query: "wide line", path: "big" });
+    expect(long.length).toBeGreaterThan(24000);
+    expect(long.endsWith("\n[truncated]" + end)).toBe(true);
+    // The repository cannot make the notice: the text has no marker of its own.
+    expect(WRAP_UP).not.toContain("MARK");
+    // No marker or no time gives no notice.
+    for (const off of [
+      wrapUp(undefined, 1, () => time),
+      wrapUp("", 1, () => time),
+      wrapUp("MARK-2", 0, () => time),
+      wrapUp("MARK-2", NaN, () => time),
+    ]) {
+      time += 1_000_000;
+      expect(off()).toBe("");
+    }
+  });
+  it("reads the marker and the review time from the environment of Pi", async () => {
+    const { dir, head } = fixture();
+    vi.stubEnv("WORKGRAPHD_REVIEW_REPO", dir);
+    vi.stubEnv("WORKGRAPHD_REVIEW_COMMIT", head);
+    vi.stubEnv("WORKGRAPHD_REVIEW_NOTICE", "MARK-3");
+    // Each load of the extension starts its own time.
+    const list = async (ms: string) => {
+      vi.stubEnv("WORKGRAPHD_REVIEW_WRAPUP_MS", ms);
+      const tools: any[] = [];
+      reviewSourceExtension({
+        registerTool(t) {
+          tools.push(t);
+        },
+      });
+      await new Promise((done) => setTimeout(done, 5));
+      return (await tools[1].execute("test", { path: "src" })).content[0].text;
+    };
+    expect(await list("3600000")).toBe("index.ts\n");
+    expect(await list("1")).toBe("index.ts\n\nMARK-3 " + WRAP_UP);
   });
 });

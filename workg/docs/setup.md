@@ -135,7 +135,7 @@ This registry enables the Pi subagents executor for the headless coordinator. Ru
 
 **For Rust projects**, include `--rustup-bin "$HOME/.cargo/bin"` when rendering the LaunchAgent if that directory contains rustup, cargo and rustc. For Homebrew’s rustup, use `--rustup-bin "$(brew --prefix rustup)/bin"`. This lets Workgraph honor the checkout’s `rust-toolchain.toml` even if another Cargo is on the system path. Test with `PATH="$(brew --prefix rustup)/bin:$PATH" cargo --version` inside the checkout if using Homebrew.
 
-**Queue settings** are automatic. Run `workg status` for CPU, memory and active tasks. Set `WORKGRAPHD_REVIEW_CONCURRENCY` or `WORKGRAPHD_SCRATCH_CONCURRENCY` in the service environment only if you want smaller limits for those tasks. See [Why a task is queued](daily-use.md#why-a-task-is-queued).
+**Queue settings** are automatic. Run `workg status` for CPU, memory and active tasks. Set `WORKGRAPHD_REVIEW_CONCURRENCY` or `WORKGRAPHD_SCRATCH_CONCURRENCY` in the service environment only if you want smaller limits for those tasks. The host stops a task when Pi reports no activity for 30 minutes. Set `WORKGRAPHD_TASK_IDLE_MS` to a number of milliseconds to change that time. A review that reads a checkout gets a wrap-up notice after 12 minutes. Set `WORKGRAPHD_REVIEW_WRAPUP_MS` to a number of milliseconds to change that time. See [Why a task is queued](daily-use.md#why-a-task-is-queued).
 
 ```sh
 cfg="${XDG_CONFIG_HOME:-$HOME/.config}/workgraphd"

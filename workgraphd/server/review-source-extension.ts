@@ -76,6 +76,23 @@ export function reviewContext(
   }
 }
 
+// A notice, not a stop, limits the time of a review. A stop loses the work of
+// the reviewer. When the time is used, each tool result ends with one line that
+// tells the reviewer to return its result. The line starts with a marker that
+// the host makes for one run, so text from the repository cannot make a notice.
+export const WRAP_UP =
+  "Host notice: the time of this review is used. Start no new line of investigation. Finish only a check that an open finding needs, then return your result. Name each area that you did not read as a limit, not as a finding.";
+export function wrapUp(
+  marker: string | undefined,
+  budgetMs: number,
+  clock: () => number = Date.now,
+) {
+  if (!marker || !(budgetMs > 0)) return () => "";
+  const started = clock();
+  return () =>
+    clock() - started < budgetMs ? "" : "\n" + marker + " " + WRAP_UP;
+}
+
 type Input = { path?: string; query?: string; offset?: number };
 interface Tool {
   name: (typeof sourceToolNames)[number];
@@ -107,7 +124,11 @@ function relative(input: unknown) {
   return path;
 }
 
-export function sourceTools(root: string, commit: string): Tool[] {
+export function sourceTools(
+  root: string,
+  commit: string,
+  notice: () => string = () => "",
+): Tool[] {
   if (!root || !sha.test(commit)) throw Error("Missing review snapshot.");
   const path = {
     type: "string",
@@ -158,10 +179,11 @@ export function sourceTools(root: string, commit: string): Tool[] {
           content: [
             {
               type: "text",
+              // Add the notice after the cut, so that it is always complete.
               text:
-                text.length > 24000
+                (text.length > 24000
                   ? text.slice(0, 24000) + "\n[truncated]"
-                  : text || "(empty)",
+                  : text || "(empty)") + notice(),
             },
           ],
           details: {},
@@ -247,9 +269,15 @@ export function sourceTools(root: string, commit: string): Tool[] {
 export default function reviewSourceExtension(pi: {
   registerTool(tool: Tool): void;
 }) {
+  // The time starts when Pi loads this file. The fetch of the PR is before it.
+  const notice = wrapUp(
+    process.env.WORKGRAPHD_REVIEW_NOTICE,
+    Number(process.env.WORKGRAPHD_REVIEW_WRAPUP_MS),
+  );
   for (const tool of sourceTools(
     process.env.WORKGRAPHD_REVIEW_REPO!,
     process.env.WORKGRAPHD_REVIEW_COMMIT!,
+    notice,
   ))
     pi.registerTool(tool);
 }

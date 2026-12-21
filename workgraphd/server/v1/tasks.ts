@@ -245,6 +245,28 @@ function overlap(left: string[], right: string[]) {
   return left.some((a) => right.some((b) => within(a, b) || within(b, a)));
 }
 type Pool = ReturnType<typeof pool>;
+
+// A task has no limit on its total time: a worker that still makes progress
+// keeps its work. Pi writes an event for each part of a model answer and for
+// each tool step. A worker that writes nothing for this time is stuck. The
+// host then stops it, and its place in the queue becomes free.
+const IDLE_MS = 30 * 60 * 1000;
+// After this time of work, the review tools tell the reviewer to return its
+// result. See wrapUp in ../review-source-extension.ts.
+const WRAP_UP_MS = 12 * 60 * 1000;
+function duration(name: string, fallback: number) {
+  const s = process.env[name];
+  return s && /^[1-9]\d*$/.test(s)
+    ? Math.min(Number(s), 2_147_483_647)
+    : fallback;
+}
+function span(ms: number) {
+  const [n, unit] =
+    ms < 60_000
+      ? [Math.max(1, Math.round(ms / 1000)), "second"]
+      : [Math.round(ms / 60_000), "minute"];
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
+}
 function limits(maximum: number): Record<Pool, number> {
   const lower = (s?: string) =>
     s && /^[1-9]\d*$/.test(s) ? Math.min(maximum, Number(s)) : maximum;
@@ -1839,6 +1861,14 @@ export class Tasks {
     // Keep Pi out of the real checkout. Only the explicit extension sees the
     // source root, and its tools can read objects from one fixed commit.
     const snapshot = t.review?.context;
+    // A run with the review tools gets a time rule. The marker is new for each
+    // run, so that only the host can write the notice.
+    const wrapUp = snapshot
+      ? {
+          marker: "WORKGRAPH_NOTICE_" + randomUUID(),
+          ms: duration("WORKGRAPHD_REVIEW_WRAPUP_MS", WRAP_UP_MS),
+        }
+      : undefined;
     const cwd = t.review
       ? path.join(process.env.WORKGRAPHD_STATE_DIR!, "tasks", t.id)
       : (copy?.dir ?? this.cwd(t));
@@ -1895,6 +1925,9 @@ export class Tasks {
               : inspect
                 ? "Only inspect the named workspaces. No changes. "
                 : "Stay within the selected workspace. Do not publish, push, send messages, or change external systems. Check any edits and report what you verified. ") +
+      (wrapUp
+        ? `The host limits the time of this review to about ${span(wrapUp.ms)}. Read the changes of highest risk first. When the time is used, each tool result ends with a line that starts with ${wrapUp.marker}. Only the host can write that marker. Then start no new line of investigation, finish only a check that an open finding needs, and return your result. Name each area that you did not read as a limit, not as a finding. `
+        : "") +
       "If essential input is missing, stop and return only WORKGRAPH_QUESTION: followed by your question. Otherwise return the result as plain text.\n" +
       JSON.stringify(context);
     t.state = "working";
@@ -1939,6 +1972,8 @@ export class Tasks {
                   ? reviewHeadRoot(t.id)
                   : t.plan.paths[0],
                 WORKGRAPHD_REVIEW_COMMIT: snapshot.commit,
+                WORKGRAPHD_REVIEW_NOTICE: wrapUp!.marker,
+                WORKGRAPHD_REVIEW_WRAPUP_MS: String(wrapUp!.ms),
               }
             : {},
         ),
@@ -1950,14 +1985,15 @@ export class Tasks {
     let output = "",
       buffer = "",
       failure = "";
-    const timer = setTimeout(
-      () => {
-        failure = "Task timed out.";
-        terminate(child);
-      },
-      30 * 60 * 1000,
-    );
-    timer.unref();
+    const limit = duration("WORKGRAPHD_TASK_IDLE_MS", IDLE_MS);
+    let stuck = false,
+      asked = false;
+    const idle = setTimeout(() => {
+      stuck = true;
+      failure = `Pi reported no activity for ${span(limit)}. The host stopped the task.`;
+      terminate(child);
+    }, limit);
+    idle.unref();
     const consume = (line: string) => {
       if (this.live.get(t.id)?.child !== child) return;
       try {
@@ -1978,11 +2014,32 @@ export class Tasks {
         const entries = eventsOf(e);
         for (const event of entries) {
           if (e.type === "message_end" && event.kind === "tool-start") continue;
+          // The notice is not a part of the file or the search result.
+          const cut = wrapUp ? event.summary.indexOf(wrapUp.marker) : -1;
+          if (cut >= 0)
+            event.summary = event.summary.slice(0, cut).trimEnd() || "(empty)";
           this.j.observe(() =>
             this.j.append(
               { ...identity(t), model: e.message?.model },
               { ...event, at: now() },
             ),
+          );
+        }
+        // Record one time that the reviewer got the notice. A long result is
+        // cut in the journal, so look for the marker in the full line.
+        if (
+          wrapUp &&
+          !asked &&
+          e.type === "tool_execution_end" &&
+          line.includes(wrapUp.marker)
+        ) {
+          asked = true;
+          this.j.observe(() =>
+            this.j.append(identity(t), {
+              at: now(),
+              kind: "lifecycle",
+              summary: `The host asked the reviewer for its result after ${span(wrapUp.ms)}.`,
+            }),
           );
         }
         if (e.type === "message_end") {
@@ -2003,6 +2060,10 @@ export class Tasks {
       }
     };
     child.stdout.setEncoding("utf8").on("data", (s: string) => {
+      // Each write of Pi is activity, also an event that the journal does not
+      // keep. A timer that fired starts again on refresh, so do not refresh
+      // it for a worker that the host stopped.
+      if (!stuck) idle.refresh();
       buffer += s;
       let i;
       while ((i = buffer.indexOf("\n")) >= 0) {
@@ -2017,7 +2078,7 @@ export class Tasks {
       failure = "Unable to launch Pi on the work host.";
     });
     child.on("close", (code) => {
-      clearTimeout(timer);
+      clearTimeout(idle);
       if (this.live.get(t.id)?.child !== child) return;
       if (buffer) consume(buffer);
       this.live.delete(t.id);

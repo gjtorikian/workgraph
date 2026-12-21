@@ -3648,6 +3648,45 @@ esac
     expect(queued.workspace).toContain(waiting.issueId);
     expect((await get("/work")).taskCapacity.running).toBe(0);
   });
+  it("stops a silent worker and keeps a worker that reports activity past the idle limit", async () => {
+    // The busy worker runs for more than two times the limit. It writes only
+    // events that the journal does not keep.
+    fs.writeFileSync(
+      path.join(tmp.root, "pi"),
+      `#!/bin/sh
+case " $* " in
+ *" --mode json "*) ;;
+ *) exit 1;;
+esac
+input=$(cat)
+case "$input" in
+ *'"current":"silent"'*) sleep 60; exit 1;;
+esac
+i=0
+while [ $i -lt 10 ]; do
+  echo '{"type":"tool_execution_update","toolCallId":"c","toolName":"bash","args":{},"partialResult":{}}'
+  sleep 0.3
+  i=$((i+1))
+done
+echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Long work done"}]}}'
+`,
+    );
+    await up(true, { WORKGRAPHD_TASK_IDLE_MS: "1200" });
+    const run = async (description: string) => {
+      const action = (await preview({ description, scratch: true })).choices[0]
+        .action;
+      return (await submit(action)).body.results[0].issueId;
+    };
+    const silent = await run("silent"),
+      busy = await run("busy");
+    const stopped = await waitFor(silent, "failed");
+    expect(JSON.stringify(stopped)).toContain(
+      "Pi reported no activity for 1 second. The host stopped the task.",
+    );
+    expect(JSON.stringify(stopped)).not.toContain("timed out");
+    const done = await waitFor(busy, "delivered");
+    expect(done.result).toBe("Long work done");
+  });
   it("gives scratch tasks their own limit, serves the oldest pending request and releases capacity after halt", async () => {
     mockPi();
     await up(true, { WORKGRAPHD_SCRATCH_CONCURRENCY: "2" });
@@ -4392,6 +4431,9 @@ echo "$*" | grep -q -- '--no-mcp'
 if echo "$input" | grep -Eq 'slack.com/archives/|private-message-sentinel'; then exit 1; fi
 case " $* " in
  *" --no-tools "*) if echo "$input" | grep -q 'sample PR description'; then exit 1; fi
+   # A review with no tools gets no time rule and no marker.
+   if echo "$input" | grep -q 'WORKGRAPH_NOTICE_'; then exit 1; fi
+   test -z "$WORKGRAPHD_REVIEW_NOTICE"
    text="Patch only" ;;
  *" --tools repo_read,repo_list,repo_search "*)
    test "$(pwd)" != '${checkout}'
@@ -4400,6 +4442,17 @@ case " $* " in
    echo "$*" | grep -q 'review-source-extension.ts'
    echo "$input" | grep -q 'reviewContext'
    echo "$input" | grep -q 'sample PR description'
+   # The prompt and the tools get the same marker and the same review time.
+   test "$WORKGRAPHD_REVIEW_WRAPUP_MS" = 720000
+   echo "$input" | grep -q 'about 12 minutes'
+   echo "$WORKGRAPHD_REVIEW_NOTICE" | grep -Eq '^WORKGRAPH_NOTICE_[0-9a-f-]{36}$'
+   echo "$input" | grep -q "starts with $WORKGRAPHD_REVIEW_NOTICE\\."
+   if [ -f '${tmp.root}/notice' ]; then
+     for id in n1 n2; do
+       printf '%s\\n' '{"type":"tool_execution_start","toolCallId":"'$id'","toolName":"repo_read","args":{"path":"src/a.ts"}}'
+       printf '%s\\n' '{"type":"tool_execution_end","toolCallId":"'$id'","toolName":"repo_read","result":{"content":[{"type":"text","text":"1: code\\n'"$WORKGRAPHD_REVIEW_NOTICE"' Host notice."}]}}'
+     done
+   fi
    text="Read source"
    ;;
  *) exit 1 ;;
@@ -5122,11 +5175,32 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
       (await submit({ ...action, workspaceVersion: "forged" })).status,
     ).toBe(409);
     expect((await submit({ ...action, path: dir })).status).toBe(400);
+    // The fake reviewer gets the wrap-up notice in two tool results.
+    fs.writeFileSync(path.join(tmp.root, "notice"), "");
     const result = await submit(action);
     expect(result.status).toBe(200);
     const detail = await waitFor(result.body.results[0].issueId, "delivered");
     expect(detail.result).toBe("Read source");
     expect(JSON.stringify(detail)).not.toContain("sample PR description");
+    // The journal records the notice one time and keeps the marker out of
+    // the stored results.
+    const page = await get(
+      "/traces/" + detail.executions[0].traceId + "/events",
+    );
+    expect(
+      page.events
+        .filter((e: any) => e.kind !== "tool-start")
+        .map((e: any) => e.summary),
+    ).toEqual([
+      "Queued",
+      "Pi started",
+      "1: code",
+      "The host asked the reviewer for its result after 12 minutes.",
+      "1: code",
+      "Read source",
+      "delivered",
+    ]);
+    expect(JSON.stringify([page, detail])).not.toContain("WORKGRAPH_NOTICE_");
     expect(detail.issue.task).toMatchObject({
       mode: "inspect",
       paths: [checkout],
