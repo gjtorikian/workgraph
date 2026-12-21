@@ -8,6 +8,7 @@ import {
   instructionsFor,
   listRequest,
   plainList,
+  singlePull,
 } from "./reviewBatch.ts";
 
 const url = (n: number) => "https://github.com/example/demo/pull/" + n;
@@ -162,6 +163,93 @@ it("reads a review request for the PR list of one repository", () => {
     );
   // A PR link in the request keeps the rules for explicit links.
   expect(batchLinks("review " + list)).toEqual([]);
+});
+it("reads one PR as a link or as the short reference", () => {
+  const link = "https://github.com/example/demo/pull/7";
+  for (const text of [
+    link,
+    "review " + link,
+    "Can you please review " + link + "/files?",
+    "example/demo#7",
+    "Review example/demo#7",
+    "review example/demo #7.",
+    "could you review example/demo#7?",
+  ])
+    expect(singlePull(text), text).toBe(link);
+  expect(singlePull("review Example/next.js#12")).toBe(
+    "https://github.com/Example/next.js/pull/12",
+  );
+  for (const text of [
+    "",
+    "review #7",
+    "review example/demo",
+    "review example/demo#0",
+    "fix example/demo#7",
+    "review example/demo#7 and push",
+    "review example/demo#7 and example/demo#8",
+    "review " + link + " and " + link + "1",
+  ])
+    expect(singlePull(text), text).toBeUndefined();
+});
+it("reads the short name of a repository as its PR list", () => {
+  for (const text of [
+    "review every open PR that is not a release PR in example/demo separately",
+    "review every open PR that is not a review PR in example/demo separately",
+    "look at all open PRs in example/demo that are not release PRs and review them separately",
+    "review all the PRs in example/demo",
+    "Review each pull request of example/demo.",
+    "can you review the open PRs in example/demo?",
+    "please review all example/demo PRs for correctness",
+    "review example/demo's open pull requests",
+    "queue reviews for every PR in example/demo",
+    "review all open PRs in <example/demo>, except 4",
+  ])
+    expect(listRequest(text), text).toBe("example/demo");
+  // The name keeps its letters, also a dot.
+  expect(listRequest("review all PRs in Example/next.js.")).toBe(
+    "Example/next.js",
+  );
+  for (const text of [
+    // One PR, or no PR words: not a list.
+    "review the PR in example/demo",
+    "review example/demo",
+    "review the changes in src/utils",
+    // No word of place and no PR words next to the name.
+    "review every PR, yes/no for each",
+    // A question, a negation of the review, different work, a comparison.
+    "how many open PRs in example/demo need a review?",
+    "do not review the open PRs in example/demo",
+    "never run reviews for the PRs in example/demo",
+    "fix the lint errors on each PR in example/demo",
+    "list the open PRs in example/demo",
+    "review all PRs in example/demo against example/api",
+    // Two names: the host cannot know which one is the list.
+    "review all PRs in example/demo and in example/api",
+    // A PR link keeps the rules for explicit links.
+    "review all PRs in example/demo and https://github.com/example/demo/pull/7",
+  ])
+    expect(listRequest(text), text).toBeUndefined();
+  // The link has priority, and a name in the same request is only text.
+  expect(
+    listRequest(
+      "review the PRs of example/api in https://github.com/example/demo/pulls",
+    ),
+  ).toBe("example/demo");
+  // With a short name, the model reads the request only for a selection.
+  for (const text of [
+    "review all the PRs in example/demo",
+    "can you review every open pull request of example/demo?",
+    "review all example/demo PRs",
+  ])
+    expect(plainList(text), text).toBe(true);
+  for (const text of [
+    "review every open PR that is not a release PR in example/demo separately",
+    "review all PRs in example/demo except 4",
+  ])
+    expect(plainList(text), text).toBe(false);
+  expect(
+    instructionsFor("review all open PRs in example/demo for safety", url(4)),
+  ).toContain("one private review for each selected open PR in example/demo");
 });
 it("tells each reviewer of a PR list that the host made the reviews", () => {
   const text = instructionsFor(

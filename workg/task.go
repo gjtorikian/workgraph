@@ -33,8 +33,23 @@ var slackReviewText = regexp.MustCompile(`(?i)^(?:review(?:\s+this)?(?:\s+pr)?\s
 var reviewURL = regexp.MustCompile(`^https://github\.com/[\w-]+/[\w.-]+/pull/[1-9]\d*$`)
 
 // A review request copied from a browser can end in the PR's files tab.
+// A request can also name the PR in the short form OWNER/REPO#N.
 // Check the whole request before accepting the host's canonical URL.
-var singleReview = regexp.MustCompile(`(?i)^(?:(?:(?:can|could|would) you )?(?:please )?review\s+)?(https://github\.com/[\w-]+/[\w.-]+/pull/[1-9]\d*)(?:/(?:changes|files))?/?\s*[?!.]?$`)
+var singleReview = regexp.MustCompile(`(?i)^(?:(?:(?:can|could|would) you )?(?:please )?review\s+)?(?:(https://github\.com/[\w-]+/[\w.-]+/pull/[1-9]\d*)(?:/(?:changes|files))?/?|([\w-]+/[\w.-]*[\w-])\s?#([1-9]\d*))\s*[?!.]?$`)
+
+// singleReviewURL returns the PR link of a request that is one PR and
+// nothing more. The result is empty for each other request.
+func singleReviewURL(description string) string {
+	m := singleReview.FindStringSubmatch(strings.TrimSpace(description))
+	if m == nil {
+		return ""
+	}
+	if m[1] != "" {
+		return m[1]
+	}
+	return "https://github.com/" + m[2] + "/pull/" + m[3]
+}
+
 var reviewHead = regexp.MustCompile(`^[a-f0-9]{40}([a-f0-9]{24})?$`)
 
 func taskCommand() *cobra.Command {
@@ -208,8 +223,8 @@ func resolveTaskContext(ctx context.Context, req obj) (taskPlans, error) {
 		switch c.Action["kind"] {
 		case "review":
 			url := val(c.Action, "url")
-			match := singleReview.FindStringSubmatch(strings.TrimSpace(description))
-			if match == nil || !strings.EqualFold(match[1], url) || val(c.Action, "headSha") == "" {
+			want := singleReviewURL(description)
+			if want == "" || !strings.EqualFold(want, url) || val(c.Action, "headSha") == "" {
 				return plans, fail(4, "Review target changed.")
 			}
 		case "run":

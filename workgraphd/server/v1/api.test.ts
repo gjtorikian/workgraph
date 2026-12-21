@@ -3906,7 +3906,8 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
         'case "$1 $2" in',
         ' "pr list")',
         '  test "$4" = example/platform',
-        '  test "$8" = 101',
+        // The host reads one row to learn that a short name is a repository.
+        '  test "$8" = 101 || test "$8" = 1',
         "  printf '['; sep=''",
         '  for n in $(cat "$root/open"); do',
         '   printf \'%s{"url":"https://github.com/example/platform/pull/%s","state":"OPEN","title":"Title %s","isDraft":false,"author":{"login":"dev"},"labels":[{"name":"bug"}]}\' "$sep" "$n" "$n"; sep=,',
@@ -3957,6 +3958,22 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
     expect(plain.choices[0].label).toBe("Review 3 pull requests privately");
     expect(plain.choices[0].location).not.toMatch(/without|already reviewed/);
     expect(fs.existsSync(file("selection-input"))).toBe(false);
+
+    // The short name of the repository gives the same batch as the link.
+    const named = "review all the PRs in example/platform";
+    const short = await preview({ description: named });
+    expect(short.choices, JSON.stringify(short)).toHaveLength(1);
+    expect(short.choices[0].action).toEqual({
+      ...plain.choices[0].action,
+      description: named,
+    });
+    expect(fs.existsSync(file("selection-input"))).toBe(false);
+    // Words that look the same, but are no repository on GitHub, make no batch.
+    expect(
+      JSON.stringify(
+        await preview({ description: "review all the PRs in src/utils" }),
+      ),
+    ).not.toContain("review-batch");
 
     // The words of the request select PRs. The model gives numbers, and the
     // host accepts only numbers of the open list.
@@ -4045,14 +4062,22 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
     expect(none.message).toContain("already has a review");
     expect(await cards()).toHaveLength(4);
 
-    // One PR with a new commit gives a batch of one.
+    // One PR with a new commit gives a batch of one. The short name starts
+    // the review the same as the link.
     setHead(18, "d");
-    const single = await preview({ description: "review " + link });
+    const single = await preview({
+      description: "review each open PR in example/platform",
+    });
     expect(single.choices[0].label).toBe("Review 1 pull request privately");
     expect(links(single.choices[0])).toEqual([urls[1]]);
     const last = await submit(single.choices[0].action);
     expect(last.body.summary).toContain("Queued 1 private review.");
     await waitFor(last.body.results[0].issueId, "delivered");
+    expect(
+      fs.readFileSync(file("input18"), "utf8").trim().split("\n").at(-1),
+    ).toContain(
+      "one private review for each selected open PR in example/platform. Review this PR only. The request of the operator: review each open PR in example/platform",
+    );
 
     const numbers = (count: number) =>
       Array.from({ length: count }, (_, n) => n + 200).join(" ");
@@ -5157,6 +5182,10 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
     const choice = (await preview({ description: "review " + reviewUrl }))
       .choices[0];
     expect(choice.label).toBe("Private review · read-only checkout");
+    // The short reference names the same PR and gives the same review.
+    expect(
+      (await preview({ description: "Review example/platform#17" })).choices,
+    ).toEqual([choice]);
     const action = choice.action;
     expect(action).toMatchObject({
       kind: "review",

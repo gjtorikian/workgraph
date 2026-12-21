@@ -20,6 +20,9 @@ func validateBatch(plans taskPlans, description string, slack bool) error {
 	list := ""
 	if !slack {
 		list = listRepository(description)
+		if list == "" {
+			list = namedRepository(description, items)
+		}
 	}
 	least := 2
 	if list != "" {
@@ -95,6 +98,28 @@ func listRepository(description string) string {
 			return ""
 		}
 		repo = name
+	}
+	return repo
+}
+
+var itemRepository = regexp.MustCompile(`(?i)^https://github\.com/([\w-]+/[\w.-]+)/pull/[1-9]`)
+
+// namedRepository returns the repository of the first item when the request
+// names it in the short form OWNER/REPO and has no PR link. The host decides
+// which words make a PR list. This check only makes sure that the operator
+// wrote the name of the repository. The result is in lower case.
+func namedRepository(description string, items []any) string {
+	if pullLink.MatchString(description) || len(items) == 0 {
+		return ""
+	}
+	row, _ := items[0].(obj)
+	m := itemRepository.FindStringSubmatch(val(row, "url"))
+	if m == nil {
+		return ""
+	}
+	repo := strings.ToLower(m[1])
+	if !regexp.MustCompile(`(?i)(?:^|[\s(<\[,])` + regexp.QuoteMeta(repo) + `(?:$|['\s>)\],.!?;:])`).MatchString(description) {
+		return ""
 	}
 	return repo
 }

@@ -111,9 +111,28 @@ export function batchLinks(text: string) {
 const listLink =
   /(?:^|[\s(<\[])https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/pulls(?![\w-])([/?][^\s<>)\]]*)?/gi;
 
-// The words of a request, with no links and no polite start.
+// The short form of a PR list: the name of the repository as OWNER/REPO, with
+// no link. The name follows a word of place ("every open PR in example/demo")
+// or it is before the PR words ("all example/demo PRs"). The request must name
+// a set of PRs: "the PR in example/demo" is one PR and not a list. Two
+// different names make no list, because the host cannot know which one it is.
+const shortName =
+  /\b(?:in|of|for|from|on|at)\s+<?([\w-]+\/[\w.-]*[\w-])(?=$|[\s>)\],.!?;:])|(?:^|[\s(<\[,])([\w-]+\/[\w.-]*[\w-])(?:'s)?\s+(?:open\s+)?(?:prs?|pull requests?)\b/gi;
+const pullSet =
+  /\b(?:prs|pull requests)\b|\b(?:all|each|every|open)\b[^.]*?\b(?:pr|pull request)\b/i;
+function shortList(value: string) {
+  const words = value.replace(/https?:\/\/\S+/gi, " ");
+  if (!pullSet.test(words)) return;
+  const names = [...words.matchAll(shortName)].map((m) => m[1] ?? m[2]!);
+  if (new Set(names.map((n) => n.toLowerCase())).size !== 1) return;
+  return names[0]!;
+}
+
+// The words of a request, with no links, no short name of a PR list and no
+// polite start.
 function requestWords(value: string) {
-  return value
+  const name = shortList(value);
+  return (name ? value.split(name).join(" ") : value)
     .replace(/https:\/\/github\.com\/\S+/gi, " ")
     .replace(/\s+/g, " ")
     .trim()
@@ -179,32 +198,44 @@ export async function selectPulls(description: string, rows: ListedPull[]) {
 }
 
 // A request to review each open PR of one repository. The operator gives the
-// link of the PR list, not the links of the PRs. The same rule as for a batch
-// applies: only an explicit review request starts paid reviewers. Thus a
-// question, a comparison or a request for different work is not a batch.
+// link of the PR list or the short name of the repository, not the links of
+// the PRs. The same rule as for a batch applies: only an explicit review
+// request starts paid reviewers. Thus a question, a comparison or a request
+// for different work is not a batch.
 export function listRequest(text: string) {
   const value = text.trim();
+  if (pullLinks(value).length) return;
   const found = [...value.matchAll(listLink)];
-  if (!found.length || pullLinks(value).length) return;
+  const short = found.length ? undefined : shortList(value);
+  if (!found.length && !short) return;
   const words = requestWords(value);
-  if (!/^[\s()<>\[\],;.!?-]*$/.test(words)) {
+  // The short form always needs a review request in words.
+  if (short || !/^[\s()<>\[\],;.!?-]*$/.test(words)) {
+    // An explicit command: the request starts with "review", or "review"
+    // follows "and", "then" or a comma.
+    const command =
+      /^(?:re-?)?review\b/i.test(words) ||
+      /(?:\b(?:and|then)|,)\s+(?:re-?)?review\b/i.test(words);
     if (
       /^(?:why|what|which|how|when|who|whose|is|are|was|were|does|do|did|should|has|have)\b/i.test(
         words,
       ) ||
-      /\b(?:not|don't|never|without)\b[^.]*\breview/i.test(words) ||
+      // With an explicit command, a negation selects PRs: "review each PR
+      // that is not a release PR". It does not cancel the command.
+      (!command &&
+        /\b(?:not|don't|never|without)\b[^.]*\breview/i.test(words)) ||
       /\b(?:against|compared (?:to|with)|versus|vs\.?|in the context of|for (?:context|reference))\b/i.test(
         words,
       )
     )
       return;
     if (
-      !/^(?:re-?)?review\b/i.test(words) &&
-      !/(?:\b(?:and|then)|,)\s+(?:re-?)?review\b/i.test(words) &&
+      !command &&
       !/^(?:queue|start|run|add|create|make|open)\b.*\breviews?\b/i.test(words)
     )
       return;
   }
+  if (short) return short;
   const repos = new Map(found.map((m) => [m[1]!.toLowerCase(), m[1]!]));
   if (repos.size > 1)
     throw new HttpError(400, "Name one PR list in a request. Nothing queued.");
@@ -214,6 +245,31 @@ export function listRequest(text: string) {
       "A filtered PR list is not supported. Use the link that ends in /pulls or supply the PR links. Nothing queued.",
     );
   return [...repos.values()][0]!;
+}
+
+// A request that is one PR and nothing more: its link, or the short reference
+// OWNER/REPO#N that GitHub and the Inbox show. The result is the link.
+export function singlePull(text: string) {
+  const m =
+    /^(?:(?:(?:can|could|would) you )?(?:please )?review\s+)?(?:(https:\/\/github\.com\/[\w-]+\/[\w.-]+\/pull\/[1-9]\d*)(?:\/(?:changes|files))?\/?|([\w-]+\/[\w.-]*[\w-])\s?#([1-9]\d*))\s*[?!.]?$/i.exec(
+      text.trim(),
+    );
+  if (!m) return;
+  return m[1] ?? "https://github.com/" + m[2] + "/pull/" + m[3];
+}
+
+// The PR list of a request, for a preview. Words such as "src/utils" look the
+// same as the short name of a repository. Thus the host uses a short name only
+// when GitHub has that repository. If not, the request is an ordinary task.
+export async function listedRequest(text: string) {
+  const repo = listRequest(text);
+  if (!repo || [...text.matchAll(listLink)].length) return repo;
+  return (await openPullList(process.env.WORKGRAPHD_STATE_DIR!, repo, 1).then(
+    () => true,
+    () => false,
+  ))
+    ? repo
+    : undefined;
 }
 
 // Strip the other targets and their list entries. The user may still have

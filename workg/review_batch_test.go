@@ -173,6 +173,38 @@ func TestBatchForAPullListAcceptsOnlyThatRepository(t *testing.T) {
 	if !listURL.MatchString(list) || !listURL.MatchString(list+"/") || listURL.MatchString(list+"?q=is%3Aopen") || listURL.MatchString(githubPR) {
 		t.Fatal("PR list link")
 	}
+	// The short form: the request names the repository with no link.
+	for _, short := range []string{
+		"review every open PR that is not a release PR in example/platform separately",
+		"Review all Example/Platform PRs.",
+		"review the open PRs of <example/platform>",
+		"review example/platform's open pull requests",
+	} {
+		for _, urls := range [][]string{{githubPR}, {githubPR, githubPR + "1"}} {
+			if err := validateBatch(batch(short, urls...), short, false); err != nil {
+				t.Fatalf("%q: %v", short, err)
+			}
+		}
+	}
+	short := "review every open PR in example/platform"
+	for name, p := range map[string]taskPlans{
+		"other repository":      batch(short, "https://github.com/example/api/pull/3"),
+		"repository as prefix":  batch(short, "https://github.com/example/platform-api/pull/3"),
+		"second repository":     batch(short, githubPR, "https://github.com/example/api/pull/3"),
+		"changed request":       batch("review all PRs in example/platform", githubPR),
+		"no items":              batch(short),
+		"name as a part":        batch("review every open PR in example/platformer", githubPR),
+		"name inside a path":    batch("review every open PR in src/example/platform", githubPR),
+		"name with other owner": batch("review every open PR in my-example/platform", githubPR),
+	} {
+		text := val(p.Choices[0].Action, "description")
+		if name == "changed request" {
+			text = short
+		}
+		if err := validateBatch(p, text, false); err == nil {
+			t.Fatalf("accepted %s", name)
+		}
+	}
 }
 
 func TestReviewOfAPullListNeedsACurrentHost(t *testing.T) {

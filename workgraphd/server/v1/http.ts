@@ -7,7 +7,8 @@ import { planTasks, TASKS, type PlanRequest } from "./taskPlan.ts";
 import {
   batchLinks,
   batchChoice,
-  listRequest,
+  listedRequest,
+  singlePull,
   planBatch,
 } from "./reviewBatch.ts";
 import { resolveSlackReviews, slackReviewRequest } from "./slackReview.ts";
@@ -282,7 +283,7 @@ export function api(app: Express, v: View, c: Commands) {
       (!slack &&
         automatic &&
         (batchLinks(request.description).length ||
-          listRequest(request.description)))
+          (await listedRequest(request.description))))
     ) {
       // Slack supplies just the canonical links. No message text goes to Pi.
       const { action, skipped, omitted } = await planBatch(
@@ -295,12 +296,7 @@ export function api(app: Express, v: View, c: Commands) {
         choices: [batchChoice(action, skipped, omitted)],
       });
     }
-    const url = slack
-      ? links[0]
-      : automatic &&
-        /^(?:(?:(?:can|could|would) you )?(?:please )?review\s+)?(https:\/\/github\.com\/[\w-]+\/[\w.-]+\/pull\/[1-9]\d*)(?:\/(?:changes|files))?\/?\s*[?!.]?$/i.exec(
-          request.description.trim(),
-        )?.[1];
+    const url = slack ? links[0] : automatic && singlePull(request.description);
     if (url) {
       const matches = await v.targets({ url });
       if (matches.length !== 1)

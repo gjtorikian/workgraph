@@ -85,12 +85,13 @@ func TestSingleReviewFilesTabKeepsExactPR(t *testing.T) {
 	plan := slackPlan()
 	plan.Via = ""
 	planHost(t, plan)
-	for _, request := range []string{githubPR, "review " + githubPR, "can you review " + githubPR + "/changes ?", "Please review " + githubPR + "/files?"} {
+	// The short reference OWNER/REPO#N names the same PR as the link.
+	for _, request := range []string{githubPR, "review " + githubPR, "can you review " + githubPR + "/changes ?", "Please review " + githubPR + "/files?", "example/platform#17", "Review example/platform#17", "review Example/Platform #17.", "can you review example/platform#17?"} {
 		if _, err := resolveTask(obj{"hostId": "local", "description": request}); err != nil {
 			t.Errorf("%q: %v", request, err)
 		}
 	}
-	for _, request := range []string{"review " + githubPR + "9/changes?", "fix " + githubPR, "review " + githubPR + "/files and push", "review " + githubPR + " and " + githubPR + "1"} {
+	for _, request := range []string{"review " + githubPR + "9/changes?", "fix " + githubPR, "review " + githubPR + "/files and push", "review " + githubPR + " and " + githubPR + "1", "review example/platform#179", "review example/api#17", "review example/platform#17 and push", "fix example/platform#17", "review #17"} {
 		if _, err := resolveTask(obj{"hostId": "local", "description": request}); err == nil {
 			t.Errorf("unexpected review for %q", request)
 		}
