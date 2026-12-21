@@ -251,6 +251,38 @@ it("reads the short name of a repository as its PR list", () => {
     instructionsFor("review all open PRs in example/demo for safety", url(4)),
   ).toContain("one private review for each selected open PR in example/demo");
 });
+it("recognizes a single checkout only in a request to review a set of PRs", () => {
+  const request = "review all open PRs in ~/workos/cli as separate cards";
+  expect(listRequest(request)).toBe("~/workos/cli");
+  expect(plainList(request)).toBe(true);
+  expect(plainList(request + " except 4")).toBe(false);
+  expect(listRequest("Review every PR in /src/other.name.")).toBe(
+    "/src/other.name",
+  );
+  expect(listRequest('review the open PRs in "~/my projects/tool"')).toBe(
+    "~/my projects/tool",
+  );
+  expect(listRequest("review all '~/my projects/tool' PRs")).toBe(
+    "~/my projects/tool",
+  );
+  expect(instructionsFor(request, url(4))).toContain(
+    "one private review for each selected open PR in example/demo. Review this PR only.",
+  );
+  for (const text of [
+    "review a PR in ~/workos/cli",
+    "how many PRs in ~/workos/cli need a review?",
+    "do not review the open PRs in ~/workos/cli",
+    "review all PRs in ~/workos/cli against example/api",
+    "review all PRs in ~/one and ~/two",
+    "review all PRs in ~/one and in example/api",
+    "review all PRs in ~/one and example/api",
+    "review all PRs in example/api and ~/one",
+    "review all PRs in ~/one and " + url(4),
+    "review changes in ~/workos/cli",
+    "list the open PRs in ~/workos/cli",
+  ])
+    expect(listRequest(text), text).toBeUndefined();
+});
 it("tells each reviewer of a PR list that the host made the reviews", () => {
   const text = instructionsFor(
     "add a task for each PR in https://github.com/example/demo/pulls and review each for correctness",

@@ -7,9 +7,11 @@ import {
 } from "../github.ts";
 import { HttpError } from "../httpError.ts";
 import { clean } from "./journal.ts";
+import { repository } from "./projects.ts";
 import { pullLinks } from "./slackReview.ts";
 import { askPi, reviewPlan } from "./taskPlan.ts";
 import type { View } from "./view.ts";
+import { checkout } from "./workspaces.ts";
 
 export const maxReviews = 20;
 // The longest PR list that the host reads for a selection.
@@ -111,19 +113,33 @@ export function batchLinks(text: string) {
 const listLink =
   /(?:^|[\s(<\[])https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/pulls(?![\w-])([/?][^\s<>)\]]*)?/gi;
 
-// The short form of a PR list: the name of the repository as OWNER/REPO, with
-// no link. The name follows a word of place ("every open PR in example/demo")
+// A PR list without a link can name OWNER/REPO or a checkout on the host.
+// The name follows a word of place ("every open PR in example/demo")
 // or it is before the PR words ("all example/demo PRs"). The request must name
 // a set of PRs: "the PR in example/demo" is one PR and not a list. Two
 // different names make no list, because the host cannot know which one it is.
-const shortName =
-  /\b(?:in|of|for|from|on|at)\s+<?([\w-]+\/[\w.-]*[\w-])(?=$|[\s>)\],.!?;:])|(?:^|[\s(<\[,])([\w-]+\/[\w.-]*[\w-])(?:'s)?\s+(?:open\s+)?(?:prs?|pull requests?)\b/gi;
+const checkoutName =
+  /"~?\/[^"\r\n]+"|'~?\/[^'\r\n]+'|~?\/[^\s"'<>()[\],!?;:]+(?<!\.)/;
+const listName = String.raw`(?:${checkoutName.source}|[\w-]+/[\w.-]*[\w-])`;
+const shortName = new RegExp(
+  String.raw`\b(?:in|of|for|from|on|at)\s+<?(${listName})(?=$|[\s>)\],.!?;:])` +
+    String.raw`|(?:^|[\s(<\[,])(${listName})(?:'s)?\s+(?:open\s+)?(?:prs?|pull requests?)\b`,
+  "gi",
+);
+const listToken = new RegExp(
+  String.raw`(?:^|[\s(<\[,])(${listName})(?=$|['\s>)\],.!?;:])`,
+  "g",
+);
+const hostPath = /^~?\//;
 const pullSet =
   /\b(?:prs|pull requests)\b|\b(?:all|each|every|open)\b[^.]*?\b(?:pr|pull request)\b/i;
 function shortList(value: string) {
   const words = value.replace(/https?:\/\/\S+/gi, " ");
   if (!pullSet.test(words)) return;
   const names = [...words.matchAll(shortName)].map((m) => m[1] ?? m[2]!);
+  // A second target need not repeat "in", as in "in ~/one and ~/two".
+  const tokens = [...words.matchAll(listToken)];
+  if (tokens.length > 1 && tokens.some((m) => /^["']?~?\//.test(m[1]!))) return;
   if (new Set(names.map((n) => n.toLowerCase())).size !== 1) return;
   return names[0]!;
 }
@@ -143,7 +159,10 @@ function requestWords(value: string) {
 // in LINK". Each open PR is then in the batch, and no model reads the request.
 export function plainList(text: string) {
   return /^(?:(?:re-?)?review)?(?:\s*\b(?:all|each|every|of|the|open))*\s*(?:prs?|pull requests?)?\s*(?:in|at|of|from|on)?[\s()<>\[\],;.!?-]*$/i.test(
-    requestWords(text.trim()),
+    requestWords(text.trim()).replace(
+      /\s+as separate (?:cards|tasks)[.!?]*$/i,
+      "",
+    ),
   );
 }
 
@@ -198,8 +217,8 @@ export async function selectPulls(description: string, rows: ListedPull[]) {
 }
 
 // A request to review each open PR of one repository. The operator gives the
-// link of the PR list or the short name of the repository, not the links of
-// the PRs. The same rule as for a batch applies: only an explicit review
+// link of the PR list, a short name or a checkout path. Keep parsing free of
+// Git lookups until we have an explicit review request. Only a review
 // request starts paid reviewers. Thus a question, a comparison or a request
 // for different work is not a batch.
 export function listRequest(text: string) {
@@ -235,7 +254,7 @@ export function listRequest(text: string) {
     )
       return;
   }
-  if (short) return short;
+  if (short) return short.replace(/^["']|["']$/g, "");
   const repos = new Map(found.map((m) => [m[1]!.toLowerCase(), m[1]!]));
   if (repos.size > 1)
     throw new HttpError(400, "Name one PR list in a request. Nothing queued.");
@@ -263,7 +282,8 @@ export function singlePull(text: string) {
 // when GitHub has that repository. If not, the request is an ordinary task.
 export async function listedRequest(text: string) {
   const repo = listRequest(text);
-  if (!repo || [...text.matchAll(listLink)].length) return repo;
+  if (!repo || hostPath.test(repo) || [...text.matchAll(listLink)].length)
+    return repo;
   return (await openPullList(process.env.WORKGRAPHD_STATE_DIR!, repo, 1).then(
     () => true,
     () => false,
@@ -277,11 +297,10 @@ export async function listedRequest(text: string) {
 export function instructionsFor(description: string, target: string) {
   // The request for a PR list names no PR. Tell the reviewer that the host
   // made one review for each PR, so that it does not try to make tasks.
-  const repo = listRequest(description);
-  if (repo)
+  if (listRequest(description))
     return (
       "The host started one private review for each selected open PR in " +
-      repo +
+      parsePullRequestUrl(target)!.repository +
       ". Review this PR only. The request of the operator: " +
       description.trim()
     );
@@ -435,6 +454,20 @@ async function listSelection(
   return { urls, omitted };
 }
 
+// Resolve the origin at preview and again at submission. The path identifies
+// the PR list only. reviewPlan still controls access to the checkout.
+function listRepository(description: string) {
+  const source = listRequest(description);
+  if (!source || !hostPath.test(source)) return source;
+  const repo = repository(checkout(source));
+  if (!repo)
+    throw new HttpError(
+      400,
+      "Choose a checkout with a GitHub origin or supply a GitHub PR list URL.",
+    );
+  return repo;
+}
+
 // `skipped` counts the PRs of a list that already have a review of their
 // current commit. Explicit PR links always get a new review.
 export async function planBatch(
@@ -442,7 +475,7 @@ export async function planBatch(
   description: string,
   chosen?: string[],
 ) {
-  const repo = listRequest(description);
+  const repo = listRepository(description);
   const { urls, omitted } = repo
     ? await listSelection(repo, description, chosen)
     : { urls: batchLinks(description), omitted: [] };

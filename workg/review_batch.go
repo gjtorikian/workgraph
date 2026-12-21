@@ -1,10 +1,15 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Validate the action before presenting it. In particular, a Slack lookup
@@ -22,6 +27,9 @@ func validateBatch(plans taskPlans, description string, slack bool) error {
 		list = listRepository(description)
 		if list == "" {
 			list = namedRepository(description, items)
+		}
+		if list == "" {
+			list = checkoutRepository(description)
 		}
 	}
 	least := 2
@@ -122,6 +130,40 @@ func namedRepository(description string, items []any) string {
 		return ""
 	}
 	return repo
+}
+
+var reviewCheckout = regexp.MustCompile(`(?:^|[\s(<\[,])("~?/[^"\r\n]+"|'~?/[^'\r\n]+'|~?/[^\s"'<>()[\],!?;:]+)`)
+var reviewSet = regexp.MustCompile(`(?i)\b(?:prs|pull requests)\b|\b(?:all|each|every|open)\b[^.]*?\b(?:pr|pull request)\b`)
+
+// The host decides which requests start reviews. Independently check the
+// origin of the operator's checkout before accepting any PRs for that path.
+func checkoutRepository(description string) string {
+	if pullLink.MatchString(description) || pullList.MatchString(description) || !reviewSet.MatchString(description) {
+		return ""
+	}
+	paths := reviewCheckout.FindAllStringSubmatch(description, 2)
+	if len(paths) != 1 {
+		return ""
+	}
+	root := strings.Trim(strings.TrimSuffix(paths[0][1], "."), "'\"")
+	if rest, ok := strings.CutPrefix(root, "~/"); ok {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		root = filepath.Join(home, rest)
+	}
+	timeout, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	origin, err := exec.CommandContext(timeout, "git", "-C", root, "config", "--local", "--get", "remote.origin.url").Output()
+	if err != nil {
+		return ""
+	}
+	match := remote.FindStringSubmatch(strings.ToLower(strings.TrimSpace(string(origin))))
+	if match == nil {
+		return ""
+	}
+	return match[1]
 }
 
 func batchText(c taskChoice) string {

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -204,6 +206,49 @@ func TestBatchForAPullListAcceptsOnlyThatRepository(t *testing.T) {
 		if err := validateBatch(p, text, false); err == nil {
 			t.Fatalf("accepted %s", name)
 		}
+	}
+}
+
+func TestReviewBatchForCheckoutChecksOrigin(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	repo := filepath.Join(home, "workos", "cli")
+	if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
+		t.Fatalf("init: %v %s", err, out)
+	}
+	git := func(origin string) {
+		t.Helper()
+		if out, err := exec.Command("git", "-C", repo, "config", "remote.origin.url", origin).CombinedOutput(); err != nil {
+			t.Fatalf("origin: %v %s", err, out)
+		}
+	}
+	p := sampleBatch()
+	a := p.Choices[0].Action
+	const request = "review all open PRs in ~/workos/cli as separate cards"
+	a["description"] = request
+	if validateBatch(p, request, false) == nil {
+		t.Fatal("accepted a checkout with no origin")
+	}
+	git("git@github.com:example/platform.git")
+	for _, text := range []string{request, "review every PR in " + repo + ".", "review the PRs in \"~/workos/cli\""} {
+		a["description"] = text
+		if err := validateBatch(p, text, false); err != nil {
+			t.Fatalf("%q: %v", text, err)
+		}
+	}
+	a["description"] = request
+	items := a["items"].([]any)
+	items[1].(obj)["url"] = "https://github.com/example/other/pull/2"
+	if validateBatch(p, request, false) == nil {
+		t.Fatal("accepted a second repository")
+	}
+	a["items"] = items[:1]
+	if err := validateBatch(p, request, false); err != nil {
+		t.Fatal(err)
+	}
+	git("https://github.com/workos/cli.git")
+	if validateBatch(p, request, false) == nil {
+		t.Fatal("accepted a batch for the previous origin")
 	}
 }
 

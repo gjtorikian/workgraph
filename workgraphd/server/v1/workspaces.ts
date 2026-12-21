@@ -68,7 +68,7 @@ export function workspaceConfig() {
 
 // A subdirectory can inherit its parent's origin. Only the actual checkout
 // root is eligible. This reads local Git metadata and never contacts GitHub.
-function checkout(input: string) {
+export function checkout(input: string) {
   const root = directory(input);
   try {
     const top = execFileSync(

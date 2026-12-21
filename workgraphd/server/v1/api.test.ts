@@ -4355,7 +4355,10 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
       (await get("/work")).issues.filter((i: any) => i.task);
     // GitHub gives the newest PR first. The batch has the order of the numbers.
     open("19 17 18");
-    await up(true, { WORKGRAPHD_REVIEW_CONCURRENCY: "2" });
+    const checkout = file("workos/cli");
+    const git = committed(checkout);
+    const local = "review all open PRs in ~/workos/cli as separate cards";
+    await up(true, { HOME: tmp.root, WORKGRAPHD_REVIEW_CONCURRENCY: "2" });
 
     // A request with no selection takes each open PR. No model reads it.
     const plain = await preview({
@@ -4376,6 +4379,24 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
       ...plain.choices[0].action,
       description: named,
     });
+    // The clone's name differs from its GitHub origin. The path identifies
+    // the list, without granting the reviewers access to local files.
+    expect((await preview({ description: local })).message).toContain(
+      "GitHub origin",
+    );
+    git("remote", "add", "origin", "git@github.com:example/platform.git");
+    fs.mkdirSync(path.join(checkout, "src"));
+    expect(
+      (await preview({ description: "review each PR in ~/workos/cli/src" }))
+        .message,
+    ).toContain("root of a Git checkout");
+    for (const description of [local, "review each PR in " + checkout]) {
+      const fromPath = await preview({ description });
+      expect(fromPath.choices[0].action).toEqual({
+        ...plain.choices[0].action,
+        description,
+      });
+    }
     expect(fs.existsSync(file("selection-input"))).toBe(false);
     // Words that look the same, but are no repository on GitHub, make no batch.
     expect(
@@ -4457,7 +4478,21 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
     expect(later.choices[0].location).toContain(
       "1 already reviewed at this commit",
     );
-    const second = await submit(later.choices[0].action);
+    const byPath = await preview({ description: local });
+    expect(byPath.choices[0].action).toEqual({
+      ...later.choices[0].action,
+      description: local,
+    });
+    git("remote", "set-url", "origin", "https://github.com/example/other.git");
+    expect((await submit(byPath.choices[0].action)).status).toBe(409);
+    expect(await cards()).toHaveLength(2);
+    git(
+      "remote",
+      "set-url",
+      "origin",
+      "https://github.com/example/platform.git",
+    );
+    const second = await submit(byPath.choices[0].action);
     expect(second.status, JSON.stringify(second.body)).toBe(200);
     for (const r of second.body.results) await waitFor(r.issueId, "delivered");
     expect(await cards()).toHaveLength(5);

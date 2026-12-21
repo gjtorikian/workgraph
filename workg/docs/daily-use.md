@@ -85,7 +85,7 @@ workg run --read-only --shell --cwd . "Run the tests and explain the failures"
 - **`--read-only`** keeps the workspace unchanged. Pi gets file inspection tools only. It reads the checkout as it is, with the files that are not committed. **Multiple workspaces** always work this way. To change code in several repositories, submit a task for each.
 - **`--read-only --shell`** also gives Pi a shell. The preview shows **Read-only inspection · shell in a private copy**. The host copies the committed revision of one Git checkout. Pi runs commands, tests and `gh` in that copy. Your checkout does not change. Files that are not committed are not in the copy. The copy stays for follow-ups until you archive the card. With no workspace, the task runs in a private directory.
 - **A PR URL** pasted into New task or passed to `workg review` starts a private review. In New task, the short reference `review example/demo#12` names the same PR. Workgraph fetches the diff and verifies the PR commit. A subscribed project or a unique [named checkout](#name-a-checkout-without-subscribing) gives Pi read-only tools. Other reviews use the patch alone. GitHub checks and approvals refresh separately, so **GitHub status pending** can appear after the review is ready.
-- **A PR list URL** such as `review https://github.com/example/demo/pulls`, or a request such as `review every open PR in example/demo`, starts one private review for each open PR of that repository. Each review has its own card. See [Review each open PR of a repository](#review-each-open-pr-of-a-repository).
+- **A PR list** such as `review https://github.com/example/demo/pulls`, `review every open PR in example/demo` or `review all open PRs in ~/src/demo as separate cards` starts one private review for each open PR that needs one. Each review has its own card. See [Review each open PR of a repository](#review-each-open-pr-of-a-repository).
 - **A Slack message link** can identify one or several GitHub PRs. Use the link alone or type `review` before it. See [Status and Slack](#status-and-slack).
 
 Writable standalone runs have the work host's permissions, including shell access. A working directory does not sandbox the agent. A read-only task with a shell has the same permissions. Its private copy protects your checkout from the effects of commands. The copy is not a sandbox. `workg run` starts a task in a single inferred workspace at once and prints the workspace. Use `--preview` to see the workspace first. Multiple matches always require selection.
@@ -433,14 +433,17 @@ Pi’s Slack MCP reads the linked message under your Slack account. The host res
 
 ### Review each open PR of a repository
 
-Give the link of the PR list, which ends in `/pulls`, or the short name of the repository, such as `example/demo`. Type the request in **New task**, or use the command.
+Give the link of the PR list, the short name of the repository or the path to a checkout on the work host. Type the request in **New task** or use the command.
 
 ```sh
 workg review https://github.com/example/demo/pulls --preview
+workg run --preview "review all open PRs in ~/src/demo as separate cards"
 workg run "add a task for each PR in https://github.com/example/demo/pulls and review each for correctness"
 ```
 
 The host reads the open PRs and shows one line for each PR. Each PR gets its own card, in the order of the PR numbers. The words of your request go to each reviewer as review criteria.
+
+For a checkout, use `~/` or an absolute path to the repository root. Quote a path with spaces. Workgraph reads the GitHub `origin` at preview and checks it again when you start. The folder can have any name. Reviewers can read local files only through a subscription or a unique [named checkout](#name-a-checkout-without-subscribing).
 
 With the short name, the request must start a review and must name a set of PRs.
 
