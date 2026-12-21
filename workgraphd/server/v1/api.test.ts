@@ -2245,11 +2245,32 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
       );
       const id = start.body.results[0].issueId;
       expect(id).not.toBe(source);
+      // The question card goes to the archive: the edit continues its work.
       const after = await get(route + source);
-      expect(after.issue.actions).not.toContain("pull-edits");
+      expect(after.issue.status).toBe("closed");
+      expect(after.issue.actions).toEqual(["follow-up", "reopen"]);
       expect(after.issue.editDraft).toBeUndefined();
       expect((await submit(edits)).status).toBe(409);
+      expect(
+        (await get("/work")).issues
+          .filter((i: any) => i.task)
+          .map((i: any) => i.target.issueId),
+      ).toEqual([id]);
+      // The edit card is the one card of this work. It has the title of the
+      // question, the name of the change, and the full story.
       const edit = await get(route + id);
+      expect(edit.issue.title).toBe(first.issue.title);
+      expect(edit.issue.change).toBe("Use the reviewed text in notes.txt");
+      expect(edit.turns.map((turn: any) => turn.input)).toEqual([
+        "is this a real problem? " + url,
+        "can you fix and push to that branch?",
+        "fix it, no push",
+        "can you fix and push to that branch?",
+        "Edit " + url + " · " + edits.instructions,
+      ]);
+      expect(edit.turns[0].output).toBe(
+        "It fails because notes.txt has a draft.",
+      );
       expect(edit.issue.task).toMatchObject({
         mode: "workflow",
         paths: [dir],
@@ -2273,7 +2294,12 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
         ),
       );
       expect(saved.checkCommand).toBe("true");
-      expect(saved.edits).toMatchObject({ from: source, url, headSha: head });
+      expect(saved.edits).toMatchObject({
+        from: source,
+        title: first.issue.title,
+        url,
+        headSha: head,
+      });
       expect(saved.edits.findings).toContain("It fails because notes.txt");
       const cwd = path.join(state, "tasks", id, "checkout");
       fs.rmSync(cwd, { recursive: true, force: true });

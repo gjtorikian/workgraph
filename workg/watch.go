@@ -1520,6 +1520,11 @@ func (m model) list(w, h int, compact bool) []string {
 			id = flat(i.Target.IssueID)
 		}
 		state := flat(humanState(i))
+		// An edit that a question started has the title of the question.
+		// The name of the change goes in the line below it.
+		if i.Change != "" {
+			state += " · " + flat(i.Change)
+		}
 		info := state + " · " + id
 		if i.PR != nil && id != i.Target.IssueID {
 			info = id + " · " + state

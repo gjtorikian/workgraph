@@ -230,7 +230,9 @@ A read-only task cannot change code. Ask for the fix in a follow-up on a card wh
 2. Read the first key hint. It tells whether the host pushes: **Edit and push to example/demo#12 after checks**, or **Edit example/demo#12 · no push**.
 3. Change the text if necessary and press **Enter**.
 
-The host then makes a second card. Its work starts at the head of the PR in a private clone, and your checkout does not change. With a push request, the host pushes to the branch of the PR after the check and the independent review pass. With no push request, use `workg push REF` on the second card.
+The card then continues as the edit. It keeps the title of your question, and the line below shows the name of the change and the state. Its detail has the full story: your question, the answer, the instructions and the progress of the edit. The work starts at the head of the PR in a private clone, and your checkout does not change. With a push request, the host pushes to the branch of the PR after the check and the independent review pass. With no push request, use `workg push REF` on the card.
+
+Inside the host, the edit is a second task with a new ID, because a read-only task and an edit have different files and permissions. The question goes to the archive with its history, and a follow-up opens it again.
 
 ```sh
 workg fix tasks/t-123 --preview
@@ -238,7 +240,7 @@ workg fix tasks/t-123
 ```
 
 - The push request comes from your follow-up. To change it, send a new follow-up, for example `fix it, but do not push`.
-- The checkout can be a subscribed project. The edit then uses the saved check of that project. A check with a setup step stays a question on the second card.
+- The checkout can be a subscribed project. The edit then uses the saved check of that project. A check with a setup step stays a question on the card.
 - The host cannot push to a fork.
 - A private review has its own action for this: **Ask or request edits**.
 

@@ -126,6 +126,18 @@ func TestStartEditsSendsTheInstructionsOfTheField(t *testing.T) {
 	if press(m, "tab"); m.editing != "pull-edits" || m.draft != brief {
 		t.Fatal(m.section, m.editing)
 	}
+	// The edit card has the title of the question. Its row names the change.
+	started := client.Issue{
+		Target: client.Target{ProjectID: "tasks", IssueID: "t-9", Version: "v1"},
+		Title:  card.Title, Status: "in_progress", State: "working", Change: "Use the reviewed text",
+		Task:    &client.Task{State: "working", Mode: "workflow"},
+		Actions: []string{"halt"},
+	}
+	m = &model{section: "inbox", s: client.Snapshot{HostID: "local", Issues: []client.Issue{started}}, w: 100, h: 24}
+	m.selectFirst()
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "why does this fail example/demo#7") || !strings.Contains(view, " · Use the reviewed text · ") {
+		t.Fatal(view)
+	}
 	// A card that lost its instructions opens no field.
 	gone := card
 	gone.Edits = nil

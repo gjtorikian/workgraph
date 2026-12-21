@@ -624,6 +624,7 @@ components:
           type: [string, 'null']
           enum: [draft, ready, planning, plan_review, implementing, reviewing, revising, verifying, accepted, escalated, null]
         pushStatus: { type: string }
+        change: { type: string, description: The name of the change of an edit that a read-only host task started. The edit has the title of that task, so that the operator sees one card for one piece of work. }
         commentDraft:
           type: object
           description: A PR comment that the worker of a host task wrote at the request of the operator. It is an offer. Nothing is posted until a comment command carries the text.

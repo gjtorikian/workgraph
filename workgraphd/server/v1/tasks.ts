@@ -105,6 +105,9 @@ type EditSource = {
   // operator approved them. Such an edit can use the checkout of a
   // subscribed project as its source, because the work is in a private clone.
   from?: string;
+  // The title of that task. The edit keeps it, so that the operator sees one
+  // card for one piece of work.
+  title?: string;
   url: string;
   headSha: string;
   changedPaths?: string[];
@@ -169,6 +172,24 @@ function commentTarget(t: Task) {
   if (t.edits) return t.edits.url;
   const links = pullLinks(t.plan.description);
   return links.length === 1 ? links[0] : undefined;
+}
+// The name of the change of an edit from a task: the first line of its
+// instructions.
+function changeName(t: Task) {
+  if (!t.edits?.from) return;
+  const text = t.plan.description;
+  return clean(
+    (
+      text
+        .slice(text.indexOf(" · ") + 3)
+        .split("\n")
+        .find((line) => line.trim()) ?? "Edit"
+    )
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/^./, (c) => c.toUpperCase()),
+    100,
+  );
 }
 // A read-only task can offer edits for its PR when it has one checkout of the
 // repository of that PR. A review has its own edit action.
@@ -501,6 +522,42 @@ export class Tasks {
     }
     return result;
   }
+  // An edit from a task keeps the title of that task: for the operator it
+  // is the same piece of work. An edit of an older host has no saved title.
+  private title(t: Task) {
+    if (t.edits?.from) {
+      if (t.edits.title) return t.edits.title;
+      try {
+        return taskTitle(this.get(t.edits.from));
+      } catch {
+        // The first task was deleted. Use the title of the edit.
+      }
+    }
+    return taskTitle(t);
+  }
+  // The requests and results of the task that started this edit. They come
+  // first in the detail of the edit, so that one card has the full story.
+  private story(t: Task): Turn[] {
+    if (!t.edits?.from) return [];
+    try {
+      return this.get(t.edits.from).turns;
+    } catch {
+      // The first task was deleted. The edit has a copy of its findings.
+    }
+    try {
+      const saved: { input?: string; output?: string }[] = JSON.parse(
+        t.edits.findings ?? "[]",
+      );
+      return saved.map((x) => ({
+        at: t.turns[0]!.at,
+        input: x.input ?? "",
+        output: x.output,
+        run: t.edits!.from!,
+      }));
+    } catch {
+      return [];
+    }
+  }
   private card(t: Task, queue?: ReturnType<Tasks["queue"]>) {
     const push = this.editReceipt(t);
     const pushFailed = push?.state === "rejected" || push?.state === "unknown";
@@ -604,7 +661,8 @@ export class Tasks {
                 : push.summary,
           }
         : {}),
-      title: taskTitle(t),
+      title: this.title(t),
+      ...(changeName(t) ? { change: changeName(t) } : {}),
       status: done
         ? "closed"
         : active
@@ -887,22 +945,16 @@ export class Tasks {
       // An edit from a task has instructions: their first line is the name.
       ...(t.edits && !t.edits.issueId
         ? {
-            title: clean(
-              (t.edits.from
-                ? (t.plan.description
-                    .slice(t.plan.description.indexOf(" · ") + 3)
-                    .split("\n")
-                    .find((line) => line.trim()) ?? "Edit")
-                : t.plan.description.replace(
-                    t.edits.url,
-                    "#" + t.edits.url.split("/").at(-1),
-                  )
-              )
-                .replace(/\s+/g, " ")
-                .trim()
-                .replace(/^./, (c) => c.toUpperCase()),
-              t.edits.from ? 100 : 180,
-            ),
+            title:
+              changeName(t) ??
+              clean(
+                t.plan.description
+                  .replace(t.edits.url, "#" + t.edits.url.split("/").at(-1))
+                  .replace(/\s+/g, " ")
+                  .trim()
+                  .replace(/^./, (c) => c.toUpperCase()),
+                180,
+              ),
           }
         : {}),
     };
@@ -1014,6 +1066,7 @@ export class Tasks {
     const turns = t.turns.length > 2 ? [t.turns[0]!, t.turns.at(-1)!] : t.turns;
     const source: EditSource = {
       from: t.id,
+      title: taskTitle(t),
       url: pr.url,
       headSha: pr.headSha,
       changedPaths: pr.changedPaths,
@@ -1043,8 +1096,13 @@ export class Tasks {
       edit.checkCommand = check.command;
       this.save(edit);
     }
+    // The edit continues this piece of work. Move the first card to the
+    // archive, so that the operator has one card. Its history stays, and a
+    // follow-up opens it again.
     delete t.editDraft;
+    t.closed = true;
     this.save(t);
+    if (t.plan.shell) removeInspectCopy(t.id);
     r.summary =
       "Edits queued from the head of " +
       pr.url +
@@ -1089,7 +1147,7 @@ export class Tasks {
       review,
       executions: this.j.executions(TASKS, id),
       artifacts: [],
-      turns: t.turns.map((turn) => ({
+      turns: [...this.story(t), ...t.turns].map((turn) => ({
         ...turn,
         input: clean(turn.input, 20000),
       })),

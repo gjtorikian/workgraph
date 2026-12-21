@@ -128,6 +128,9 @@ type EditDraft struct {
 
 type Issue struct {
 	PushStatus string `json:"pushStatus,omitempty"`
+	// Change is the name of the change of an edit that a read-only task
+	// started. The title of such an edit is the title of that task.
+	Change string `json:"change,omitempty"`
 	// Comment is the PR comment that the worker drafted. Nothing is posted
 	// until the operator sends the text in a comment command.
 	Comment *CommentDraft `json:"commentDraft,omitempty"`
