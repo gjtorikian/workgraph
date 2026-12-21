@@ -525,6 +525,16 @@ func (m *model) action(kind string) tea.Cmd {
 		}
 		m.draft = safe(i.Comment.Body)
 	}
+	if kind == "pull-edits" {
+		// The same for the edit instructions of the worker. Enter starts the
+		// work with the text of the field.
+		if i.Edits == nil {
+			m.editing = ""
+			m.notice = "No edit instructions · ask for a fix first"
+			return nil
+		}
+		m.draft = safe(i.Edits.Instructions)
+	}
 	if m.section != "issue" {
 		m.scroll = 0
 	}
@@ -644,6 +654,18 @@ func (m *model) submit() tea.Cmd {
 		}
 		a["url"] = i.Comment.URL
 		a["instructions"] = t
+	case "pull-edits":
+		// The work starts at the head of the PR of the draft. The push
+		// request is the one that the card shows.
+		if i.Edits == nil {
+			m.notice = "No edit instructions · ask for a fix first"
+			return nil
+		}
+		a["url"] = i.Edits.URL
+		a["instructions"] = t
+		if i.Edits.Push {
+			a["push"] = true
+		}
 	case "reject-plan":
 		a["planId"] = i.Attention.Plan
 		if approvesPlan(t) {
@@ -688,7 +710,7 @@ func (m *model) submit() tea.Cmd {
 // takesText is true when the action needs words from the operator.
 func takesText(kind string) bool {
 	switch kind {
-	case "answer", "follow-up", "reject-plan", "review-edits", "comment":
+	case "answer", "follow-up", "reject-plan", "review-edits", "comment", "pull-edits":
 		return true
 	}
 	return false
@@ -1141,7 +1163,7 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 				cmd = m.submit()
 			case "up", "down":
 				// In a comment the arrows move between the lines of the text.
-				if m.editing == "comment" {
+				if longText(m.editing) {
 					m.edit(v)
 					break
 				}
@@ -1787,6 +1809,9 @@ func (m model) layout(w, h int) screenLayout {
 		}
 		if m.editing == "comment" {
 			hints = "↵ post comment  ↑↓ line  Esc cancel"
+		}
+		if m.editing == "pull-edits" {
+			hints = "↵ start edits  ↑↓ line  Esc cancel"
 		}
 		if m.holdsDraft() {
 			hints = "↵ accept draft  ^U clear  Esc cancel"

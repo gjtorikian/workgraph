@@ -357,6 +357,7 @@ local function forHost(binary, profile, host, rehearsal)
       -- A comment has paragraphs, and the operator must see the full text
       -- before it goes to GitHub. The Inbox has the field for that.
       if enabled(v.actions,"comment") and not rehearsal then table.insert(runs,{id="comment",title="Post comment…",subtitle="Opens the Inbox with the draft"}) end
+      if enabled(v.actions,"pull-edits") and not rehearsal then table.insert(runs,{id="pull-edits",title="Start edits…",subtitle="Opens the Inbox with the instructions"}) end
       local can_answer=enabled(v.actions,"answer")
       if can_answer and not rehearsal then table.insert(runs,{id="answer",title="Answer decision",subtitle=v.attention.summary}) end
       for _, run in ipairs(report.runs or {}) do
@@ -374,7 +375,7 @@ local function forHost(binary, profile, host, rehearsal)
         end
         return result
       end
-      if chosen=="open" or chosen=="comment" then return open(v.ref) end
+      if chosen=="open" or chosen=="comment" or chosen=="pull-edits" then return open(v.ref) end
       if chosen=="related" and related then return open(related.ref) end
       if chosen=="approve-plan" and plan then
         return send(data,{kind="approve-plan",target=v.target,planId=v.attention.planId})

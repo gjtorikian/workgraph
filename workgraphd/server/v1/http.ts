@@ -178,6 +178,7 @@ export function api(app: Express, v: View, c: Commands) {
                 (name !== "review-batch" &&
                   name !== "review-edits" &&
                   name !== "comment" &&
+                  name !== "pull-edits" &&
                   name !== "run" &&
                   !name.startsWith("workspace-")),
             )

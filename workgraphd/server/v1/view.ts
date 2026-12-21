@@ -54,6 +54,7 @@ export const allCommands = [
   "review-edits",
   "review-again",
   "comment",
+  "pull-edits",
   "reconcile",
   "answer",
   "follow-up",

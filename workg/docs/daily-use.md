@@ -220,6 +220,26 @@ workg comment tasks/t-123 --body-file reply.md
 - If GitHub does not confirm the comment, the draft stays. Look at the PR before you post again.
 - In Rex, **Post comment** opens the Inbox with the draft.
 
+### Fix a PR from a question
+
+A read-only task cannot change code. Ask for the fix in a follow-up on a card whose request has one PR link and one checkout of that repository, for example `can you fix and push to that branch?`. The worker writes instructions for the change, and the card gets the action **Start edits**.
+
+1. Open the action list with **?** and select **Start edits**. The instructions open in the text field.
+2. Read the first key hint. It tells whether the host pushes: **Edit and push to example/demo#12 after checks**, or **Edit example/demo#12 · no push**.
+3. Change the text if necessary and press **Enter**.
+
+The host then makes a second card. Its work starts at the head of the PR in a private clone, and your checkout does not change. With a push request, the host pushes to the branch of the PR after the check and the independent review pass. With no push request, use `workg push REF` on the second card.
+
+```sh
+workg fix tasks/t-123 --preview
+workg fix tasks/t-123
+```
+
+- The push request comes from your follow-up. To change it, send a new follow-up, for example `fix it, but do not push`.
+- The checkout can be a subscribed project. The edit then uses the saved check of that project. A check with a setup step stays a question on the second card.
+- The host cannot push to a fork.
+- A private review has its own action for this: **Ask or request edits**.
+
 ### Make changes after a review
 
 Open a completed review, press **Tab** and type what you want. Check the hint as you type. Press **Enter** once.

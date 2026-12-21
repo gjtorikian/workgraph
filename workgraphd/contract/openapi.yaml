@@ -631,6 +631,14 @@ components:
           properties:
             url: { $ref: '#/components/schemas/PullUrl' }
             body: { type: string, minLength: 1 }
+        editDraft:
+          type: object
+          description: Edit instructions that the worker of a read-only host task wrote at the request of the operator. It is an offer. No work starts until a pull-edits command carries the text. push is true when the operator asked for a push.
+          required: [url, instructions, push]
+          properties:
+            url: { $ref: '#/components/schemas/PullUrl' }
+            instructions: { type: string, minLength: 1 }
+            push: { type: boolean }
         displayState: { type: string, enum: [paused, ready, working, reviewing, done, escalated] }
         actions:
           type: array
@@ -833,6 +841,7 @@ components:
             - { $ref: '#/components/schemas/Answer' }
             - { $ref: '#/components/schemas/FollowUp' }
             - { $ref: '#/components/schemas/Comment' }
+            - { $ref: '#/components/schemas/PullEdits' }
             - { $ref: '#/components/schemas/IssueControl' }
             - { $ref: '#/components/schemas/PlanDecision' }
             - { $ref: '#/components/schemas/Merge' }
@@ -1071,6 +1080,17 @@ components:
         target: { $ref: '#/components/schemas/Target' }
         url: { $ref: '#/components/schemas/PullUrl' }
         instructions: { $ref: '#/components/schemas/Text' }
+    PullEdits:
+      type: object
+      description: Start edits for the PR of a read-only host task. A worker of such a task cannot change code. When the operator asks for a fix, the worker writes instructions and the card has them as editDraft. The client shows the text and the operator can change it. The host starts a separate workflow at the head of the PR in a private clone, with the instructions of this command, and url must be the PR of the draft. With push, the host binds one verified update to that PR and pushes it after checks and independent review.
+      additionalProperties: false
+      required: [kind, target, url, instructions]
+      properties:
+        kind: { const: pull-edits }
+        target: { $ref: '#/components/schemas/Target' }
+        url: { $ref: '#/components/schemas/PullUrl' }
+        instructions: { $ref: '#/components/schemas/Text' }
+        push: { const: true }
     IssueControl:
       type: object
       additionalProperties: false

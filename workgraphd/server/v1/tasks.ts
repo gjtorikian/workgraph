@@ -101,6 +101,10 @@ type Turn = {
 // has no review and no findings. The host fetches its head when necessary.
 type EditSource = {
   issueId?: string;
+  // The read-only task whose worker wrote the instructions of this edit. The
+  // operator approved them. Such an edit can use the checkout of a
+  // subscribed project as its source, because the work is in a private clone.
+  from?: string;
   url: string;
   headSha: string;
   changedPaths?: string[];
@@ -124,6 +128,11 @@ type Task = {
   // with this ID. It is an offer only. The host posts a text only when the
   // operator sends it in a comment command.
   comment?: { url: string; body: string; run: string };
+  // The edit instructions that the worker wrote for the PR of this task, in
+  // the run with this ID. It is an offer only. `push` records that the
+  // operator asked for a push. No work starts until the operator sends the
+  // instructions in a pull-edits command.
+  editDraft?: { url: string; instructions: string; push: boolean; run: string };
   review?: {
     url: string;
     headSha: string;
@@ -144,6 +153,7 @@ type Task = {
 };
 type Control = {
   pushReviewedHead?: string;
+  push?: boolean;
   kind: string;
   target?: Target;
   instructions?: string;
@@ -159,6 +169,20 @@ function commentTarget(t: Task) {
   if (t.edits) return t.edits.url;
   const links = pullLinks(t.plan.description);
   return links.length === 1 ? links[0] : undefined;
+}
+// A read-only task can offer edits for its PR when it has one checkout of the
+// repository of that PR. A review has its own edit action.
+function editOffer(t: Task) {
+  if (t.review || t.edits || t.plan.mode === "workflow") return;
+  const url = commentTarget(t);
+  const root = t.plan.paths.length === 1 ? t.plan.paths[0]! : undefined;
+  if (
+    url &&
+    root &&
+    repository(root)?.toLowerCase() ===
+      parsePullRequestUrl(url)?.repository.toLowerCase()
+  )
+    return url;
 }
 const running = (t: Task) => t.state === "working" || t.state === "queued";
 const complete = (t: Task) => t.state === "verified" || t.state === "delivered";
@@ -540,6 +564,14 @@ export class Tasks {
         ? t.comment
         : undefined;
     if (draft) actions.push("comment");
+    const edits =
+      !active &&
+      !done &&
+      t.state === "delivered" &&
+      t.editDraft?.run === run.run
+        ? t.editDraft
+        : undefined;
+    if (edits) actions.push("pull-edits");
     const attention =
       active || done
         ? undefined
@@ -596,6 +628,15 @@ export class Tasks {
                 : "escalated",
       actions,
       ...(draft ? { commentDraft: { url: draft.url, body: draft.body } } : {}),
+      ...(edits
+        ? {
+            editDraft: {
+              url: edits.url,
+              instructions: edits.instructions,
+              push: edits.push,
+            },
+          }
+        : {}),
       attention,
       pullRequest,
       current: active ? this.j.executions(TASKS, t.id)[0] : undefined,
@@ -841,15 +882,24 @@ export class Tasks {
       repo: t.plan.githubRepository,
       branch: t.plan.baseBranch,
       // A direct PR task has no review. Name its commit after the request.
+      // An edit from a task has instructions: their first line is the name.
       ...(t.edits && !t.edits.issueId
         ? {
             title: clean(
-              t.plan.description
-                .replace(t.edits.url, "#" + t.edits.url.split("/").at(-1))
+              (t.edits.from
+                ? (t.plan.description
+                    .slice(t.plan.description.indexOf(" · ") + 3)
+                    .split("\n")
+                    .find((line) => line.trim()) ?? "Edit")
+                : t.plan.description.replace(
+                    t.edits.url,
+                    "#" + t.edits.url.split("/").at(-1),
+                  )
+              )
                 .replace(/\s+/g, " ")
                 .trim()
                 .replace(/^./, (c) => c.toUpperCase()),
-              180,
+              t.edits.from ? 100 : 180,
             ),
           }
         : {}),
@@ -919,6 +969,88 @@ export class Tasks {
     this.save(t);
     r.summary = "Comment posted · " + link;
     r.results.push({ projectId: TASKS, issueId: t.id, outcome: "commented" });
+  }
+  // Start the edits that the operator approved. The worker of a read-only
+  // task wrote the instructions, and the operator saw them and possibly
+  // changed them. The work starts from the head of the PR in a private
+  // clone. With `push`, the host binds the push to that PR now, and it pushes
+  // after the checks and the independent review pass.
+  async startTaskEdits(a: Control, r: Receipt) {
+    const t = this.get(a.target!.issueId);
+    const draft = t.editDraft;
+    if (
+      version(t) !== a.target!.version ||
+      !draft ||
+      !this.card(t).actions.includes("pull-edits")
+    )
+      throw new HttpError(
+        409,
+        "No edit instructions on this task. Refresh before submitting.",
+      );
+    if (a.url !== draft.url)
+      throw new HttpError(
+        409,
+        "The PR differs from the instructions. Nothing started.",
+      );
+    const instructions = (a.instructions ?? "").trim();
+    if (!instructions)
+      throw new HttpError(400, "The instructions are empty. Nothing started.");
+    const root = t.plan.paths[0]!;
+    const pr = await openPullFiles(
+      process.env.WORKGRAPHD_STATE_DIR!,
+      draft.url,
+    );
+    // The task runs the PR's code on this host. A fork can hold code from
+    // any person, and the host cannot push to a fork.
+    if (pr.headRepository.toLowerCase() !== repository(root)?.toLowerCase())
+      throw new HttpError(
+        409,
+        "This PR comes from a fork. Check out its branch and start a task there. Nothing started.",
+      );
+    // The first request and the latest exchange tell the engineer what the
+    // operator and the worker found. They are data, not instructions.
+    const turns = t.turns.length > 2 ? [t.turns[0]!, t.turns.at(-1)!] : t.turns;
+    const source: EditSource = {
+      from: t.id,
+      url: pr.url,
+      headSha: pr.headSha,
+      changedPaths: pr.changedPaths,
+      findings: JSON.stringify(
+        turns.map(({ input, output }) => ({
+          input: clean(input, 2000),
+          output: output && clean(output, 12000),
+        })),
+      ),
+    };
+    const plan = this.pullPlan(
+      root,
+      source,
+      "Edit " + pr.url + " · " + instructions,
+    );
+    const pin = a.push ? await this.editTarget(plan, source) : undefined;
+    const before = r.results.length;
+    this.submit(plan, r, { edits: source, pin });
+    // The checkout of a subscribed project has a saved check. Use it, so
+    // that the push needs no question about the check. A check with a setup
+    // step stays a question, because a private clone has no setup.
+    const made = r.results[before]?.issueId;
+    const project = this.registry.list().find((e) => e.path === root);
+    const check = project && this.registry.getCheck(project.id);
+    if (made && check?.command && !check.setup) {
+      const edit = this.get(made);
+      edit.checkCommand = check.command;
+      this.save(edit);
+    }
+    delete t.editDraft;
+    this.save(t);
+    r.summary =
+      "Edits queued from the head of " +
+      pr.url +
+      " at " +
+      pr.headSha.slice(0, 8) +
+      (pin
+        ? ". The host pushes to the PR after checks and independent review."
+        : ". After checks and independent review, push with workg push.");
   }
   detail(id: string) {
     const t = this.get(id);
@@ -1010,10 +1142,13 @@ export class Tasks {
       paths: [root],
       readOnly: true,
     });
+    // A direct request in the checkout of a subscribed project goes to the
+    // workflow of that project. An edit from a task does not: the operator
+    // approved a change to this PR, and the clone of the task is private.
     if (
       repository(root)?.toLowerCase() !==
         parsePullRequestUrl(source.url)?.repository.toLowerCase() ||
-      this.registry.list().some((e) => e.path === root)
+      (!source.from && this.registry.list().some((e) => e.path === root))
     )
       throw new HttpError(409, "Workspace changed. Preview a new task.");
     return {
@@ -1535,6 +1670,7 @@ export class Tasks {
           input = t.plan.description;
         }
         delete t.comment;
+        delete t.editDraft;
         t.turns.push({
           at: now(),
           input,
@@ -1706,10 +1842,12 @@ export class Tasks {
         local: t.local,
         prerequisites: t.edits?.issueId
           ? [{ id: t.edits.issueId, result: t.edits.findings }]
-          : deps.map((d) => ({
-              id: d.id,
-              result: latest(d).output?.slice(0, 6000),
-            })),
+          : t.edits?.from
+            ? [{ id: t.edits.from, result: t.edits.findings }]
+            : deps.map((d) => ({
+                id: d.id,
+                result: latest(d).output?.slice(0, 6000),
+              })),
         journal: this.j,
         registry: this.registry,
         triage: this.triage,
@@ -1924,6 +2062,7 @@ export class Tasks {
     // source root, and its tools can read objects from one fixed commit.
     const snapshot = t.review?.context;
     const commentUrl = commentTarget(t);
+    const editUrl = editOffer(t);
     // A run with the review tools gets a time rule. The marker is new for each
     // run, so that only the host can write the notice.
     const wrapUp = snapshot
@@ -1993,6 +2132,9 @@ export class Tasks {
         : "") +
       (commentUrl
         ? "You cannot post to GitHub. If the operator asks you to post or to comment on the PR, write the comment for the readers of the PR and put it last in your result, after a line that has only WORKGRAPH_COMMENT: and nothing more. Put no other text after the comment. The host shows the comment to the operator, who can change it, and the host posts it. "
+        : "") +
+      (editUrl
+        ? "You cannot change or push code in this task. If the operator asks you to fix, change or push code for the PR, do not try. Put the instructions for the engineer who makes the change last in your result, after a line that has only WORKGRAPH_EDITS: and nothing more. Write WORKGRAPH_EDITS: push on that line only when the operator asks for a push. Start the instructions with one short line that names the change. Then tell what to change, where, and how to verify it. Put no other text after the instructions. The host shows them to the operator, who can change them, and the host starts the work in a separate checkout at the head of the PR. "
         : "") +
       "If essential input is missing, stop and return only WORKGRAPH_QUESTION: followed by your question. Otherwise return the result as plain text.\n" +
       JSON.stringify(context);
@@ -2167,6 +2309,32 @@ export class Tasks {
         t.comment = { url: commentUrl!, body, run: latest(t).run };
         const note = draft![1]!.trim();
         output = (note ? note + "\n\nDraft comment:\n\n" : "") + body;
+      }
+      // The same form for edit instructions. The word "push" on the marker
+      // line records the request for a push. The operator sees it before the
+      // start.
+      const brief =
+        !question && !body && editUrl
+          ? /^([\s\S]*?)^WORKGRAPH_EDITS:[ \t]*(push)?[ \t]*\n([\s\S]+)$/m.exec(
+              output,
+            )
+          : null;
+      const instructions = brief?.[3]?.trim();
+      if (instructions) {
+        t.editDraft = {
+          url: editUrl!,
+          instructions,
+          push: !!brief![2],
+          run: latest(t).run,
+        };
+        const note = brief![1]!.trim();
+        output =
+          (note ? note + "\n\n" : "") +
+          (brief![2]
+            ? "Edit instructions, with a push after checks:"
+            : "Edit instructions:") +
+          "\n\n" +
+          instructions;
       }
       latest(t).output = question || output;
       this.finish(t, question ? "decision" : "delivered");

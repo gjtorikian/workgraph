@@ -270,14 +270,14 @@ picks={"1","push"}
 assert(actions.workgraph_inspect(ctx).state=="applied" and sent[20].action.kind=="follow-up" and sent[20].action.instructions=="push")
 -- A drafted comment opens the Inbox, where the operator reads and changes
 -- the text. Rex posts nothing.
-view.issues[1]={target=target,ref="demo/i",title="Question",actions={"follow-up","comment"}}
-do
+view.issues[1]={target=target,ref="demo/i",title="Question",actions={"follow-up","comment","pull-edits"}}
+for id, title in pairs({comment="Post comment…",["pull-edits"]="Start edits…"}) do
   local before=opened
-  picks={"1","comment"}
+  picks={"1",id}
   actions.workgraph_inspect(ctx)
   local row
-  for _, item in ipairs(last_picker.items) do if item.id=="comment" then row=item end end
-  assert(row and row.title=="Post comment…" and opened==before+1 and #sent==20)
+  for _, item in ipairs(last_picker.items) do if item.id==id then row=item end end
+  assert(row and row.title==title and opened==before+1 and #sent==20)
   -- Later checks count the opens from the start of this file.
   opened=before
 end

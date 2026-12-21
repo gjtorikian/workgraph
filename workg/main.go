@@ -653,6 +653,10 @@ func write(name string, args []string) error {
 		if k == "" {
 			k = name
 		}
+		// A read-only task with edit instructions starts them with fix.
+		if name == "fix" && i.Edits != nil && supports(i, "pull-edits") {
+			k = "pull-edits"
+		}
 		if !slices.Contains(i.Actions, k) {
 			return unavailableAction(i, k)
 		}
@@ -740,7 +744,27 @@ func write(name string, args []string) error {
 				return listResult(obj{"hostId": cli.Meta.HostID, "action": a}, "Follow-up for "+ref+"\n"+request)
 			}
 		case "fix":
-			return fixReview(i, args[1:], false)
+			if k != "pull-edits" {
+				return fixReview(i, args[1:], false)
+			}
+			// The host starts a separate task at the head of the PR. With no
+			// text, the instructions are the draft of the worker.
+			text := strings.TrimSpace(strings.Join(args[1:], " "))
+			if text == "" {
+				text = strings.TrimSpace(i.Edits.Instructions)
+			}
+			a["url"] = i.Edits.URL
+			a["instructions"] = text
+			plan := "Edit " + inboxTitle(i.Edits.URL) + " · no push"
+			if i.Edits.Push {
+				a["push"] = true
+				plan = "Edit and push to " + inboxTitle(i.Edits.URL) + " after checks"
+			}
+			plan += "\n\n" + text
+			if opt.preview {
+				return listResult(obj{"hostId": cli.Meta.HostID, "action": a}, plan)
+			}
+			show(plan)
 		case "retry":
 			if i.Phase == nil || *i.Phase != "escalated" {
 				return fail(4, "Retry requires a failed issue")

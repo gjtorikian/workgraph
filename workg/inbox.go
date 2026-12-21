@@ -325,7 +325,7 @@ func (m model) menu(i client.Issue, selected, more bool) []string {
 	if _, saved := m.savedEdit(i); saved || hasLocalDiff(i) {
 		out = append(out, "diff")
 	}
-	for _, k := range []string{"answer", "approve-plan", "reject-plan", "deliver", "comment", "review-again", "review", "follow-up", "resume", "close", "merge"} {
+	for _, k := range []string{"answer", "approve-plan", "reject-plan", "deliver", "comment", "pull-edits", "review-again", "review", "follow-up", "resume", "close", "merge"} {
 		if k == "review" && supports(i, "review-again") {
 			continue
 		}
@@ -374,7 +374,7 @@ func (m model) menuName(k string) string {
 	}
 	if name, ok := map[string]string{
 		"inspect": "Focus details", "attempts": "Inspect runs and tools", "suggest": "Ask about this review…",
-		"answer": "Answer question…", "deliver": "Make a PR…", "follow-up": "Send a follow-up…", "comment": "Post comment…",
+		"answer": "Answer question…", "deliver": "Make a PR…", "follow-up": "Send a follow-up…", "comment": "Post comment…", "pull-edits": "Start edits…",
 		"diff": "Inspect local diff", "close": "Archive result", "review": "Review privately", "review-again": "Review latest commit",
 		"merge": "Approve and merge", "reject-plan": "Suggest a plan change…", "approve-plan": "Approve plan",
 		"halt": "Stop work", "delete": "Delete issue and history", "resume": "Resume work",
@@ -414,7 +414,7 @@ func (m model) holdsDraft() bool {
 	return m.section == "compose" && m.editing == "answer" && m.draft != "" && m.draft == draftAnswer(m.bound)
 }
 func (m model) inline() bool {
-	return m.section == "compose" && m.editChoice == nil && (m.editing == "review-edits" || m.editing == "answer" || m.editing == "follow-up" || m.editing == "comment" || m.editing == "reject-plan" || m.feedback || m.editing == "run" && len(m.taskChoices) == 0)
+	return m.section == "compose" && m.editChoice == nil && (m.editing == "review-edits" || m.editing == "answer" || m.editing == "follow-up" || longText(m.editing) || m.editing == "reject-plan" || m.feedback || m.editing == "run" && len(m.taskChoices) == 0)
 }
 func (m model) inputTitle() string {
 	switch {
@@ -426,6 +426,8 @@ func (m model) inputTitle() string {
 		return "Answer"
 	case m.editing == "comment":
 		return "Comment"
+	case m.editing == "pull-edits":
+		return "Edit instructions"
 	case m.editing == "reject-plan":
 		return "Plan reply"
 	case m.editing == "run":
@@ -572,6 +574,10 @@ func lineEnd(text []rune, cursor int) int {
 	}
 	return cursor
 }
+
+// longText is true for an action whose field starts with a draft of the
+// worker that has several lines. The arrows then move between the lines.
+func longText(kind string) bool { return kind == "comment" || kind == "pull-edits" }
 func (m model) field(w, h int) []string {
 	text := []rune(m.draft)
 	c := min(m.draftCursor, len(text))
@@ -582,8 +588,9 @@ func (m model) field(w, h int) []string {
 	}
 	width := max(1, w-2)
 	rows := min(4, max(1, h/4))
-	if m.editing == "comment" {
-		// A comment has paragraphs. Give its field most of the pane.
+	if longText(m.editing) {
+		// A comment and edit instructions have paragraphs. Give the field
+		// most of the pane.
 		rows = max(rows, h*2/3)
 	}
 	rendered := window(wrap(contents, width), len(wrap(prefix, width))-1, rows)

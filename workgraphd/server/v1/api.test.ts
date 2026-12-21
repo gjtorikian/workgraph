@@ -2099,6 +2099,202 @@ console.log(JSON.stringify({html_url:"https://github.com/example/demo/pull/7",he
     },
   );
 
+  it(
+    "starts edits from the instructions of a read-only task and pushes to its PR after the checks",
+    { timeout: 40_000 },
+    async () => {
+      const { git, bare, change, calls } = await result(false, true);
+      const url = "https://github.com/example/demo/pull/7";
+      const head = git("rev-parse", "HEAD");
+      const state = path.join(tmp.root, "state");
+      const route = "/projects/tasks/issues/";
+      const env = {
+        GIT_ALLOW_PROTOCOL: "file",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_NOSYSTEM: "1",
+      };
+      // The worker of the read-only task. It cannot change code: it writes
+      // instructions after a marker line.
+      const brief =
+        "Replace the draft text in notes.txt\n\nSet the file to the reviewed text. Run the check.";
+      fs.writeFileSync(
+        path.join(tmp.root, "pi"),
+        `#!/bin/sh
+case " $* " in
+ *" --mode json "*) ;;
+ *) exit 1;;
+esac
+input=$(cat)
+printf '%s\\n' "$input" >> '${tmp.root}/pi-input'
+case "$input" in
+ *'"current":"can you fix and push to that branch?"'*) text='I cannot change code here.\\n\\nWORKGRAPH_EDITS: push\\n${brief.replaceAll("\n", "\\n")}' ;;
+ *'"current":"fix it, no push"'*) text='WORKGRAPH_EDITS:\\nReplace the draft text in notes.txt' ;;
+ *) text='It fails because notes.txt has a draft.' ;;
+esac
+printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"'"$text"'"}]}}'
+`,
+        { mode: 0o700 },
+      );
+      const settled = (id: string, want: string) =>
+        vi.waitFor(
+          async () => {
+            const item = await get(route + id);
+            expect(item.issue.task.state).toBe(want);
+            return item;
+          },
+          { timeout: 8000 },
+        );
+      const follow = async (item: any, instructions: string) => {
+        expect(
+          (
+            await submit({
+              kind: "follow-up",
+              target: item.issue.target,
+              instructions,
+            })
+          ).status,
+        ).toBe(200);
+        return settled(item.issue.target.issueId, "delivered");
+      };
+      // A question in the checkout of a subscribed project is read-only.
+      const planned = (
+        (await fetch(base + "/task-plans", {
+          headers,
+          method: "POST",
+          body: JSON.stringify({
+            hostId,
+            description: "is this a real problem? " + url,
+            paths: [dir],
+            readOnly: true,
+          }),
+        }).then((r) => r.json())) as any
+      ).choices[0];
+      expect(planned.action.mode).toBe("inspect");
+      const asked = await submit(planned.action);
+      expect(asked.status, JSON.stringify(asked.body)).toBe(200);
+      const source = asked.body.results[0].issueId;
+      const first = await settled(source, "delivered");
+      expect(first.result).toBe("It fails because notes.txt has a draft.");
+      expect(first.issue.actions).not.toContain("pull-edits");
+      expect(
+        fs.readFileSync(path.join(tmp.root, "pi-input"), "utf8"),
+      ).toContain("WORKGRAPH_EDITS:");
+
+      // The worker writes instructions and changes nothing. The word "push"
+      // on the marker line records the request for a push.
+      let drafted = await follow(first, "can you fix and push to that branch?");
+      expect(drafted.result).toBe(
+        "I cannot change code here.\n\nEdit instructions, with a push after checks:\n\n" +
+          brief,
+      );
+      expect(drafted.issue.actions).toContain("pull-edits");
+      expect(drafted.issue.editDraft).toEqual({
+        url,
+        instructions: brief,
+        push: true,
+      });
+      const local = await follow(drafted, "fix it, no push");
+      expect(local.issue.editDraft).toEqual({
+        url,
+        instructions: "Replace the draft text in notes.txt",
+        push: false,
+      });
+      drafted = await follow(local, "can you fix and push to that branch?");
+
+      const edits = {
+        kind: "pull-edits",
+        target: drafted.issue.target,
+        url,
+        instructions: "Use the reviewed text in notes.txt\n\nRun the check.",
+        push: true,
+      };
+      // A different PR, a blank text and an old card start nothing.
+      for (const [bad, status] of [
+        [{ ...edits, url: url + "1" }, 409],
+        [{ ...edits, instructions: " " }, 400],
+        [{ ...edits, target: first.issue.target }, 409],
+      ] as const)
+        expect((await submit(bad)).status, JSON.stringify(bad)).toBe(status);
+      // The host cannot push to a fork.
+      const overrides = path.join(tmp.root, "head.json");
+      fs.writeFileSync(
+        overrides,
+        JSON.stringify({ headRepositoryOwner: { login: "stranger" } }),
+      );
+      const fork = await submit(edits);
+      expect(fork.status).toBe(409);
+      expect(fork.body.summary ?? JSON.stringify(fork.body)).toContain("fork");
+      fs.rmSync(overrides);
+      expect((await get(route + source)).issue.editDraft.push).toBe(true);
+
+      // The start makes a second card: a workflow at the head of the PR, in a
+      // private clone. The checkout of the project does not change.
+      const before = git("status", "--porcelain");
+      const key = randomUUID();
+      const start = await submit(edits, key);
+      expect(start.status, JSON.stringify(start.body)).toBe(200);
+      expect(start.body.summary).toBe(
+        "Edits queued from the head of " +
+          url +
+          " at " +
+          head.slice(0, 8) +
+          ". The host pushes to the PR after checks and independent review.",
+      );
+      const id = start.body.results[0].issueId;
+      expect(id).not.toBe(source);
+      const after = await get(route + source);
+      expect(after.issue.actions).not.toContain("pull-edits");
+      expect(after.issue.editDraft).toBeUndefined();
+      expect((await submit(edits)).status).toBe(409);
+      const edit = await get(route + id);
+      expect(edit.issue.task).toMatchObject({
+        mode: "workflow",
+        paths: [dir],
+        editSource: { headSha: head },
+      });
+      expect(edit.issue.pullRequest.url).toBe(url);
+      expect(edit.description).toBe("Edit " + url + " · " + edits.instructions);
+      expect(git("status", "--porcelain")).toBe(before);
+      expect(calls()).toEqual([]);
+
+      await stop();
+      // Stand in for the offline worker with a saved, passing proof. The
+      // edit has the check of the project, so it needs no question. A worker
+      // that ends its work keeps the push request; the stop of the host
+      // removed it from this task.
+      const journal = new Journal(path.join(state, "state.db"), () => {});
+      const saved = JSON.parse(
+        String(
+          journal.db.prepare("SELECT body FROM host_tasks WHERE id=?").get(id)!
+            .body,
+        ),
+      );
+      expect(saved.checkCommand).toBe("true");
+      expect(saved.edits).toMatchObject({ from: source, url, headSha: head });
+      expect(saved.edits.findings).toContain("It fails because notes.txt");
+      const cwd = path.join(state, "tasks", id, "checkout");
+      fs.rmSync(cwd, { recursive: true, force: true });
+      fs.cpSync(dir, cwd, { recursive: true });
+      journal.db
+        .prepare(
+          "UPDATE host_tasks SET body=json_set(body, '$.state','verified','$.local.issueId',?,'$.pushRequest',?) WHERE id=?",
+        )
+        .run(change, key, id);
+      journal.close();
+      // The host pushes the verified tree with no second request.
+      await up(true, env);
+      await settled(id, "delivered");
+      expect(git("--git-dir=" + bare, "show", "pr-7:notes.txt")).toBe(
+        "reviewed",
+      );
+      expect(git("--git-dir=" + bare, "rev-parse", "pr-7^")).toBe(head);
+      expect(git("--git-dir=" + bare, "log", "-1", "--format=%s", "pr-7")).toBe(
+        "Use the reviewed text in notes.txt",
+      );
+      expect(calls()).toEqual(["ls-remote", "push"]);
+    },
+  );
+
   it("shows only the verified diff of an archived task and keeps delivery disabled", async () => {
     const { git, change, calls } = await result();
     const baseCommit = git("rev-parse", "HEAD");

@@ -118,23 +118,34 @@ type CommentDraft struct {
 	Body string `json:"body"`
 }
 
+// EditDraft has the edit instructions that the worker of a read-only task
+// wrote. Push is true when the operator asked for a push.
+type EditDraft struct {
+	URL          string `json:"url"`
+	Instructions string `json:"instructions"`
+	Push         bool   `json:"push"`
+}
+
 type Issue struct {
 	PushStatus string `json:"pushStatus,omitempty"`
 	// Comment is the PR comment that the worker drafted. Nothing is posted
 	// until the operator sends the text in a comment command.
-	Comment     *CommentDraft `json:"commentDraft,omitempty"`
-	Task        *Task         `json:"task,omitempty"`
-	Target      Target        `json:"target"`
-	Title       string        `json:"title"`
-	Status      string        `json:"status"`
-	Phase       *string       `json:"phase"`
-	State       string        `json:"displayState"`
-	Actions     []string      `json:"actions"`
-	Attention   *Attention    `json:"attention,omitempty"`
-	PR          *PR           `json:"pullRequest,omitempty"`
-	Current     Object        `json:"current,omitempty"`
-	Unconfirmed bool          `json:"unconfirmedHalt,omitempty"`
-	Expires     string        `json:"leaseExpiresAt,omitempty"`
+	Comment *CommentDraft `json:"commentDraft,omitempty"`
+	// Edits has the instructions for a change to the PR of a read-only task.
+	// No work starts until the operator sends them in a pull-edits command.
+	Edits       *EditDraft `json:"editDraft,omitempty"`
+	Task        *Task      `json:"task,omitempty"`
+	Target      Target     `json:"target"`
+	Title       string     `json:"title"`
+	Status      string     `json:"status"`
+	Phase       *string    `json:"phase"`
+	State       string     `json:"displayState"`
+	Actions     []string   `json:"actions"`
+	Attention   *Attention `json:"attention,omitempty"`
+	PR          *PR        `json:"pullRequest,omitempty"`
+	Current     Object     `json:"current,omitempty"`
+	Unconfirmed bool       `json:"unconfirmedHalt,omitempty"`
+	Expires     string     `json:"leaseExpiresAt,omitempty"`
 }
 
 func (i Issue) Label() string {

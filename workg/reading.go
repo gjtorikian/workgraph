@@ -132,6 +132,12 @@ func (m model) readingPage(i client.Issue, w, h int) readingPage {
 			keys[0] = "↵ Accept draft"
 		} else if m.editing == "comment" && i.Comment != nil {
 			keys = []string{"↵ Post to " + inboxTitle(i.Comment.URL), "Esc cancel", "Ctrl-J new line", "↑↓ line"}
+		} else if m.editing == "pull-edits" && i.Edits != nil {
+			// Show before the start whether the host pushes to the PR.
+			keys = []string{"↵ Edit " + inboxTitle(i.Edits.URL) + " · no push", "Esc cancel", "Ctrl-J new line"}
+			if i.Edits.Push {
+				keys[0] = "↵ Edit and push to " + inboxTitle(i.Edits.URL) + " after checks"
+			}
 		}
 	case m.section == "tool" || m.background():
 		keys = []string{"Esc back", "Space page", "G end"}
@@ -171,7 +177,7 @@ func (m model) readingPage(i client.Issue, w, h int) readingPage {
 	rangeText := ""
 	if p.last() > 0 {
 		rangeText = fmt.Sprintf("%d–%d/%d", p.start+1, p.start+p.room, len(p.lines))
-		if m.inline() && m.editing == "comment" {
+		if m.inline() && longText(m.editing) {
 			keys = append(keys, "PgUp/PgDn page")
 		} else if m.section != "inbox" {
 			keys = append(keys, "↑↓ scroll", "PgUp/PgDn page")
@@ -210,7 +216,7 @@ func (m *model) scrollReading(key string) bool {
 	case "up", "down", "pgup", "pgdown":
 		// In a comment the arrows move between the lines of the text. The
 		// page keys still move the pane.
-		if m.inline() && m.editing == "comment" && (key == "up" || key == "down") {
+		if m.inline() && longText(m.editing) && (key == "up" || key == "down") {
 			return false
 		}
 	case "j", "k", "home", "end", "g", "G", " ":

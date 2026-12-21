@@ -64,6 +64,7 @@ const valid = validator("Command");
 interface Action {
   kind: string;
   pushReviewedHead?: string;
+  push?: boolean;
   receiptId?: string;
   name?: string;
   workspaceVersion?: string;
@@ -322,6 +323,8 @@ export class Commands {
             );
           } else if (a.kind === "comment") {
             await this.view.tasks.comment(a, receipt);
+          } else if (a.kind === "pull-edits") {
+            await this.view.tasks.startTaskEdits(a, receipt);
           } else await this.view.tasks.control(a, receipt);
         } else if (root || a.kind === "project-remove") {
           await withIssueControl(
