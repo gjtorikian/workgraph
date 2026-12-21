@@ -3648,6 +3648,142 @@ esac
     expect(queued.workspace).toContain(waiting.issueId);
     expect((await get("/work")).taskCapacity.running).toBe(0);
   });
+  it("posts a PR comment only as the text that the operator sends, to the PR of the request", async () => {
+    const link = "https://github.com/example/platform/pull/17";
+    const file = (name: string) => path.join(tmp.root, name);
+    // GitHub accepts one call: a new comment on PR 17.
+    fs.writeFileSync(
+      file("gh"),
+      [
+        "#!/bin/sh",
+        "root='" + tmp.root + "'",
+        'if [ "$1 $2 $3 $4 $5 $7" = "api --hostname github.com --method POST -f" ] && [ "$6" = repos/example/platform/issues/17/comments ]; then',
+        ' if [ -f "$root/gh-fails" ]; then exit 1; fi',
+        ' printf "%s" "$8" > "$root/posted"',
+        ' echo \'{"html_url":"' + link + "#issuecomment-5\"}'",
+        " exit 0",
+        "fi",
+        "exit 1",
+      ].join("\n"),
+      { mode: 0o700 },
+    );
+    fs.writeFileSync(
+      file("pi"),
+      `#!/bin/sh
+case " $* " in
+ *" --mode json "*) ;;
+ *) exit 1;;
+esac
+input=$(cat)
+printf '%s\\n' "$input" >> '${tmp.root}/pi-input'
+case "$input" in
+ *'"current":"can you comment as such"'*)
+  printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"I checked main again.\\n\\nWORKGRAPH_COMMENT:\\nThis is **minor**.\\n\\nIt fails closed."}]}}' ;;
+ *) echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Not really."}]}}' ;;
+esac
+`,
+    );
+    await up(true);
+    const run = async (description: string) => {
+      const action = (await preview({ description, scratch: true })).choices[0]
+        .action;
+      return (await submit(action)).body.results[0].issueId as string;
+    };
+    const follow = async (item: any, instructions: string) => {
+      expect(
+        (
+          await submit({
+            kind: "follow-up",
+            target: item.issue.target,
+            instructions,
+          })
+        ).status,
+      ).toBe(200);
+      return waitFor(item.issue.target.issueId, "delivered");
+    };
+    expect((await get("/meta")).commands).toContain("comment");
+    const id = await run("is this a real problem? " + link);
+    const first = await waitFor(id, "delivered");
+    expect(first.result).toBe("Not really.");
+    expect(first.issue.actions).not.toContain("comment");
+    expect(first.issue.commentDraft).toBeUndefined();
+    expect(fs.readFileSync(file("pi-input"), "utf8")).toContain(
+      "WORKGRAPH_COMMENT:",
+    );
+
+    // The worker writes the comment and does not post. The text before the
+    // marker is a note for the operator.
+    const body = "This is **minor**.\n\nIt fails closed.";
+    let drafted = await follow(first, "can you comment as such");
+    expect(drafted.result).toBe(
+      "I checked main again.\n\nDraft comment:\n\n" + body,
+    );
+    expect(drafted.issue.actions).toContain("comment");
+    expect(drafted.issue.commentDraft).toEqual({ url: link, body });
+    expect(fs.existsSync(file("posted"))).toBe(false);
+    // A new request removes the draft.
+    const moved = await follow(drafted, "thanks");
+    expect(moved.issue.actions).not.toContain("comment");
+    expect(moved.issue.commentDraft).toBeUndefined();
+    drafted = await follow(moved, "can you comment as such");
+
+    const comment = {
+      kind: "comment",
+      target: drafted.issue.target,
+      url: link,
+      instructions: "Edited by the operator.\n\n@not-a-file stays text.",
+    };
+    // A different PR, a blank text and an old card post nothing.
+    for (const [bad, status] of [
+      [{ ...comment, url: link + "1" }, 409],
+      [{ ...comment, instructions: "  " }, 400],
+      [{ ...comment, target: first.issue.target }, 409],
+    ] as const)
+      expect((await submit(bad)).status, JSON.stringify(bad)).toBe(status);
+    // GitHub does not confirm. The draft stays, and nothing is tried again.
+    fs.writeFileSync(file("gh-fails"), "");
+    const failed = await submit(comment);
+    expect(failed.status).toBe(502);
+    expect(failed.body.message).toContain("Look at the PR before you post");
+    fs.rmSync(file("gh-fails"));
+    expect(
+      (await get("/projects/tasks/issues/" + id)).issue.commentDraft,
+    ).toEqual({ url: link, body });
+    expect(fs.existsSync(file("posted"))).toBe(false);
+
+    // The host posts the text of the command, not the draft.
+    const posted = await submit(comment);
+    expect(posted.status, JSON.stringify(posted.body)).toBe(200);
+    expect(posted.body.summary).toBe(
+      "Comment posted · " + link + "#issuecomment-5",
+    );
+    expect(fs.readFileSync(file("posted"), "utf8")).toBe(
+      "body=" + comment.instructions,
+    );
+    const done = await get("/projects/tasks/issues/" + id);
+    check("Detail", done);
+    expect(done.issue.actions).not.toContain("comment");
+    expect(done.issue.commentDraft).toBeUndefined();
+    expect(done.result).toBe(
+      comment.instructions + "\n\nPosted · " + link + "#issuecomment-5",
+    );
+    expect(
+      (await submit({ ...comment, target: done.issue.target })).status,
+    ).toBe(409);
+
+    // A task with no PR in the request gets no rule, and the marker is text.
+    const before = fs.readFileSync(file("pi-input"), "utf8").length;
+    const plain = await waitFor(
+      await run("is this a real problem?"),
+      "delivered",
+    );
+    expect(
+      fs.readFileSync(file("pi-input"), "utf8").slice(before),
+    ).not.toContain("WORKGRAPH_COMMENT:");
+    const asked = await follow(plain, "can you comment as such");
+    expect(asked.result).toContain("WORKGRAPH_COMMENT:");
+    expect(asked.issue.actions).not.toContain("comment");
+  });
   it("stops a silent worker and keeps a worker that reports activity past the idle limit", async () => {
     // The busy worker runs for more than two times the limit. It writes only
     // events that the journal does not keep.

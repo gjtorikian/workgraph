@@ -320,6 +320,8 @@ export class Commands {
                 external = true;
               },
             );
+          } else if (a.kind === "comment") {
+            await this.view.tasks.comment(a, receipt);
           } else await this.view.tasks.control(a, receipt);
         } else if (root || a.kind === "project-remove") {
           await withIssueControl(

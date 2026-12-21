@@ -113,20 +113,28 @@ type ReviewContext struct {
 	Kind   string `json:"kind"`
 	Commit string `json:"commit"`
 }
+type CommentDraft struct {
+	URL  string `json:"url"`
+	Body string `json:"body"`
+}
+
 type Issue struct {
-	PushStatus  string     `json:"pushStatus,omitempty"`
-	Task        *Task      `json:"task,omitempty"`
-	Target      Target     `json:"target"`
-	Title       string     `json:"title"`
-	Status      string     `json:"status"`
-	Phase       *string    `json:"phase"`
-	State       string     `json:"displayState"`
-	Actions     []string   `json:"actions"`
-	Attention   *Attention `json:"attention,omitempty"`
-	PR          *PR        `json:"pullRequest,omitempty"`
-	Current     Object     `json:"current,omitempty"`
-	Unconfirmed bool       `json:"unconfirmedHalt,omitempty"`
-	Expires     string     `json:"leaseExpiresAt,omitempty"`
+	PushStatus string `json:"pushStatus,omitempty"`
+	// Comment is the PR comment that the worker drafted. Nothing is posted
+	// until the operator sends the text in a comment command.
+	Comment     *CommentDraft `json:"commentDraft,omitempty"`
+	Task        *Task         `json:"task,omitempty"`
+	Target      Target        `json:"target"`
+	Title       string        `json:"title"`
+	Status      string        `json:"status"`
+	Phase       *string       `json:"phase"`
+	State       string        `json:"displayState"`
+	Actions     []string      `json:"actions"`
+	Attention   *Attention    `json:"attention,omitempty"`
+	PR          *PR           `json:"pullRequest,omitempty"`
+	Current     Object        `json:"current,omitempty"`
+	Unconfirmed bool          `json:"unconfirmedHalt,omitempty"`
+	Expires     string        `json:"leaseExpiresAt,omitempty"`
 }
 
 func (i Issue) Label() string {

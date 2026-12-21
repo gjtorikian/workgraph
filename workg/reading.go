@@ -130,6 +130,8 @@ func (m model) readingPage(i client.Issue, w, h int) readingPage {
 			keys[0] = "↵ Ask (read-only)"
 		} else if m.holdsDraft() {
 			keys[0] = "↵ Accept draft"
+		} else if m.editing == "comment" && i.Comment != nil {
+			keys = []string{"↵ Post to " + inboxTitle(i.Comment.URL), "Esc cancel", "Ctrl-J new line", "↑↓ line"}
 		}
 	case m.section == "tool" || m.background():
 		keys = []string{"Esc back", "Space page", "G end"}
@@ -169,7 +171,9 @@ func (m model) readingPage(i client.Issue, w, h int) readingPage {
 	rangeText := ""
 	if p.last() > 0 {
 		rangeText = fmt.Sprintf("%d–%d/%d", p.start+1, p.start+p.room, len(p.lines))
-		if m.section != "inbox" {
+		if m.inline() && m.editing == "comment" {
+			keys = append(keys, "PgUp/PgDn page")
+		} else if m.section != "inbox" {
 			keys = append(keys, "↑↓ scroll", "PgUp/PgDn page")
 		}
 	}
@@ -204,6 +208,11 @@ func (m *model) scrollReading(key string) bool {
 	}
 	switch key {
 	case "up", "down", "pgup", "pgdown":
+		// In a comment the arrows move between the lines of the text. The
+		// page keys still move the pane.
+		if m.inline() && m.editing == "comment" && (key == "up" || key == "down") {
+			return false
+		}
 	case "j", "k", "home", "end", "g", "G", " ":
 		if m.inline() {
 			return false // preserve editing and typing, including pasted spaces

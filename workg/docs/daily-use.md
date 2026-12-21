@@ -201,6 +201,25 @@ When a plan is waiting for you, use **p** to read it. Choose **Approve plan** or
 
 If a diff guard asks you to accept a change after a revision, read the finding before answering. For example, a regression test added to an already fixed PR can pass on the PR head. Check that it fails on the earlier, broken code. Reply with just `allow` to accept the named guard exception for the rest of this task, or describe the revision you want. The verification command and independent review still run. Typing `allow` gives no permission to push.
 
+### Post a comment on a PR
+
+A worker cannot post to GitHub. Ask for the comment in a follow-up on a card whose request has one PR link, for example `can you comment as such`. The worker writes a draft, and the card gets the action **Post comment**.
+
+1. Open the action list with **?** and select **Post comment**. The draft opens in the text field.
+2. Change the text if necessary. The arrows move between the lines, and **Ctrl-J** makes a new line.
+3. Press **Enter**. The host posts the text of the field to that PR in your name. **Esc** closes the field and keeps the draft of the worker.
+
+```sh
+workg comment tasks/t-123 --preview
+workg comment tasks/t-123
+workg comment tasks/t-123 --body-file reply.md
+```
+
+- The host posts only the text that the command carries, and only to the PR of your request. The worker cannot select a different PR.
+- A new follow-up removes the draft.
+- If GitHub does not confirm the comment, the draft stays. Look at the PR before you post again.
+- In Rex, **Post comment** opens the Inbox with the draft.
+
 ### Make changes after a review
 
 Open a completed review, press **Tab** and type what you want. Check the hint as you type. Press **Enter** once.

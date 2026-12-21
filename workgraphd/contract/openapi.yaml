@@ -624,6 +624,13 @@ components:
           type: [string, 'null']
           enum: [draft, ready, planning, plan_review, implementing, reviewing, revising, verifying, accepted, escalated, null]
         pushStatus: { type: string }
+        commentDraft:
+          type: object
+          description: A PR comment that the worker of a host task wrote at the request of the operator. It is an offer. Nothing is posted until a comment command carries the text.
+          required: [url, body]
+          properties:
+            url: { $ref: '#/components/schemas/PullUrl' }
+            body: { type: string, minLength: 1 }
         displayState: { type: string, enum: [paused, ready, working, reviewing, done, escalated] }
         actions:
           type: array
@@ -825,6 +832,7 @@ components:
             - { $ref: '#/components/schemas/ReviewEdits' }
             - { $ref: '#/components/schemas/Answer' }
             - { $ref: '#/components/schemas/FollowUp' }
+            - { $ref: '#/components/schemas/Comment' }
             - { $ref: '#/components/schemas/IssueControl' }
             - { $ref: '#/components/schemas/PlanDecision' }
             - { $ref: '#/components/schemas/Merge' }
@@ -1052,6 +1060,16 @@ components:
         kind: { const: follow-up }
         pushReviewedHead: { $ref: '#/components/schemas/Sha', description: "With review-edit-push, start project review edits and push after verification at this exact reviewed head." }
         target: { $ref: '#/components/schemas/Target' }
+        instructions: { $ref: '#/components/schemas/Text' }
+    Comment:
+      type: object
+      description: Post one comment on the PR of a host task in the name of the operator. A worker cannot post. When the operator asks for a comment, the worker writes a draft and the card has it as commentDraft. The client shows the text and the operator can change it. The host posts the instructions of this command to the PR of the draft, and url must be that PR. If GitHub does not confirm the comment, the draft stays and nothing is retried.
+      additionalProperties: false
+      required: [kind, target, url, instructions]
+      properties:
+        kind: { const: comment }
+        target: { $ref: '#/components/schemas/Target' }
+        url: { $ref: '#/components/schemas/PullUrl' }
         instructions: { $ref: '#/components/schemas/Text' }
     IssueControl:
       type: object

@@ -325,7 +325,7 @@ func (m model) menu(i client.Issue, selected, more bool) []string {
 	if _, saved := m.savedEdit(i); saved || hasLocalDiff(i) {
 		out = append(out, "diff")
 	}
-	for _, k := range []string{"answer", "approve-plan", "reject-plan", "deliver", "review-again", "review", "follow-up", "resume", "close", "merge"} {
+	for _, k := range []string{"answer", "approve-plan", "reject-plan", "deliver", "comment", "review-again", "review", "follow-up", "resume", "close", "merge"} {
 		if k == "review" && supports(i, "review-again") {
 			continue
 		}
@@ -374,7 +374,7 @@ func (m model) menuName(k string) string {
 	}
 	if name, ok := map[string]string{
 		"inspect": "Focus details", "attempts": "Inspect runs and tools", "suggest": "Ask about this review…",
-		"answer": "Answer question…", "deliver": "Make a PR…", "follow-up": "Send a follow-up…",
+		"answer": "Answer question…", "deliver": "Make a PR…", "follow-up": "Send a follow-up…", "comment": "Post comment…",
 		"diff": "Inspect local diff", "close": "Archive result", "review": "Review privately", "review-again": "Review latest commit",
 		"merge": "Approve and merge", "reject-plan": "Suggest a plan change…", "approve-plan": "Approve plan",
 		"halt": "Stop work", "delete": "Delete issue and history", "resume": "Resume work",
@@ -414,7 +414,7 @@ func (m model) holdsDraft() bool {
 	return m.section == "compose" && m.editing == "answer" && m.draft != "" && m.draft == draftAnswer(m.bound)
 }
 func (m model) inline() bool {
-	return m.section == "compose" && m.editChoice == nil && (m.editing == "review-edits" || m.editing == "answer" || m.editing == "follow-up" || m.editing == "reject-plan" || m.feedback || m.editing == "run" && len(m.taskChoices) == 0)
+	return m.section == "compose" && m.editChoice == nil && (m.editing == "review-edits" || m.editing == "answer" || m.editing == "follow-up" || m.editing == "comment" || m.editing == "reject-plan" || m.feedback || m.editing == "run" && len(m.taskChoices) == 0)
 }
 func (m model) inputTitle() string {
 	switch {
@@ -424,6 +424,8 @@ func (m model) inputTitle() string {
 		return "Private review"
 	case m.editing == "answer":
 		return "Answer"
+	case m.editing == "comment":
+		return "Comment"
 	case m.editing == "reject-plan":
 		return "Plan reply"
 	case m.editing == "run":
@@ -507,9 +509,19 @@ func (m *model) edit(k tea.KeyMsg) {
 		case tea.KeyRight, tea.KeyCtrlF:
 			cursor = min(len(text), cursor+1)
 		case tea.KeyHome, tea.KeyCtrlA:
-			cursor = 0
+			cursor = lineStart(text, cursor)
 		case tea.KeyEnd, tea.KeyCtrlE:
-			cursor = len(text)
+			cursor = lineEnd(text, cursor)
+		case tea.KeyUp:
+			// Keep the column. A shorter line puts the cursor at its end.
+			if start := lineStart(text, cursor); start > 0 {
+				above := lineStart(text, start-1)
+				cursor = min(above+cursor-start, start-1)
+			}
+		case tea.KeyDown:
+			if end := lineEnd(text, cursor); end < len(text) {
+				cursor = min(end+1+cursor-lineStart(text, cursor), lineEnd(text, end+1))
+			}
 		case tea.KeyCtrlU:
 			text = nil
 			cursor = 0
@@ -545,6 +557,21 @@ func (m *model) edit(k tea.KeyMsg) {
 	m.draft = next
 	m.draftCursor = cursor
 }
+
+// lineStart and lineEnd give the limits of the line of text that has the
+// cursor. A line ends at a line break, not where the screen wraps it.
+func lineStart(text []rune, cursor int) int {
+	for cursor > 0 && text[cursor-1] != '\n' {
+		cursor--
+	}
+	return cursor
+}
+func lineEnd(text []rune, cursor int) int {
+	for cursor < len(text) && text[cursor] != '\n' {
+		cursor++
+	}
+	return cursor
+}
 func (m model) field(w, h int) []string {
 	text := []rune(m.draft)
 	c := min(m.draftCursor, len(text))
@@ -554,7 +581,12 @@ func (m model) field(w, h int) []string {
 		contents = "▏" + m.inputTitle() + "…"
 	}
 	width := max(1, w-2)
-	rendered := window(wrap(contents, width), len(wrap(prefix, width))-1, min(4, max(1, h/4)))
+	rows := min(4, max(1, h/4))
+	if m.editing == "comment" {
+		// A comment has paragraphs. Give its field most of the pane.
+		rows = max(rows, h*2/3)
+	}
+	rendered := window(wrap(contents, width), len(wrap(prefix, width))-1, rows)
 	for n, s := range rendered {
 		marker := "  "
 		if n == 0 {

@@ -515,6 +515,16 @@ func (m *model) action(kind string) tea.Cmd {
 		m.draft = draftAnswer(i)
 		m.draftCursor = utf8.RuneCountInString(m.draft)
 	}
+	if kind == "comment" {
+		// Put the worker's draft in the field, with the cursor at its start.
+		// The operator changes it there. Enter posts the text of the field.
+		if i.Comment == nil {
+			m.editing = ""
+			m.notice = "No comment draft · ask for a comment first"
+			return nil
+		}
+		m.draft = safe(i.Comment.Body)
+	}
 	if m.section != "issue" {
 		m.scroll = 0
 	}
@@ -626,6 +636,14 @@ func (m *model) submit() tea.Cmd {
 			return m.action("deliver")
 		}
 		a["instructions"] = t
+	case "comment":
+		// The host posts this text to the PR of the draft, and no other PR.
+		if i.Comment == nil {
+			m.notice = "No comment draft · ask for a comment first"
+			return nil
+		}
+		a["url"] = i.Comment.URL
+		a["instructions"] = t
 	case "reject-plan":
 		a["planId"] = i.Attention.Plan
 		if approvesPlan(t) {
@@ -670,7 +688,7 @@ func (m *model) submit() tea.Cmd {
 // takesText is true when the action needs words from the operator.
 func takesText(kind string) bool {
 	switch kind {
-	case "answer", "follow-up", "reject-plan", "review-edits":
+	case "answer", "follow-up", "reject-plan", "review-edits", "comment":
 		return true
 	}
 	return false
@@ -1122,6 +1140,11 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 			case "enter", "ctrl+s":
 				cmd = m.submit()
 			case "up", "down":
+				// In a comment the arrows move between the lines of the text.
+				if m.editing == "comment" {
+					m.edit(v)
+					break
+				}
 				if (key == "down") == (m.editing == "deliver" || m.inline()) {
 					m.scroll++
 				} else {
@@ -1761,6 +1784,9 @@ func (m model) layout(w, h int) screenLayout {
 		hints = "↵ send  ↑↓ scroll  Esc cancel"
 		if m.editing == "deliver" {
 			hints = "↵ push and open PR  ↑↓ scroll  Esc cancel"
+		}
+		if m.editing == "comment" {
+			hints = "↵ post comment  ↑↓ line  Esc cancel"
 		}
 		if m.holdsDraft() {
 			hints = "↵ accept draft  ^U clear  Esc cancel"

@@ -28,8 +28,8 @@ type obj = client.Object
 
 var fail = client.Fail
 var opt struct {
-	profile, run, execution, role, decision, version, feedback, instructions, id, ref string
-	json, plain, follow, all, again, force, yes, activity, dry, interactive, preview  bool
+	profile, run, execution, role, decision, version, feedback, instructions, id, ref, bodyFile string
+	json, plain, follow, all, again, force, yes, activity, dry, interactive, preview            bool
 }
 var cli *client.Client
 var ctx = context.Background()
@@ -686,6 +686,41 @@ func write(name string, args []string) error {
 				return fail(4, "Update workgraphd for linked PR pushes.")
 			}
 			a["instructions"] = "push"
+		case "comment":
+			// The host posts the text of this command to the PR of the draft.
+			// With no text and no file, the text is the draft of the worker.
+			if i.Comment == nil {
+				return fail(4, "No comment draft. Ask for a comment in a follow-up first.")
+			}
+			body := strings.TrimSpace(strings.Join(args[1:], " "))
+			if opt.bodyFile != "" {
+				if body != "" {
+					return fail(2, "Give the text or --body-file, not both.")
+				}
+				var raw []byte
+				if opt.bodyFile == "-" {
+					raw, e = io.ReadAll(io.LimitReader(os.Stdin, 80000))
+				} else {
+					raw, e = os.ReadFile(opt.bodyFile)
+				}
+				if e != nil {
+					return fail(2, "Cannot read the comment file.")
+				}
+				body = strings.TrimSpace(string(raw))
+			}
+			if body == "" {
+				body = strings.TrimSpace(i.Comment.Body)
+			}
+			if body == "" {
+				return fail(2, "The comment is empty. Nothing posted.")
+			}
+			a["url"] = i.Comment.URL
+			a["instructions"] = body
+			plan := "Comment on " + inboxTitle(i.Comment.URL) + "\n\n" + body
+			if opt.preview {
+				return listResult(obj{"hostId": cli.Meta.HostID, "action": a}, plan)
+			}
+			show(plan)
 		case "follow":
 			a["instructions"], e = input(args[1:], "Follow-up for "+ref)
 			if e != nil {
@@ -815,7 +850,7 @@ func rootCommand() *cobra.Command {
 	for _, spec := range []struct {
 		use, desc string
 		max       int
-	}{{"add PROJECT [TEXT]", "Start work", 999}, {"import PROJECT URL...", "Import issues or pull requests", 101}, {"review URL|REF|this [URL...]", "Resolve and queue exact PRs", 20}, {"answer REF [TEXT]", "Answer a pending decision", 999}, {"follow REF [TEXT]", "Send a follow-up", 999}, {"push REF", "Push the verified change to its existing PR after checks and review", 1}, {"fix REF [TEXT]", "Start local edits from review findings", 999}, {"halt REF", "Fence and stop one issue", 1}, {"resume REF", "Resume eligible work", 1}, {"retry REF", "Retry failed work", 1}, {"close REF", "Archive a result or stopped task locally", 1}, {"merge REF", "Approve if needed and merge a reviewed PR", 1}, {"delete REF", "Cancel and remove an issue", 1}} {
+	}{{"add PROJECT [TEXT]", "Start work", 999}, {"import PROJECT URL...", "Import issues or pull requests", 101}, {"review URL|REF|this [URL...]", "Resolve and queue exact PRs", 20}, {"answer REF [TEXT]", "Answer a pending decision", 999}, {"follow REF [TEXT]", "Send a follow-up", 999}, {"push REF", "Push the verified change to its existing PR after checks and review", 1}, {"comment REF [TEXT]", "Post the drafted comment on the PR of a task", 999}, {"fix REF [TEXT]", "Start local edits from review findings", 999}, {"halt REF", "Fence and stop one issue", 1}, {"resume REF", "Resume eligible work", 1}, {"retry REF", "Retry failed work", 1}, {"close REF", "Archive a result or stopped task locally", 1}, {"merge REF", "Approve if needed and merge a reviewed PR", 1}, {"delete REF", "Cancel and remove an issue", 1}} {
 		name := strings.Fields(spec.use)[0]
 		n := 1
 		if name == "import" {
@@ -825,6 +860,10 @@ func rootCommand() *cobra.Command {
 		switch name {
 		case "fix", "follow":
 			c.Flags().BoolVar(&opt.preview, "preview", false, "show the request without starting work")
+		case "comment":
+			c.Long = "Post a comment on the PR of a host task. A worker cannot post: ask for a comment in a follow-up, and the worker writes a draft. This command posts the draft, or the TEXT, or the text of --body-file."
+			c.Flags().BoolVar(&opt.preview, "preview", false, "show the comment and its PR without posting")
+			c.Flags().StringVar(&opt.bodyFile, "body-file", "", "post the text of this file (- reads standard input)")
 		case "close":
 			c.Aliases = []string{"archive"}
 		case "review":

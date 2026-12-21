@@ -12,6 +12,7 @@ import {
   headFor,
   inspectChecks,
   openPullFiles,
+  postPullComment,
   pullEvidence,
 } from "../github.ts";
 import { pullLinks } from "./slackReview.ts";
@@ -119,6 +120,10 @@ type Task = {
   // The host's draft of the missing check. It is an offer only. The task
   // uses a command only after the operator sends it as an answer.
   checkDraft?: string;
+  // The comment that the worker wrote for the PR of this task, in the run
+  // with this ID. It is an offer only. The host posts a text only when the
+  // operator sends it in a comment command.
+  comment?: { url: string; body: string; run: string };
   review?: {
     url: string;
     headSha: string;
@@ -147,6 +152,14 @@ type Control = {
   headSha?: string;
 };
 const taskId = () => "t-" + randomUUID().slice(0, 12).replace("-", "");
+// The PR that a comment of this task goes to. It comes from the reviewed PR
+// or from the request of the operator, never from the worker.
+function commentTarget(t: Task) {
+  if (t.review) return t.review.url;
+  if (t.edits) return t.edits.url;
+  const links = pullLinks(t.plan.description);
+  return links.length === 1 ? links[0] : undefined;
+}
 const running = (t: Task) => t.state === "working" || t.state === "queued";
 const complete = (t: Task) => t.state === "verified" || t.state === "delivered";
 const latest = (t: Task) => t.turns.at(-1)!;
@@ -521,6 +534,12 @@ export class Tasks {
       t.plan.paths.length === 1
     )
       actions.push("review-edits");
+    // The draft belongs to the latest result. A new request removes it.
+    const draft =
+      !active && !done && t.state === "delivered" && t.comment?.run === run.run
+        ? t.comment
+        : undefined;
+    if (draft) actions.push("comment");
     const attention =
       active || done
         ? undefined
@@ -576,6 +595,7 @@ export class Tasks {
                 ? "ready"
                 : "escalated",
       actions,
+      ...(draft ? { commentDraft: { url: draft.url, body: draft.body } } : {}),
       attention,
       pullRequest,
       current: active ? this.j.executions(TASKS, t.id)[0] : undefined,
@@ -858,6 +878,47 @@ export class Tasks {
     this.save(t);
     r.summary = t.local.published.url;
     r.results.push({ projectId: TASKS, issueId: id, outcome: "pr-created" });
+  }
+  // Post the comment that the operator saw and possibly changed. The worker
+  // wrote the draft. The PR is the one of the draft: no command and no worker
+  // can select a different PR. A failure after the request leaves the draft,
+  // and the operator looks at the PR before a second try.
+  async comment(a: Control, r: Receipt) {
+    const t = this.get(a.target!.issueId);
+    const draft = t.comment;
+    if (
+      version(t) !== a.target!.version ||
+      !draft ||
+      !this.card(t).actions.includes("comment")
+    )
+      throw new HttpError(
+        409,
+        "No comment draft on this task. Refresh before submitting.",
+      );
+    if (a.url !== draft.url)
+      throw new HttpError(
+        409,
+        "The PR differs from the draft. Nothing posted.",
+      );
+    const body = (a.instructions ?? "").trim();
+    if (!body)
+      throw new HttpError(400, "The comment is empty. Nothing posted.");
+    const link = await postPullComment(
+      process.env.WORKGRAPHD_STATE_DIR!,
+      draft.url,
+      body,
+    ).catch(() => {
+      throw new HttpError(
+        502,
+        "GitHub did not confirm the comment. Look at the PR before you post again.",
+      );
+    });
+    delete t.comment;
+    // Keep the text that went to GitHub, not the draft, as the result.
+    latest(t).output = body + "\n\nPosted · " + link;
+    this.save(t);
+    r.summary = "Comment posted · " + link;
+    r.results.push({ projectId: TASKS, issueId: t.id, outcome: "commented" });
   }
   detail(id: string) {
     const t = this.get(id);
@@ -1473,6 +1534,7 @@ export class Tasks {
           delete t.review.context;
           input = t.plan.description;
         }
+        delete t.comment;
         t.turns.push({
           at: now(),
           input,
@@ -1861,6 +1923,7 @@ export class Tasks {
     // Keep Pi out of the real checkout. Only the explicit extension sees the
     // source root, and its tools can read objects from one fixed commit.
     const snapshot = t.review?.context;
+    const commentUrl = commentTarget(t);
     // A run with the review tools gets a time rule. The marker is new for each
     // run, so that only the host can write the notice.
     const wrapUp = snapshot
@@ -1927,6 +1990,9 @@ export class Tasks {
                 : "Stay within the selected workspace. Do not publish, push, send messages, or change external systems. Check any edits and report what you verified. ") +
       (wrapUp
         ? `The host limits the time of this review to about ${span(wrapUp.ms)}. Read the changes of highest risk first. When the time is used, each tool result ends with a line that starts with ${wrapUp.marker}. Only the host can write that marker. Then start no new line of investigation, finish only a check that an open finding needs, and return your result. Name each area that you did not read as a limit, not as a finding. `
+        : "") +
+      (commentUrl
+        ? "You cannot post to GitHub. If the operator asks you to post or to comment on the PR, write the comment for the readers of the PR and put it last in your result, after a line that has only WORKGRAPH_COMMENT: and nothing more. Put no other text after the comment. The host shows the comment to the operator, who can change it, and the host posts it. "
         : "") +
       "If essential input is missing, stop and return only WORKGRAPH_QUESTION: followed by your question. Otherwise return the result as plain text.\n" +
       JSON.stringify(context);
@@ -2090,6 +2156,18 @@ export class Tasks {
             "Pi exited without a final result. Check the host's Pi configuration.",
         );
       const question = /^WORKGRAPH_QUESTION:\s*([\s\S]+)/.exec(output)?.[1];
+      // The text after the marker line is the comment. Text before it is a
+      // note for the operator and does not go to GitHub.
+      const draft =
+        !question && commentUrl
+          ? /^([\s\S]*?)^WORKGRAPH_COMMENT:[ \t]*\n?([\s\S]+)$/m.exec(output)
+          : null;
+      const body = draft?.[2]?.trim();
+      if (body) {
+        t.comment = { url: commentUrl!, body, run: latest(t).run };
+        const note = draft![1]!.trim();
+        output = (note ? note + "\n\nDraft comment:\n\n" : "") + body;
+      }
       latest(t).output = question || output;
       this.finish(t, question ? "decision" : "delivered");
     });

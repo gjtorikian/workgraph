@@ -917,6 +917,33 @@ async function checkedHead(
   return pr;
 }
 
+// Post one comment on a PR in the name of the operator. The body is the text
+// that the operator saw. `-f` sends the value as a string: gh does not read a
+// file for a value that starts with "@". The result is the link of the comment.
+export async function postPullComment(cwd: string, url: string, body: string) {
+  const ref = parsePullRequestUrl(url);
+  if (!ref) throw new Error("Not a PR link");
+  const raw = await ghRunner(cwd, [
+    "api",
+    "--hostname",
+    "github.com",
+    "--method",
+    "POST",
+    "repos/" +
+      ref.repository +
+      "/issues/" +
+      ref.url.split("/").at(-1) +
+      "/comments",
+    "-f",
+    "body=" + body,
+  ]);
+  const parsed: unknown = JSON.parse(raw);
+  const link = isRecord(parsed) ? text(parsed.html_url) : "";
+  if (!link.toLowerCase().startsWith(ref.url.toLowerCase() + "#issuecomment-"))
+    throw new Error("GitHub gave no comment link");
+  return link;
+}
+
 /**
  * Approve one pull request and merge it, as the person whose `gh` this is.
  *

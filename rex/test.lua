@@ -268,6 +268,19 @@ picks={"1"}
 assert(actions.workgraph_inspect(ctx).skipped and #sent==19)
 picks={"1","push"}
 assert(actions.workgraph_inspect(ctx).state=="applied" and sent[20].action.kind=="follow-up" and sent[20].action.instructions=="push")
+-- A drafted comment opens the Inbox, where the operator reads and changes
+-- the text. Rex posts nothing.
+view.issues[1]={target=target,ref="demo/i",title="Question",actions={"follow-up","comment"}}
+do
+  local before=opened
+  picks={"1","comment"}
+  actions.workgraph_inspect(ctx)
+  local row
+  for _, item in ipairs(last_picker.items) do if item.id=="comment" then row=item end end
+  assert(row and row.title=="Post comment…" and opened==before+1 and #sent==20)
+  -- Later checks count the opens from the start of this file.
+  opened=before
+end
 private.pullRequest={url=named_url,headSha=string.rep("e",40)}
 private.reviewTask=true
 table.insert(private.actions,"review-edits")

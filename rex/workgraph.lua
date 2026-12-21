@@ -354,6 +354,9 @@ local function forHost(binary, profile, host, rehearsal)
         table.insert(runs,{id="follow-up",title=title,subtitle=editable and reply_hint or nil})
       end
       if enabled(v.actions,"deliver") and not rehearsal then table.insert(runs,{id="deliver",title="Make a PR…",subtitle=v.ref}) end
+      -- A comment has paragraphs, and the operator must see the full text
+      -- before it goes to GitHub. The Inbox has the field for that.
+      if enabled(v.actions,"comment") and not rehearsal then table.insert(runs,{id="comment",title="Post comment…",subtitle="Opens the Inbox with the draft"}) end
       local can_answer=enabled(v.actions,"answer")
       if can_answer and not rehearsal then table.insert(runs,{id="answer",title="Answer decision",subtitle=v.attention.summary}) end
       for _, run in ipairs(report.runs or {}) do
@@ -371,7 +374,7 @@ local function forHost(binary, profile, host, rehearsal)
         end
         return result
       end
-      if chosen=="open" then return open(v.ref) end
+      if chosen=="open" or chosen=="comment" then return open(v.ref) end
       if chosen=="related" and related then return open(related.ref) end
       if chosen=="approve-plan" and plan then
         return send(data,{kind="approve-plan",target=v.target,planId=v.attention.planId})
