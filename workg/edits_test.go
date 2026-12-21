@@ -20,9 +20,10 @@ func TestStartEditsSendsTheInstructionsOfTheField(t *testing.T) {
 	card := client.Issue{
 		Target: client.Target{ProjectID: "tasks", IssueID: "t-1", Version: "v1"},
 		Title:  "why does this fail " + pull, Status: "open", State: "ready",
-		Task:    &client.Task{State: "delivered", Mode: "inspect"},
-		Edits:   &client.EditDraft{URL: pull, Instructions: brief, Push: true},
-		Actions: []string{"follow-up", "close", "pull-edits"},
+		Task:      &client.Task{State: "delivered", Mode: "inspect"},
+		Attention: &client.Attention{ID: "a1", Kind: "delivered", Summary: "Not started."},
+		Edits:     &client.EditDraft{URL: pull, Instructions: brief, Push: true},
+		Actions:   []string{"follow-up", "close", "pull-edits"},
 	}
 	local := card
 	local.Target.IssueID = "t-2"
@@ -102,6 +103,28 @@ func TestStartEditsSendsTheInstructionsOfTheField(t *testing.T) {
 	*m = next.(model)
 	if a := action(); a["kind"] != "pull-edits" || a["instructions"] != brief || len(a) != 4 {
 		t.Fatal(a)
+	}
+	// The card tells that the work waits for a start: in its row, in the keys
+	// of the pane, and as the Tab action of the focused card. One key opens
+	// the field.
+	m = &model{section: "inbox", s: client.Snapshot{HostID: "local", Issues: []client.Issue{card}}, w: 100, h: 24}
+	m.selectFirst()
+	if humanState(card) != "edits ready to start" {
+		t.Fatal(humanState(card))
+	}
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "edits ready to start") || !strings.Contains(view, "e Start edits") {
+		t.Fatal(view)
+	}
+	if cmd := press(m, "e"); cmd != nil || m.editing != "pull-edits" || m.draft != brief {
+		t.Fatal(m.section, m.editing, m.notice)
+	}
+	press(m, "esc")
+	m.section = "issue"
+	if kind, placeholder := m.prompt(); kind != "pull-edits" || placeholder != "Start edits…" {
+		t.Fatal(kind, placeholder)
+	}
+	if press(m, "tab"); m.editing != "pull-edits" || m.draft != brief {
+		t.Fatal(m.section, m.editing)
 	}
 	// A card that lost its instructions opens no field.
 	gone := card

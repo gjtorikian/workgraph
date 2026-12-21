@@ -38,9 +38,10 @@ func TestPostCommentSendsTheTextOfTheField(t *testing.T) {
 	card := client.Issue{
 		Target: client.Target{ProjectID: "tasks", IssueID: "t-1", Version: "v1"},
 		Title:  "is this a real problem? " + pull, Status: "open", State: "ready",
-		Task:    &client.Task{State: "delivered", Mode: "inspect"},
-		Comment: &client.CommentDraft{URL: pull, Body: draft},
-		Actions: []string{"follow-up", "close", "comment"},
+		Task:      &client.Task{State: "delivered", Mode: "inspect"},
+		Attention: &client.Attention{ID: "a1", Kind: "delivered", Summary: "Not posted."},
+		Comment:   &client.CommentDraft{URL: pull, Body: draft},
+		Actions:   []string{"follow-up", "close", "comment"},
 	}
 	open := func(c client.Issue) *model {
 		m := &model{section: "inbox", s: client.Snapshot{HostID: "local", Issues: []client.Issue{c}}, w: 80, h: 24}
@@ -119,6 +120,22 @@ func TestPostCommentSendsTheTextOfTheField(t *testing.T) {
 	press(m, "enter")
 	if m.draft != draft {
 		t.Fatalf("%q", m.draft)
+	}
+	// The card tells that the comment waits for a post, and one key opens
+	// the field.
+	press(m, "esc")
+	if humanState(card) != "comment ready to post" {
+		t.Fatal(humanState(card))
+	}
+	// A narrow screen has no state line in the row. The key is in the pane.
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "c Post comment") {
+		t.Fatal(view)
+	}
+	if cmd := press(m, "c"); cmd != nil || m.editing != "comment" || m.draft != draft {
+		t.Fatal(m.section, m.editing, m.notice)
+	}
+	if kind, placeholder := (model{section: "issue", s: m.s, selected: m.selected}).prompt(); kind != "comment" || placeholder != "Post comment…" {
+		t.Fatal(kind, placeholder)
 	}
 	// An empty field posts nothing.
 	sent = atomic.Value{}

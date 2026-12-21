@@ -205,7 +205,7 @@ If a diff guard asks you to accept a change after a revision, read the finding b
 
 A worker cannot post to GitHub. Ask for the comment in a follow-up on a card whose request has one PR link, for example `can you comment as such`. The worker writes a draft, and the card gets the action **Post comment**.
 
-1. Open the action list with **?** and select **Post comment**. The draft opens in the text field.
+1. The row of the card shows **comment ready to post**, and the result starts with the line “Not posted.” Press **c**, or open the action list with **?** and select **Post comment**. The draft opens in the text field.
 2. Change the text if necessary. The arrows move between the lines, and **Ctrl-J** makes a new line.
 3. Press **Enter**. The host posts the text of the field to that PR in your name. **Esc** closes the field and keeps the draft of the worker.
 
@@ -224,7 +224,7 @@ workg comment tasks/t-123 --body-file reply.md
 
 A read-only task cannot change code. Ask for the fix in a follow-up on a card whose request has one PR link and one checkout of that repository, for example `can you fix and push to that branch?`. The worker writes instructions for the change, and the card gets the action **Start edits**.
 
-1. Open the action list with **?** and select **Start edits**. The instructions open in the text field.
+1. The row of the card shows **edits ready to start**, and the result starts with the line “Not started.” Nothing runs until you start it. Press **e**, or open the action list with **?** and select **Start edits**. The instructions open in the text field.
 2. Read the first key hint. It tells whether the host pushes: **Edit and push to example/demo#12 after checks**, or **Edit example/demo#12 · no push**.
 3. Change the text if necessary and press **Enter**.
 

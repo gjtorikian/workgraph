@@ -2184,7 +2184,7 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
       // on the marker line records the request for a push.
       let drafted = await follow(first, "can you fix and push to that branch?");
       expect(drafted.result).toBe(
-        "I cannot change code here.\n\nEdit instructions, with a push after checks:\n\n" +
+        "Not started. Use the action Start edits to begin. The host then pushes to the PR after checks.\n\nI cannot change code here.\n\nEdit instructions:\n\n" +
           brief,
       );
       expect(drafted.issue.actions).toContain("pull-edits");
@@ -2199,6 +2199,9 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
         instructions: "Replace the draft text in notes.txt",
         push: false,
       });
+      expect(local.result).toBe(
+        "Not started. Use the action Start edits to begin. No push was requested.\n\nEdit instructions:\n\nReplace the draft text in notes.txt",
+      );
       drafted = await follow(local, "can you fix and push to that branch?");
 
       const edits = {
@@ -3912,7 +3915,8 @@ esac
     const body = "This is **minor**.\n\nIt fails closed.";
     let drafted = await follow(first, "can you comment as such");
     expect(drafted.result).toBe(
-      "I checked main again.\n\nDraft comment:\n\n" + body,
+      "Not posted. Use the action Post comment to post this text.\n\nI checked main again.\n\nDraft comment:\n\n" +
+        body,
     );
     expect(drafted.issue.actions).toContain("comment");
     expect(drafted.issue.commentDraft).toEqual({ url: link, body });

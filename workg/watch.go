@@ -1251,6 +1251,18 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 				return m, cmd
 			}
 		}
+		// One key opens a draft of the worker: e for edit instructions, c for
+		// a comment.
+		if (key == "e" || key == "c") && !v.Paste && !m.review && (m.section == "issue" || m.section == "inbox") {
+			if i, ok := m.current(); ok {
+				kind := map[string]string{"e": "pull-edits", "c": "comment"}[key]
+				if kind == "pull-edits" && i.Edits != nil && supports(i, kind) || kind == "comment" && i.Comment != nil && supports(i, kind) {
+					m.returnTo = m.section
+					cmd = m.action(kind)
+					return m, cmd
+				}
+			}
+		}
 		if key == "e" && !v.Paste && !m.review && (m.section == "issue" || m.section == "inbox") {
 			i, ok := m.current()
 			if linked, label := m.editShortcut(i); ok && label != "" {

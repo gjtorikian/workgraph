@@ -142,6 +142,12 @@ func (m model) readingPage(i client.Issue, w, h int) readingPage {
 	case m.section == "tool" || m.background():
 		keys = []string{"Esc back", "Space page", "G end"}
 	case m.section == "inbox":
+		if i.Edits != nil && supports(i, "pull-edits") {
+			keys = append(keys, "e Start edits")
+		}
+		if i.Comment != nil && supports(i, "comment") {
+			keys = append(keys, "c Post comment")
+		}
 		if _, label := m.editShortcut(i); label != "" {
 			keys = append(keys, "e "+label)
 		} else if hasLocalEdits(i) {
@@ -155,6 +161,12 @@ func (m model) readingPage(i client.Issue, w, h int) readingPage {
 		}
 		keys = append(keys, "↵ Focus")
 	default:
+		if i.Edits != nil && supports(i, "pull-edits") {
+			keys = append(keys, "e Start edits")
+		}
+		if i.Comment != nil && supports(i, "comment") {
+			keys = append(keys, "c Post comment")
+		}
 		if _, label := m.editShortcut(i); label != "" {
 			keys = append(keys, "e "+label)
 			if _, placeholder := m.prompt(); placeholder != "" {

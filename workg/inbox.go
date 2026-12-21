@@ -196,6 +196,13 @@ func humanState(i client.Issue) string {
 		return "new commits"
 	}
 	label := i.Label()
+	// A draft of the worker waits for the operator. Tell that in the row.
+	if label == "delivered" && i.Edits != nil && supports(i, "pull-edits") {
+		return "edits ready to start"
+	}
+	if label == "delivered" && i.Comment != nil && supports(i, "comment") {
+		return "comment ready to post"
+	}
 	if label == "delivered" && reviewTask(i) {
 		return "review ready"
 	}
@@ -237,6 +244,18 @@ func supports(i client.Issue, action string) bool { return slices.Contains(i.Act
 func canSuggest(i client.Issue) bool {
 	return i.Task == nil && supports(i, "review-again") && i.PR != nil && i.PR.Head != "" && !i.PR.Changed
 }
+
+// draftAction returns the action that starts or posts a draft of the worker,
+// or an empty text. Edit instructions come before a comment.
+func draftAction(i client.Issue) string {
+	if i.Edits != nil && supports(i, "pull-edits") {
+		return "pull-edits"
+	}
+	if i.Comment != nil && supports(i, "comment") {
+		return "comment"
+	}
+	return ""
+}
 func (m model) prompt() (kind, placeholder string) {
 	if m.offline || m.review || m.filter {
 		return "", ""
@@ -254,6 +273,10 @@ func (m model) prompt() (kind, placeholder string) {
 		switch {
 		case supports(i, "answer"):
 			return "answer", "Answer this question…"
+		case draftAction(i) == "pull-edits":
+			return "pull-edits", "Start edits…"
+		case draftAction(i) == "comment":
+			return "comment", "Post comment…"
 		case reviewTask(i) && supports(i, "follow-up"):
 			if canEditReview(i) {
 				return "follow-up", "Ask or request edits…"

@@ -2131,10 +2131,10 @@ export class Tasks {
         ? `The host limits the time of this review to about ${span(wrapUp.ms)}. Read the changes of highest risk first. When the time is used, each tool result ends with a line that starts with ${wrapUp.marker}. Only the host can write that marker. Then start no new line of investigation, finish only a check that an open finding needs, and return your result. Name each area that you did not read as a limit, not as a finding. `
         : "") +
       (commentUrl
-        ? "You cannot post to GitHub. If the operator asks you to post or to comment on the PR, write the comment for the readers of the PR and put it last in your result, after a line that has only WORKGRAPH_COMMENT: and nothing more. Put no other text after the comment. The host shows the comment to the operator, who can change it, and the host posts it. "
+        ? "You cannot post to GitHub. If the operator asks you to post or to comment on the PR, write the comment for the readers of the PR and put it last in your result, after a line that has only WORKGRAPH_COMMENT: and nothing more. Put no other text after the comment. Before that line, tell the operator in one sentence that nothing is posted and that the action Post comment posts the text. Do not say that the host posts it by itself. "
         : "") +
       (editUrl
-        ? "You cannot change or push code in this task. If the operator asks you to fix, change or push code for the PR, do not try. Put the instructions for the engineer who makes the change last in your result, after a line that has only WORKGRAPH_EDITS: and nothing more. Write WORKGRAPH_EDITS: push on that line only when the operator asks for a push. Start the instructions with one short line that names the change. Then tell what to change, where, and how to verify it. Put no other text after the instructions. The host shows them to the operator, who can change them, and the host starts the work in a separate checkout at the head of the PR. "
+        ? "You cannot change or push code in this task. If the operator asks you to fix, change or push code for the PR, do not try. Put the instructions for the engineer who makes the change last in your result, after a line that has only WORKGRAPH_EDITS: and nothing more. Write WORKGRAPH_EDITS: push on that line only when the operator asks for a push. Start the instructions with one short line that names the change. Then tell what to change, where, and how to verify it. Put no other text after the instructions. Before that line, tell the operator in one sentence that nothing started and that the action Start edits begins the work in a separate checkout at the head of the PR. Do not say that the host starts the work by itself. "
         : "") +
       "If essential input is missing, stop and return only WORKGRAPH_QUESTION: followed by your question. Otherwise return the result as plain text.\n" +
       JSON.stringify(context);
@@ -2307,8 +2307,14 @@ export class Tasks {
       const body = draft?.[2]?.trim();
       if (body) {
         t.comment = { url: commentUrl!, body, run: latest(t).run };
+        // The first line is from the host: it tells what the operator must
+        // do. A worker can write that the host posts by itself.
         const note = draft![1]!.trim();
-        output = (note ? note + "\n\nDraft comment:\n\n" : "") + body;
+        output =
+          "Not posted. Use the action Post comment to post this text." +
+          (note ? "\n\n" + note : "") +
+          "\n\nDraft comment:\n\n" +
+          body;
       }
       // The same form for edit instructions. The word "push" on the marker
       // line records the request for a push. The operator sees it before the
@@ -2329,11 +2335,11 @@ export class Tasks {
         };
         const note = brief![1]!.trim();
         output =
-          (note ? note + "\n\n" : "") +
           (brief![2]
-            ? "Edit instructions, with a push after checks:"
-            : "Edit instructions:") +
-          "\n\n" +
+            ? "Not started. Use the action Start edits to begin. The host then pushes to the PR after checks."
+            : "Not started. Use the action Start edits to begin. No push was requested.") +
+          (note ? "\n\n" + note : "") +
+          "\n\nEdit instructions:\n\n" +
           instructions;
       }
       latest(t).output = question || output;
