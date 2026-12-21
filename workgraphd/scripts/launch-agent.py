@@ -10,6 +10,7 @@ parser.add_argument('--port',default='4520',type=int)
 parser.add_argument('--active',action='store_true')
 parser.add_argument('--dotnet-root',help='Absolute path to a .NET SDK installation for Workgraph checks')
 parser.add_argument('--rustup-bin', help='Absolute directory with the rustup, cargo and rustc proxies')
+parser.add_argument('--ruby-shims', help='Absolute directory with the ruby, gem and bundle shims of a Ruby version manager')
 a=parser.parse_args()
 if a.active and a.port!=4517:
     parser.error("Active cutover uses port 4517")
@@ -45,6 +46,19 @@ if a.rustup_bin is not None:
         parser.error('Expected rustup, cargo and rustc executables under --rustup-bin')
     # A version probe through cargo in a project can download a toolchain.
     # Leave that to the check inside the chosen project.
+    env['PATH'] = root + os.pathsep + env['PATH']
+if a.ruby_shims is not None:
+    if not os.path.isabs(a.ruby_shims) or os.pathsep in a.ruby_shims:
+        parser.error('--ruby-shims requires one absolute directory')
+    root = os.path.normpath(a.ruby_shims)
+    if not all(os.path.isfile(os.path.join(root, name)) and
+               os.access(os.path.join(root, name), os.X_OK)
+               for name in ('ruby', 'gem', 'bundle')):
+        parser.error('Expected ruby, gem and bundle executables under --ruby-shims')
+    # Without the shims, a check finds the Ruby of macOS, which has an old
+    # Bundler. A shim selects the Ruby that the .ruby-version file of each
+    # checkout names. A version probe here has no checkout, so leave it to
+    # the check inside the project.
     env['PATH'] = root + os.pathsep + env['PATH']
 for key in ['PI_CODING_AGENT_DIR','WORKGRAPH_STORE','XDG_CONFIG_HOME','XDG_STATE_HOME']:
     if os.getenv(key):

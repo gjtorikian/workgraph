@@ -86,6 +86,38 @@ it.runIf(process.platform === "darwin")(
 );
 
 it.runIf(process.platform === "darwin")(
+  "puts Ruby shims first so that a check gets the Ruby of its checkout",
+  () => {
+    const root = mkdtempSync(join(tmpdir(), "ruby-shims-"));
+    const using = (bin: string) =>
+      render("--active", "4517", "--ruby-shims", bin).EnvironmentVariables;
+    try {
+      expect(() => using("relative")).toThrow("one absolute directory");
+      expect(() => using(root + ":/bin")).toThrow("one absolute directory");
+      expect(() => using(root)).toThrow("Expected ruby, gem and bundle");
+      for (const tool of ["ruby", "gem", "bundle"]) {
+        const file = join(root, tool);
+        writeFileSync(file, "#!/bin/sh\necho managed\n");
+        chmodSync(file, 0o700);
+      }
+      const env = using(root);
+      expect(env.PATH).toBe(
+        root + ":" + render("--active", "4517").EnvironmentVariables.PATH,
+      );
+      // The check finds the shim, not the Ruby of the system.
+      expect(
+        execFileSync("/bin/sh", ["-c", "bundle --version"], {
+          env,
+          encoding: "utf8",
+        }).trim(),
+      ).toBe("managed");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+it.runIf(process.platform === "darwin")(
   "places the chosen .NET SDK before a runtime on the service path",
   () => {
     const root = mkdtempSync(join(tmpdir(), "workgraph sdk "));
