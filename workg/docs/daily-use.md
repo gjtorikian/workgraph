@@ -183,6 +183,8 @@ If you pasted a GitHub files tab URL such as `can you review https://github.com/
 
 ### Ask about a specific item
 
+A question can name a different PR, for example `does https://github.com/example/demo/pull/19 supersede this?` or `compare this with example/demo#19`. A reviewer cannot open links, so the host reads each PR that your request names. The reviewer gets its state, title, description, changed files and patch as data. A bare number such as `#2` is not read as a PR, because it can be the number of a finding. A task that has a shell reads GitHub by itself.
+
 Highlight a task to see the latest request and result. During a review, look for the start time, last update and tool count. To read the tool output, press **Enter** to focus the details and **Enter** again to choose a run.
 
 In the focused view, **p** opens the numbered plan. **o** opens the full context, including the original request and saved reports. **Space** pages down, **g** jumps to the top, **G** jumps to the end and **Esc** returns to your place. A plan awaiting approval stays on the main screen. Pi may have shortened individual steps when saving the plan.

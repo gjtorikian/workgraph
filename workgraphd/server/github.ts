@@ -1465,6 +1465,59 @@ export async function pullEvidence(cwd: string, url: string) {
       ),
   };
 }
+// Read one PR that the operator named in a request, so that a worker with no
+// network can answer a question about it. The PR can be open, merged or
+// closed. Each text is untrusted data for the worker. The patch has no size
+// limit, as for a reviewed PR.
+export async function mentionedPull(cwd: string, url: string) {
+  const ref = parsePullRequestUrl(url);
+  if (!ref) throw new Error("Not a PR link");
+  const rows = parseGhRows(
+    await ghRunner(cwd, [
+      "pr",
+      "view",
+      ref.url,
+      "--json",
+      "url,state,isDraft,title,body,author,baseRefName,headRefName,headRefOid,mergedAt,closedAt,additions,deletions,changedFiles,files",
+    ]),
+    "pr view",
+  );
+  const row = rows[0];
+  if (
+    rows.length !== 1 ||
+    !row ||
+    text(row.url).toLowerCase() !== ref.url.toLowerCase()
+  )
+    throw new Error("GitHub gave a different PR");
+  const patch = await ghRunner(cwd, [
+    "pr",
+    "diff",
+    ref.url,
+    "--color",
+    "never",
+  ]).catch(() => "");
+  return {
+    url: ref.url,
+    state: text(row.state),
+    draft: row.isDraft === true,
+    title: clean(text(row.title), 300),
+    description: clean(text(row.body), 8000),
+    author: isRecord(row.author) ? text(row.author.login).slice(0, 80) : "",
+    base: text(row.baseRefName).slice(0, 200),
+    branch: text(row.headRefName).slice(0, 200),
+    headSha: text(row.headRefOid).slice(0, 64),
+    mergedAt: text(row.mergedAt) || undefined,
+    closedAt: text(row.closedAt) || undefined,
+    additions: Number(row.additions) || 0,
+    deletions: Number(row.deletions) || 0,
+    // GitHub gives the first 100 files. The count is for all files.
+    fileCount: Number(row.changedFiles) || undefined,
+    files: (Array.isArray(row.files) ? row.files : []).flatMap((f) =>
+      isRecord(f) && text(f.path) ? [text(f.path).slice(0, 400)] : [],
+    ),
+    patch,
+  };
+}
 export async function reviewPatch(cwd: string, url: string, head: string) {
   return (await reviewSource(cwd, url, head, false)).patch;
 }
