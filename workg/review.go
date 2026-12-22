@@ -40,14 +40,6 @@ func (e reviewEditor) lines(w, h int, enabled bool) []string {
 	return window(input, min(cursor, len(input)-1), min(4, max(1, h/4)))
 }
 
-func mergeRequest(text string) bool {
-	switch strings.ToLower(strings.Join(strings.Fields(text), " ")) {
-	case "/merge", "merge", "merge it", "please merge", "approve & merge", "approve and merge", "squash merge":
-		return true
-	}
-	return false
-}
-
 func (m model) canMerge(i client.Issue) bool {
 	return !m.offline && m.mergeResult == "" && i.PR != nil && i.PR.State == "OPEN" &&
 		i.PR.Head != "" && slices.Contains(i.Actions, "merge") &&
@@ -173,7 +165,7 @@ func (m *model) reviewKey(k tea.KeyMsg) tea.Cmd {
 			m.notice = "Shorten your message to 4,000 characters"
 		case i.Target != e.target:
 			m.notice = "Review changed · Esc clears draft"
-		case mergeRequest(text):
+		case text == "/merge":
 			if !m.canMerge(i) {
 				m.notice = "Merge unavailable for this review"
 				return nil
@@ -186,9 +178,6 @@ func (m *model) reviewKey(k tea.KeyMsg) tea.Cmd {
 			return sendReview(obj{"kind": "merge", "target": i.Target, "headSha": pr.Head, "confirmed": true})
 		case !ok || i.PR == nil || !slices.Contains(i.Actions, "review-again"):
 			m.notice = "Wait for Pi to finish first"
-		case requestsEdits(text):
-			// A restricted review-session host exposes no editing action.
-			m.notice = "This session can’t edit files. Open the PR in the Workgraph Inbox to start local edits."
 		default:
 			m.busy = true
 			return sendReview(projectQuestion(i, text))

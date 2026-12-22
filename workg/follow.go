@@ -1,0 +1,131 @@
+package main
+
+import (
+	"strings"
+	"unicode/utf8"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/gjtorikian/workgraph/workg/client"
+)
+
+// All three clients ask the same host. A model response contains no action,
+// instructions, URL, head or confirmation. Build these from the bound card.
+type followPlan struct {
+	HostID string        `json:"hostId"`
+	Target client.Target `json:"target"`
+	Intent string        `json:"intent"`
+}
+
+func planFollowUp(i client.Issue, text string) (string, error) {
+	var plan followPlan
+	err := cli.Post(ctx, "/follow-up-plans", obj{"hostId": cli.Meta.HostID, "target": i.Target, "instructions": text}, &plan)
+	if err != nil {
+		return "", err
+	}
+	if plan.HostID != cli.Meta.HostID || plan.Target != i.Target {
+		return "", fail(4, "The selected card changed. Refresh before sending.")
+	}
+	switch plan.Intent {
+	case "work", "question", "review", "deliver", "push", "edit-push", "cancel-push":
+		return plan.Intent, nil
+	case "merge":
+		return "", fail(4, "Open the PR review and confirm the merge there. Nothing merged.")
+	default:
+		return "", fail(4, "Unknown follow-up intent. Nothing started.")
+	}
+}
+
+func followChoice(i client.Issue, text, intent string) (taskChoice, error) {
+	c := projectEditChoice(i, text)
+	switch intent {
+	case "question":
+		if canSuggest(i) {
+			if utf8.RuneCountInString(text) > 4000 {
+				return taskChoice{}, fail(4, "Shorten your question to 4,000 characters.")
+			}
+			c.Action = projectQuestion(i, text)
+		} else if i.Task == nil {
+			return taskChoice{}, fail(4, "Use workg why for a read-only question. Nothing started.")
+		}
+	case "review":
+		if !supports(i, "review-again") || i.PR == nil {
+			return taskChoice{}, fail(4, "Choose the PR to review.")
+		}
+	case "work", "edit-push":
+		if reviewTask(i) || canSuggest(i) {
+			var err error
+			c, err = reviewEditChoice(i, text)
+			if err != nil {
+				return taskChoice{}, err
+			}
+		}
+		if intent == "edit-push" {
+			c.confirm = "Edit and push after checks and review"
+		}
+	case "push":
+		c.confirm = "Push the verified change to this PR"
+	case "cancel-push":
+		c.confirm = "Cancel the queued push"
+	default:
+		return taskChoice{}, fail(4, "Choose an action first.")
+	}
+	if c.confirm != "" {
+		if i.PR == nil || i.PR.Changed || i.PR.Head == "" {
+			return taskChoice{}, fail(4, "Check the current PR first. Nothing pushed.")
+		}
+		if intent == "edit-push" && (reviewTask(i) || canSuggest(i)) {
+			if !canPushEdits() {
+				return taskChoice{}, fail(4, "This host cannot push review edits.")
+			}
+			c.Action["pushReviewedHead"] = i.PR.Head
+		} else {
+			c.Action["operation"] = intent
+		}
+	}
+	return c, nil
+}
+
+type plannedFollowUp struct {
+	target       client.Target
+	text, intent string
+	choice       taskChoice
+	err          error
+}
+
+func (m *model) planReply(i client.Issue, text string) tea.Cmd {
+	m.busy, m.notice = true, "Interpreting follow-up with planner…"
+	return func() tea.Msg {
+		v := plannedFollowUp{target: i.Target, text: text}
+		v.intent, v.err = planFollowUp(i, text)
+		if v.err == nil && v.intent != "deliver" {
+			v.choice, v.err = followChoice(i, text, v.intent)
+		}
+		return v
+	}
+}
+
+func (m *model) applyReply(v plannedFollowUp) tea.Cmd {
+	m.busy = false
+	if v.err != nil {
+		m.notice = v.err.Error()
+		return nil
+	}
+	i, ok := m.current()
+	if !ok || (i.PR != nil && i.PR.Changed && v.intent != "review") || m.offline || m.section != "compose" || (m.editing != "follow-up" && !m.feedback) || i.Target != v.target || i.Target != m.bound.Target || strings.TrimSpace(m.draft) != v.text {
+		m.notice = "Follow-up changed. Nothing started."
+		return nil
+	}
+	if v.intent == "deliver" {
+		return m.action("deliver")
+	}
+	if v.choice.confirm != "" {
+		m.showEditChoice(v.choice)
+		m.notice = "Confirm this action · Esc cancels"
+		return nil
+	}
+	m.editing = val(v.choice.Action, "kind")
+	m.feedback = m.editing == "review-again"
+	m.busy = true
+	m.notice = "Sending follow-up…"
+	return sendReview(v.choice.Action)
+}

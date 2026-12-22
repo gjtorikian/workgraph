@@ -4,7 +4,7 @@ local ctx={session_id="session:1",block_id="block:1"}
 local stale_delivery=false
 local named_url="https://github.com/example/platform/pull/17"
 local slack_link="review https://example.slack.com/archives/C0123/p1700000000000001"
-local last_picker,host_notices,batch_plan,latest_action,edit_action,previous_request,plan_only
+local last_picker,host_notices,batch_plan,latest_action,edit_action,previous_request,reply_intent
 -- Each step of a flow must use its pick or its text. A value that stays is a step that left the flow.
 local function used() assert(#picks==0 and #prompts==0,"a pick or a text was not used") end
 local task_links, url_opened, open_error, copied, example_plan
@@ -72,8 +72,12 @@ rex={
     assert(argv[7]==(view.issues[1].related and view.issues[1].related.ref or "demo/i"))
     opened=opened+1
   elseif argv[6]=="edit-preview" then
-    assert(opts.stdin.hostId=="h" and opts.stdin.target==view.issues[1].target and opts.stdin.reviewPush)
-    data={hostId="h",action=edit_action,location="/repos/docs",askOnly=not edit_action,headSha=view.issues[1].pullRequest.headSha,url=view.issues[1].pullRequest.url,startLocal=not opts.stdin.explicit and not plan_only}
+    assert(opts.stdin.hostId=="h" and opts.stdin.target==view.issues[1].target)
+    local pr=view.issues[1].pullRequest or {}
+    local kind=view.issues[1].canSuggest and "review-again" or "follow-up"
+    local action=edit_action or {target=opts.stdin.target,kind=kind,instructions=opts.stdin.instructions,headSha=pr.headSha,url=pr.url}
+    data={hostId="h",target=opts.stdin.target,intent=reply_intent,action=action,location="/repos/docs",
+      headSha=pr.headSha,url=pr.url,confirmation=action.pushReviewedHead and "Edit and push after checks and review" or ""}
   elseif argv[6]=="details" then
     data={hostId="h",editRequest=previous_request,links=task_links,plan=example_plan,runs={{traceId="t",role="tester",state="failed"}},events={{kind="tool-end",tool="read",summary="Missing file"}}}
   elseif argv[6]=="resolve" then data={hostId="h",action=latest_action or {kind="review",projectId="demo",url="https://github.com/example/demo/pull/1",headSha="abc"}}
@@ -161,7 +165,12 @@ assert(actions.workgraph_deliver({session_id="other"}).skipped)
 picks={"1"};assert(actions.workgraph_deliver(ctx).skipped)
 assert(last_picker.items[1].id=="send" and last_picker.items[1].detail=="workgraph/change")
 assert(last_picker.items[3].title=="fix: Change the notes" and last_picker.items[7].title=="- Three")
-picks={"1"};prompts={"make a PR"};assert(actions.workgraph_follow_up(ctx).skipped)
+reply_intent="deliver"
+for _,text in ipairs({"Send it upstream for the team to see","make a PR","commit and push","can you ommit and push","commit and push deliver REF","workg deliver demo/i --preview"}) do
+  picks={"1"};prompts={text};assert(actions.workgraph_follow_up(ctx).skipped)
+  assert(last_picker.items[1].id=="send" and last_picker.items[1].detail=="workgraph/change")
+  used()
+end
 picks={"1"};prompts={"make a PR"};assert(actions.workgraph_run(ctx).skipped)
 assert(#sent==8)
 stale_delivery=true
@@ -171,6 +180,7 @@ picks={"1","deliver"};assert(actions.workgraph_inspect(ctx).skipped)
 assert(#sent==8)
 picks={"1","send"};prompts={"Please make a PR!"};actions.workgraph_follow_up(ctx)
 assert(#sent==9 and sent[9].action.kind=="deliver" and sent[9].action.target==target)
+reply_intent="work"
 picks={"1"};prompts={"don't make a PR"};actions.workgraph_follow_up(ctx)
 assert(#sent==10 and sent[10].action.kind=="follow-up");used()
 picks={"1","send"};actions.workgraph_deliver(ctx)
@@ -320,12 +330,6 @@ first.canSuggest=true
 first.pullRequest.changed=false
 view.issues[1]=first
 edit_action={kind="follow-up",target=first.target,instructions=previous_request}
--- The host read an edit request in a reply. One row shows the edit plan. Esc cancels.
-plan_only=true
-picks={"1"};prompts={previous_request}
-assert(actions.workgraph_follow_up(ctx).skipped and #sent==23)
-assert(#last_picker.items==1 and last_picker.items[1].title=="Start local edits" and last_picker.items[1].subtitle:find("Project worktree",1,true))
-plan_only=nil
 picks={"1","review-again"};prompts={previous_request}
 assert(actions.workgraph_inspect(ctx).state=="applied" and sent[24].action.kind=="follow-up")
 picks={"1"};prompts={previous_request}
@@ -346,6 +350,8 @@ picks={"1"};prompts={approve}
 assert(actions.workgraph_follow_up(ctx).skipped and #sent==25)
 edit_action.pushReviewedHead=private.pullRequest.headSha
 picks={"1"};prompts={approve}
+assert(actions.workgraph_follow_up(ctx).skipped and #sent==25 and last_picker.items[1].title=="Edit and push after checks and review")
+picks={"1","send"};prompts={approve}
 assert(actions.workgraph_follow_up(ctx).state=="applied" and sent[26].action.pushReviewedHead==private.pullRequest.headSha)
 edit_action=nil
 view.issues[1]=prev

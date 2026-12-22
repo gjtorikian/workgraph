@@ -24,6 +24,20 @@ describe("resolveTier", () => {
     });
   });
 
+  it("prefers the latest minor release and its undated alias just like the planner", () => {
+    const models = [
+      "family-5",
+      "family-5-1",
+      "family-5-2",
+      "family-5-2-20261201",
+      "family-5-2026-12-22",
+    ].map((id) => ({ provider: "pi", id }));
+    expect(resolveTier(models, "pi/family-5*").model).toBe("pi/family-5-2");
+    expect(resolveTier(models.slice(3), "pi/family-5*").model).toBe(
+      "pi/family-5-2-20261201",
+    );
+  });
+
   // Same version tuple prefix: pi-workgraph prefers the undated alias.
   it("prefers the shorter id when versions tie", () => {
     const tied = [

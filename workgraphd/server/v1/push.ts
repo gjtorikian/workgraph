@@ -49,7 +49,7 @@ export async function pushTarget(
   const link = issuePullRequest(i);
   if (!link)
     stop(
-      "No existing branch is linked to this card. Use workg deliver REF for a new PR. Nothing pushed.",
+      'No existing branch is linked to this card. Choose "Make a PR" after verification. Nothing pushed.',
     );
   const cwd = v.entry(p).path;
   return resolvePushTarget(

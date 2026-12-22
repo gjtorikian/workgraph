@@ -96,53 +96,35 @@ local function forHost(binary, profile, host, rehearsal)
     return preview(data,{kind="import",projectId=item.projectId,urls={item.url}},item.project,"Import and start work",item.url)
   end
   local perform
-  local function wants_pr(text)
-    local words=text:lower():gsub("%s+"," "):gsub("^ ",""):gsub("[ .!?]+$","")
-    words=words:gsub("^please ",""):gsub(" please$",""):gsub(" pull request$"," pr")
-    return words:match("^make a pr$") or words:match("^create a pr$") or words:match("^open a pr$")
-      or words:match("^make pr$") or words:match("^create pr$") or words:match("^open pr$")
-      or words:match("^make the pr$") or words:match("^create the pr$") or words:match("^open the pr$")
-  end
-  local function review_reply(data, v, text, explicit)
+  local delivery
+  local function reply(data,v,text,explicit)
     local request=text:match("^%s*(.-)%s*$")
-    local result=cli({"rex","edit-preview"},{hostId=host,target=v.target,instructions=request,explicit=explicit,reviewPush=true})
-    local a,pr=result.action,v.pullRequest
-    if result.askOnly and not explicit then
-      if v.canSuggest then
-        if not pr or not pr.headSha or pr.changed then return skip("Review the latest commit first") end
-        local feedback={kind="review-again",target=v.target,projectId=v.target.projectId,
-          headSha=pr.headSha,url=pr.url,instructions=request}
-        return send(data,feedback)
-      end
-      return send(data,{kind="follow-up",target=v.target,instructions=request})
+    local plan=cli({"rex","edit-preview"},{hostId=host,target=v.target,instructions=request,explicit=explicit})
+    local function matches(t)
+      return t and t.projectId==v.target.projectId and t.issueId==v.target.issueId and t.version==v.target.version
     end
-    if not a or not a.target or not enabled(v.actions,a.kind)
-        or a.target.projectId~=v.target.projectId or a.target.issueId~=v.target.issueId or a.target.version~=v.target.version
-        or a.instructions~=request or not pr or pr.changed or not pr.headSha or not result.location then
+    if not matches(plan.target) then return skip("Card changed. Preview again.") end
+    if not explicit and plan.intent=="deliver" then return delivery(data,v) end
+    local a,pr=plan.action,v.pullRequest
+    if not a or not matches(a.target) or a.instructions~=request or not enabled(v.actions,a.kind)
+        or (a.kind~="review-edits" and a.kind~="follow-up" and a.kind~="review-again") then
+      return skip("Follow-up changed. Preview again.")
+    end
+    if a.kind~="follow-up" and (not pr or pr.changed or not pr.headSha or a.headSha~=pr.headSha or a.url~=pr.url) then
       return skip("Review changed. Preview again.")
     end
-    local title="Local edits · "..(v.label or v.ref).." · "..pr.headSha:sub(1,8)
-    local function start(detail)
-      if a.pushReviewedHead then
-        if explicit or a.pushReviewedHead~=pr.headSha or not enabled(data.capabilities,"review-edit-push")
-            or not enabled(data.commands,a.kind) then return skip("Review changed. Preview again.") end
-        return cli({"submit"},{hostId=host,commandId=data.commandId,action=a})
+    if a.kind=="review-edits" and (not v.reviewTask or not a.workspaceVersion) then return skip("Review changed. Preview again.") end
+    if a.pushReviewedHead or a.operation then
+      if explicit or not pr or pr.changed or not pr.headSha or plan.headSha~=pr.headSha or plan.url~=pr.url
+         or not plan.confirmation or plan.confirmation=="" or (a.pushReviewedHead and
+           (not enabled(data.capabilities,"review-edit-push") or a.pushReviewedHead~=pr.headSha)) then
+        return skip("Check the PR before confirming.")
       end
-      if not explicit and result.startLocal==true and enabled(data.commands,a.kind) then
-        return cli({"submit"},{hostId=host,commandId=data.commandId,action=a})
-      end
-      -- The operator chose the edit action and typed the request.
-      if explicit then return send(data,a) end
-      return preview(data,a,title,"Start local edits",detail)
+      return preview(data,a,pr.url,plan.confirmation,pr.headSha:sub(1,8).." · "..request)
     end
-    if v.canSuggest and a.kind=="follow-up" and result.headSha==pr.headSha and result.url==pr.url then
-      return start(request.." · Project worktree · "..v.ref)
-    end
-    if not v.reviewTask or a.kind~="review-edits" or a.headSha~=pr.headSha or a.url~=pr.url
-        or not a.workspaceVersion then return skip("Review changed. Preview again.") end
-    return start(request.." · Separate copy of "..result.location.." · No push or PR")
+    return send(data,a)
   end
-  local function delivery(data,v)
+  delivery=function(data,v)
     if not enabled(data.commands,"deliver") or not enabled(v.actions,"deliver") then return skip("No verified change for a new PR") end
     local plan=cli({"deliver","--preview",v.ref})
     local a=plan.action
@@ -194,7 +176,7 @@ local function forHost(binary, profile, host, rehearsal)
     local text,why=input("What would you like to do?",nil,"Preview")
     if text then text=text:match("^%s*(.-)%s*$") end
     if not text then return skip(why) end
-    if wants_pr(text) then return perform(ctx,"deliver") end
+    if text:lower()=="make a pr" then return perform(ctx,"deliver") end
     if text:lower()=="review this" then return perform(ctx,"review") end
     local plans=cli({"run","--preview","-"},text)
     local selected=plans.choices[1]
@@ -337,7 +319,7 @@ local function forHost(binary, profile, host, rehearsal)
         end
       end
       local active=not rehearsal and data.session and data.session~="" and ctx.session_id==data.session
-      local reply_hint=enabled(data.capabilities,"review-edit-push") and '“Make the edits” pushes after checks and review' or "Edit requests start local work"
+      local reply_hint=enabled(data.capabilities,"review-edit-push") and 'Push requests need confirmation' or "Edit requests start local work"
       local plan=active and enabled(v.actions,"approve-plan") and v.attention and v.attention.planId and report.plan
       if plan then
         table.insert(runs,{id="approve-plan",title="Approve plan",subtitle=plan})
@@ -388,13 +370,13 @@ local function forHost(binary, profile, host, rehearsal)
         return send(data,{kind="approve-plan",target=v.target,planId=v.attention.planId})
       end
       if chosen=="push" and can_push then
-        return send(data,{kind="follow-up",target=v.target,instructions="push"})
+        return send(data,{kind="follow-up",target=v.target,instructions="push",operation="push"})
       end
       if chosen=="review-edits" and not rehearsal and enabled(v.actions,"review-edits") then
         if not data.session or data.session=="" or ctx.session_id~=data.session then return skip("Open the Workgraph session first") end
         local value,reason=input("What should change?",report.editRequest)
         if not value then return skip(reason) end
-        return review_reply(data,v,value,true)
+        return reply(data,v,value,true)
       end
       if chosen=="deliver" then return perform(ctx,"deliver",v) end
       if chosen=="answer" then return perform(ctx,"answer",v) end
@@ -423,7 +405,7 @@ local function forHost(binary, profile, host, rehearsal)
       if not v.canSuggest or not pr or not pr.headSha or pr.changed then return skip("Review the latest commit first") end
       local value,why=input("Ask about this review or request edits")
       if not value then return skip(why) end
-      return review_reply(data,v,value,false)
+      return reply(data,v,value,false)
     elseif kind=="review" then
       -- The host finds the commit to review. The operator chose the review.
       action=cli({"rex","resolve"}, {hostId=host,target=v.target}).action
@@ -436,8 +418,7 @@ local function forHost(binary, profile, host, rehearsal)
       -- The host can draft the answer. Show the draft for the operator to accept or edit.
       local value, why=input(question, kind=="answer" and v.attention.suggestedAnswer or nil)
       if not value then return skip(why) end
-      if kind=="follow-up" and wants_pr(value) then return delivery(data,v) end
-      if kind=="follow-up" and (v.reviewTask or v.canSuggest) then return review_reply(data,v,value,explicit_edit) end
+      if kind=="follow-up" then return reply(data,v,value,explicit_edit) end
       if kind=="create" then action.description=value
       elseif kind=="import" then
         action.urls={}

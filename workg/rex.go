@@ -547,7 +547,6 @@ func rexCommands(root *cobra.Command) {
 					ProjectID    string
 					Instructions string
 					Explicit     bool
-					ReviewPush   bool
 				}
 				if json.NewDecoder(os.Stdin).Decode(&req) != nil || req.Host != cli.Meta.HostID {
 					return fail(4, "Host or input changed")
@@ -575,21 +574,29 @@ func rexCommands(root *cobra.Command) {
 				}
 				if name == "edit-preview" {
 					request := strings.TrimSpace(req.Instructions)
-					if !(reviewTask(i) || canSuggest(i)) || !supports(i, "follow-up") || request == "" {
-						return fail(4, "Choose the completed PR review first.")
+					if request == "" {
+						return fail(2, "Enter a follow-up first.")
 					}
-					if !req.Explicit && !requestsEdits(request) {
-						return emit(obj{"hostId": cli.Meta.HostID, "askOnly": true})
+					var c taskChoice
+					var err error
+					intent := "work"
+					if req.Explicit {
+						c, err = reviewEditChoice(i, request)
+					} else {
+						intent, err = planFollowUp(i, request)
+						if err == nil && intent != "deliver" {
+							c, err = followChoice(i, request, intent)
+						}
 					}
-					c, err := reviewEditChoice(i, request)
 					if err != nil {
 						return err
 					}
-					push := req.ReviewPush && !req.Explicit && canPushEdits() && reviewPushRequest(request)
-					if push {
-						c.Action["pushReviewedHead"] = i.PR.Head
+					res := obj{"hostId": cli.Meta.HostID, "target": i.Target, "intent": intent, "action": c.Action, "location": c.Location, "confirmation": c.confirm}
+					if i.PR != nil {
+						res["url"] = i.PR.URL
+						res["headSha"] = i.PR.Head
 					}
-					return emit(obj{"hostId": cli.Meta.HostID, "action": c.Action, "location": c.Location, "headSha": i.PR.Head, "url": i.PR.URL, "startLocal": !push && !req.Explicit && localEditRequest(request)})
+					return emit(res)
 				}
 				if name == "details" {
 					var d detail

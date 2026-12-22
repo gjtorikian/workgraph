@@ -16,8 +16,10 @@ import (
 // The interpreter has no work tools and cannot submit a command. A proposal
 // must name a visible, eligible issue or project and pass normal v1 validation.
 func interpret(text string, d *detail) error {
-	if d == nil && wantsPR(text) {
-		return fail(2, "Choose the verified result first. Use workg deliver REF.")
+	if d == nil {
+		if err := checkUnboundRequest(text); err != nil {
+			return err
+		}
 	}
 	if strings.TrimSpace(text) == "" {
 		return fail(2, "Expected a question")

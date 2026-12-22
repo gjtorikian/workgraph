@@ -568,7 +568,7 @@ func (m *model) submit() tea.Cmd {
 			}
 			return m.action("review")
 		}
-		if wantsPR(description) {
+		if newPRShortcut(description) {
 			if ok && i.Target == m.bound.Target && supports(i, "deliver") {
 				return m.action("deliver")
 			}
@@ -639,16 +639,10 @@ func (m *model) submit() tea.Cmd {
 	case "review-edits":
 		return m.previewEdits(i, t)
 	case "follow-up":
-		if canSuggest(i) {
+		if m.explicitEdit(i) {
 			return m.previewEdits(i, t)
 		}
-		if reviewTask(i) && requestsEdits(t) {
-			return m.previewEdits(i, t)
-		}
-		if wantsPR(t) {
-			return m.action("deliver")
-		}
-		a["instructions"] = t
+		return m.planReply(i, t)
 	case "comment":
 		// The host posts this text to the PR of the draft, and no other PR.
 		if i.Comment == nil {
@@ -687,17 +681,7 @@ func (m *model) submit() tea.Cmd {
 			m.notice = "Action unavailable for this issue"
 			return nil
 		}
-		if mergeRequest(t) {
-			return m.action("merge")
-		}
-		if requestsEdits(t) {
-			return m.previewEdits(i, t)
-		}
-		if !canSuggest(i) || utf8.RuneCountInString(t) > 4000 {
-			m.notice = "Check the review and 4,000 character limit"
-			return nil
-		}
-		a = projectQuestion(i, t)
+		return m.planReply(i, t)
 	default:
 		m.notice = "Action unavailable for this issue"
 		return nil
@@ -915,6 +899,9 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		m.diff = v.data
 		m.section = "diff"
 		m.scroll = 0
+	case plannedFollowUp:
+		cmd = m.applyReply(v)
+		return m, cmd
 	case editPreview:
 		m.busy = false
 		if v.err != nil {
@@ -925,10 +912,6 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		if m.offline || !ok || m.editing != "review-edits" || i.Target != m.bound.Target || !matchesEdit(v.choice, i, strings.TrimSpace(m.draft)) {
 			m.notice = "Review changed. Preview again."
 			return m, nil
-		}
-		if v.start {
-			cmd = m.startEdits(v.choice)
-			return m, cmd
 		}
 		m.showEditChoice(v.choice)
 	case deliveryPreview:
@@ -1113,7 +1096,7 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 				case "esc":
 					m.editChoice, m.notice, m.scroll = nil, "", 0
 				case "a":
-					if i, ok := m.current(); ok && m.validEdit(i) && supports(i, "follow-up") && !m.offline {
+					if i, ok := m.current(); ok && m.editChoice.confirm == "" && m.validEdit(i) && supports(i, "follow-up") && !m.offline {
 						ask := obj{"kind": "follow-up", "target": i.Target, "instructions": strings.TrimSpace(m.draft)}
 						if canSuggest(i) {
 							if utf8.RuneCountInString(m.draft) > 4000 {
@@ -1849,15 +1832,13 @@ func (m model) layout(w, h int) screenLayout {
 			if w >= 47 {
 				hints += "  ↑↓ scroll"
 			}
-		} else if m.startsEdits(m.bound) {
-			hints = "↵ start local edits  Esc cancel"
-			if canPushEdits() && reviewPushRequest(m.draft) {
-				hints = "↵ edit and push  Esc cancel"
+			if m.editChoice.confirm != "" {
+				hints = "↵ confirm  Esc cancel"
 			}
-		} else if m.offeringEdits(m.bound) {
+		} else if m.explicitEdit(m.bound) {
 			hints = "↵ preview edits  Esc cancel"
-		} else if m.editing == "follow-up" && reviewTask(m.bound) {
-			hints = "↵ ask (read-only)  Esc cancel"
+		} else if m.editing == "follow-up" || m.feedback {
+			hints = "↵ interpret reply  Esc cancel"
 		}
 		if m.inline() && m.notice == "" {
 			status = "Ctrl-J new line  ·  ←→ edit"
@@ -1880,6 +1861,9 @@ func (m model) layout(w, h int) screenLayout {
 	}
 	if m.editChoice != nil {
 		title = "Local edits · " + refLabel(m.s, m.bound)
+		if m.editChoice.confirm != "" {
+			title = "Confirm · " + refLabel(m.s, m.bound)
+		}
 	}
 	if m.review {
 		title = "REVIEW  ·  " + map[string]string{"attempts": "Reviewer runs", "events": "Run history", "tool": "Event details"}[m.section]

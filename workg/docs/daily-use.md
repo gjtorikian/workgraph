@@ -124,19 +124,21 @@ To change an existing PR, name the PR as the place of the work: `fix the lint er
 - **Request changes** with **f**, **Follow up**, or `workg follow REF "Add a regression test"`. The next version gets another review.
 - **Keep it local** with **?** then **Keep local and archive**, or `workg close REF`. This archives the result.
 - **Preview** with **Make a PR** then **Esc**, or `workg deliver REF --preview`.
-- **Open a PR** with **Make a PR** or type **make a PR** in **Follow up**. In a shell, use `workg follow REF "make a PR"` or `workg deliver REF`.
+- **Open a PR** by confirming the preview in **Make a PR**. In a shell, `workg deliver REF` publishes immediately.
 
 Use **Workgraph · New task** and type **make a PR** to choose among eligible results. Pressing **d** in the terminal opens the same preview. Check the repo, base, branch, commit message, PR title and description. **Push branch and open PR** in Rex, or **Enter** on the terminal preview, publishes. **Esc** keeps the result local. `workg deliver REF` publishes at once, and `workg deliver REF --preview` only shows the plan.
 
 Pi drafts the text from the verified change using the work host’s Deliver skills. A preview may use model credits. It never pushes or opens a PR. Workgraph reuses the draft for the same reviewed change while it remains in the host’s preview cache. If drafting fails, the verified work stays local and you can retry.
 
-Wait for **verified locally** before asking for a PR. Use `make a PR` by itself. A combined request like `open the PR, babysit` leaves the current run alone. After publication, Workgraph tracks checks and reviews for the linked PR. Fixes, replies and merges need a separate request.
+Use your own words in **Follow up** or `workg follow REF`. Your planner model receives the reply, card title, reference and status. This may incur model charges. A delivery request on a card without a linked PR opens a preview only, even in the shell. During a run, wait for **verified locally** and press **d**. A delivery request leaves the run alone and queues no push. If the planner cannot interpret the reply, nothing starts. Try a more specific request or choose an action.
+
+After publication, Workgraph tracks checks and reviews for the linked PR. Fixes, replies and merges need a separate request.
 
 Delivery creates a new branch with the exact reviewed tree. Later edits in the worktree stay out of it. An existing PR, an empty change, mismatched GitHub origins, a missing proof or a changed base prevent publication. A new review invalidates old previews. Approval and merge are separate operations. If a push or PR response is uncertain, check GitHub and `workg command UUID` before doing anything else.
 
 **If delivery needs your signature**, unlock the signer on the work host. Workgraph follows `commit.gpgSign` in the original checkout. If it reports that signing failed and nothing was pushed, the verified result is still available. Retry delivery after unlocking. Previewing the change requires no signature.
 
-**To update an existing PR**, use `workg push REF` or type **commit and push** in the linked project issue’s follow-up field. **Push verified change** in Rex does the same thing. If work is still running, the host records the request and waits for checks and independent review. Use **fix and push** to request both a fix and its publication. Type **cancel push** to withdraw a pending request. A changed PR head, a fork, the default branch or missing verification stops the push. Signing can still require you at the host. Pushing may trigger a repository’s auto-merge rules.
+**To update an existing PR**, use `workg push REF` or **Push verified change** in Rex. You can also ask for a push in a follow-up and confirm the proposed action. If work is still running, the host waits for checks and independent review. Ask to cancel a pending push to withdraw it. A changed PR head, a fork, the default branch or missing verification stops the push. Signing can still require you at the host. Pushing may trigger a repository’s auto-merge rules.
 
 A push authorizes the update to that branch only. For a new PR, use **Make a PR**. For approval or merge, use the separate review actions.
 
@@ -252,11 +254,11 @@ workg fix tasks/t-123
 
 ### Make changes after a review
 
-Open a completed review, press **Tab** and type what you want. Check the hint as you type. Press **Enter** once.
+Open a completed review, press **Tab** and type what you want. Press **Enter** to interpret the reply. Check the proposed PR and commit before confirming a push.
 
 | Your reply | What happens |
 | --- | --- |
-| `ok make the edits` or `can you push the suggested changes` | **Edit and push** applies the findings and updates the existing PR branch after checks and independent review pass. |
+| `can you push the suggested changes` | Confirm **Edit and push** to apply the findings and update the PR after checks and independent review. |
 | `make the edits locally` | **Start local edits** keeps the verified result on the host. |
 | `Handle all the MEDIUM/LOW work` | **Start local edits** sends that exact scope and the saved findings to the implementer. |
 | `Fix the failing test` | **Start local edits** starts a local task with checks and independent review. |
@@ -265,7 +267,7 @@ Open a completed review, press **Tab** and type what you want. Check the hint as
 
 In the Rex palette, choose **Workgraph · Inspect run → Ask or request edits**. To preview local work first, choose **Start local edits** or press **e** on a review with no existing edits. A saved request never grants a push. Press **Esc** to revise it, **Enter** to start, or **a** to ask the reviewer instead.
 
-In a shell, `workg follow REF "ok make the edits"` requests a push to the reviewed PR. Add `--preview` to inspect the action first. If you already have a verified edit, use `workg push tasks/EDIT_ID`. Workgraph checks the repository, branch and PR head again before pushing the verified tree. If the PR has moved, review the latest commit first. Forks and default branches cannot receive these pushes. Approval and merge are separate actions.
+In a shell, `workg follow REF "make the edits locally"` starts local work. Add `--preview` to inspect the action first. Use the Inbox to confirm a combined edit and push. If you already have a verified edit, use `workg push tasks/EDIT_ID`. Workgraph checks the repository, branch and PR head again before pushing the verified tree. If the PR has moved, review the latest commit first. Forks and default branches cannot receive these pushes. Approval and merge are separate actions.
 
 A one-off review needs a [named checkout](#name-a-checkout-without-subscribing) containing the reviewed PR commit. The original conversation stays read-only. Workgraph selects a separate task with a copy of that commit. Repeating the same request for the same review and commit returns to the existing open task, including one waiting for input or verified locally. After you archive that task, another request starts fresh. For a project PR, edits use that issue’s worktree and configured checks. Local edit requests leave GitHub alone.
 

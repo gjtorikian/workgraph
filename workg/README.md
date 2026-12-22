@@ -49,7 +49,7 @@ Use **↑↓** to scroll. **Tab** shows reviewer runs and takes you back to the 
 
 System One can skip the written plan for low-priority work. A missing score keeps planning on. Checks and independent review still apply. If a one-off repo has no default check, the Inbox asks for one. When the request links one PR in that repo, the host drafts the command. Press **a**, then **Enter** to accept the draft, or edit it first. With no draft, answer with `/check` and a single verification command for that task.
 
-A **verified** result waits locally. Use **v** to view the diff and **f** for changes. Choose **Workgraph · Make a PR** in Rex or press **d** to preview. **Enter** on the preview pushes the reviewed tree to a new branch and opens one PR. A follow-up of “make a PR” opens the same preview. Press **Esc** to leave the work local, or use `workg close REF` to archive it.
+A **verified** result waits locally. Use **v** to view the diff and **f** for changes. Choose **Workgraph · Make a PR** in Rex or press **d** to preview. **Enter** on the preview pushes the reviewed tree to a new branch and opens one PR. A follow-up asking to publish opens the same preview, including in the shell. Press **Esc** to leave the work local, or use `workg close REF` to archive it.
 
 `workg comment REF` posts the PR comment that a worker drafted on your request. Add `--preview` to read it first, or give your own text or `--body-file`. `workg fix REF` starts the edits that a read-only task drafted for its PR, with a push after checks when you asked for one. For an existing linked PR, `workg push REF` requests a verified update to that exact branch. Use `workg status` for host load and queue counts, `workg show REF` for the reason a task is waiting, and `workg reconcile` to check the outcome of an uncertain merge without retrying it.
 
@@ -64,7 +64,7 @@ workg follow REF "make a PR"
 
 Run `workg` or `workg watch`. **Needs you** holds questions and blockers. **Ready** holds completed results and reviewed changes. **Reviewing**, **Working** and **Queued** show what’s in progress and what’s waiting. **↑↓** selects a task and shows its contents immediately. On a phone the details appear under the list. Press **Space** to page through the selection. **Enter** focuses it so the arrows scroll the text and **Tab** replies. **Esc** returns to the list. In the list, **Tab** or **n** starts a new task.
 
-Open a completed review, press **Tab**, type `ok make the edits` and check for **Edit and push**. Press **Enter** once. Workgraph updates the same PR branch after checks and independent review pass, provided the head still matches. For local work, say `make the edits locally`. For an explanation, ask `How should I handle the MEDIUM findings?`.
+Open a completed review, press **Tab**, and describe what you need. The host uses your planner model to interpret the reply. Questions stay with the reviewer and edit requests start local work. If you ask to push, check the PR and confirm before Workgraph can update its branch. If the planner cannot classify a reply, your draft stays open and the card stays unchanged.
 
 The Inbox shows the edit in place of its review while it’s queued, working or waiting for an answer. Press **e** to switch between them. Both results appear when editing finishes. Press **v** to see the saved diff. With no open edit, **e** looks for a single verified result in the archive before offering a preview of new local edits.
 

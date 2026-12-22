@@ -222,6 +222,10 @@ func TestActionsSendWithNoSecondQuestion(t *testing.T) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /api/v1/meta":
 			json.NewEncoder(w).Encode(client.Meta{HostID: "local", APIMajor: 1, Commands: []string{"run", "review-again", "merge", "delete", "halt", "resume", "approve-plan"}})
+		case "POST /api/v1/follow-up-plans":
+			var req obj
+			json.NewDecoder(r.Body).Decode(&req)
+			json.NewEncoder(w).Encode(obj{"hostId": "local", "target": req["target"], "intent": "merge"})
 		case "GET /api/v1/review-targets":
 			json.NewEncoder(w).Encode([]obj{{"url": pull, "headSha": head}})
 		case "POST /api/v1/commands":
@@ -306,8 +310,7 @@ func TestActionsSendWithNoSecondQuestion(t *testing.T) {
 	if cmd := m.action("follow-up"); cmd != nil || m.busy || m.section != "compose" || m.editing != "follow-up" {
 		t.Fatal(m.section, m.editing)
 	}
-	// The word "merge" in the reply field of a project review sends the merge
-	// and closes the field.
+	// The planner may suggest a merge but only the explicit action can send it.
 	project := card
 	project.Task, project.Target.ProjectID = nil, "demo"
 	project.PR = &client.PR{URL: pull, Head: head, State: "OPEN"}
@@ -320,14 +323,11 @@ func TestActionsSendWithNoSecondQuestion(t *testing.T) {
 	}
 	press(m, "merge")
 	cmd := press(m, "enter")
-	if cmd == nil || !m.busy || m.section != "inbox" || m.editing != "" || m.draft != "" || m.feedback {
-		t.Fatal(m.notice, m.section, m.editing, m.draft)
+	if cmd == nil || !m.busy {
+		t.Fatal(m.View())
 	}
-	next, _ := m.Update(cmd())
-	*m = next.(model)
-	req, _ := sent.Load().(obj)
-	if action, _ := req["action"].(obj); action["kind"] != "merge" || action["headSha"] != head || action["confirmed"] != true {
-		t.Fatal(req)
+	if updateInbox(m, cmd()) != nil || m.busy || sent.Load() != nil || !strings.Contains(m.notice, "confirm the merge") || m.draft != "merge" {
+		t.Fatal(m.View())
 	}
 	// A merge needs the commit of a review.
 	m = &model{section: "inbox", s: client.Snapshot{HostID: "local", Issues: []client.Issue{card}}, w: 80, h: 24}

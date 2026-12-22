@@ -80,20 +80,37 @@ export function matchModels<T extends ModelRef>(
   return models.filter((model) => re.test(full ? qualified(model) : model.id));
 }
 
-function versionTuple(id: string): number[] {
-  return (id.match(/\d+/g) ?? []).map(Number);
+// Match pi-workgraph's pickNewest. A minor version beats its major
+// alias, but a dated snapshot loses to the alias for that same version.
+function versionAndDate(id: string): { version: number[]; date: number[] } {
+  const version: number[] = [];
+  const date: number[] = [];
+  for (const run of id.match(/\d{4}-\d{2}-\d{2}|\d+/g) ?? []) {
+    (run.length >= 4 ? date : version).push(Number(run.replaceAll("-", "")));
+  }
+  return { version, date };
+}
+
+/** Higher first. A tuple that extends the other is the higher one (`5-2` over `5`). */
+function compareTuples(a: number[], b: number[]): number {
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; i++) {
+    if (a[i] !== b[i]) return b[i]! - a[i]!;
+  }
+  return b.length - a.length;
 }
 
 function compareNewest(a: ModelRef, b: ModelRef): number {
-  const ta = versionTuple(a.id);
-  const tb = versionTuple(b.id);
-  const shared = Math.min(ta.length, tb.length);
-  for (let i = 0; i < shared; i++) {
-    if (ta[i] !== tb[i]) return tb[i]! - ta[i]!;
-  }
-  // Same version prefix: the shorter id (an undated alias) wins, then by id.
-  if (a.id.length !== b.id.length) return a.id.length - b.id.length;
-  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  const pa = versionAndDate(a.id);
+  const pb = versionAndDate(b.id);
+  return (
+    compareTuples(pa.version, pb.version) ||
+    // Same version: the undated alias, then the later date stamp, then the shorter id.
+    pa.date.length - pb.date.length ||
+    compareTuples(pa.date, pb.date) ||
+    a.id.length - b.id.length ||
+    (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  );
 }
 
 export interface TierResolution {

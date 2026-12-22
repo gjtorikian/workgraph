@@ -516,7 +516,7 @@ func (m model) inline() bool {
 }
 func (m model) inputTitle() string {
 	switch {
-	case m.offeringEdits(m.bound):
+	case m.editing == "review-edits":
 		return "Local edits"
 	case m.feedback:
 		return "Private review"
@@ -531,7 +531,7 @@ func (m model) inputTitle() string {
 	case m.editing == "run":
 		return "New task"
 	case reviewTask(m.bound):
-		return "Read-only reply"
+		return "Review reply"
 	case m.bound.Task != nil && supports(m.bound, "review-again"):
 		return "Private review"
 	case supports(m.bound, "review") || supports(m.bound, "review-again"):

@@ -690,6 +690,7 @@ func write(name string, args []string) error {
 				return fail(4, "Update workgraphd for linked PR pushes.")
 			}
 			a["instructions"] = "push"
+			a["operation"] = "push"
 		case "comment":
 			// The host posts the text of this command to the PR of the draft.
 			// With no text and no file, the text is the draft of the worker.
@@ -731,21 +732,30 @@ func write(name string, args []string) error {
 				return e
 			}
 			request := val(a, "instructions")
-			if wantsPR(request) {
-				return deliver(i, opt.preview)
+			intent, err := planFollowUp(i, request)
+			if err != nil {
+				return err
 			}
-			if (reviewTask(i) || canSuggest(i)) && requestsEdits(request) {
-				return fixReview(i, []string{request}, localEditRequest(request) || canPushEdits() && reviewPushRequest(request))
+			if intent == "deliver" {
+				return deliver(i, true)
 			}
-			if canSuggest(i) && asksAboutReview(request) {
-				a = projectQuestion(i, request)
+			choice, err := followChoice(i, request, intent)
+			if err != nil {
+				return err
 			}
+			a = choice.Action
 			if opt.preview {
-				return listResult(obj{"hostId": cli.Meta.HostID, "action": a}, "Follow-up for "+ref+"\n"+request)
+				return listResult(obj{"hostId": cli.Meta.HostID, "action": a, "location": choice.Location, "confirmation": choice.confirm}, "Follow-up for "+ref+"\n"+request+"\n"+choice.confirm)
+			}
+			if choice.confirm != "" {
+				if intent == "push" {
+					return fail(4, "Confirm the push in the Inbox or run workg push "+ref+". Nothing pushed.")
+				}
+				return fail(4, "Confirm this action in the Inbox. Nothing started.")
 			}
 		case "fix":
 			if k != "pull-edits" {
-				return fixReview(i, args[1:], false)
+				return fixReview(i, args[1:])
 			}
 			// The host starts a separate task at the head of the PR. With no
 			// text, the instructions are the draft of the worker.

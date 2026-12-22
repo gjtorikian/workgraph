@@ -30,47 +30,21 @@ export type ReviewBatch = {
   items: ReviewItem[];
 };
 
-const statedHead =
-  /^([a-f\d]{7,64}) is (?:the )?(?:last|latest|current) (?:commit|head)[,.]?\s+/i;
-const requestedHead =
-  /^(?:re[- ]?review|review again) (?:commit )?([a-f\d]{7,64})$/i;
-
 // A referenced SHA constrains the request. Never silently switch to a
 // different commit when a new push races the user's follow-up.
 export async function latestReviewHead(cwd: string, url: string, text = "") {
-  const { prefix } = reviewCommand(text);
+  const prefixes = text.match(/\b[a-f0-9]{7,64}\b/gi) ?? [];
   const head = await headFor(cwd, url);
-  if (prefix && !head.toLowerCase().startsWith(prefix.toLowerCase()))
+  if (
+    prefixes.some(
+      (prefix) => !head.toLowerCase().startsWith(prefix.toLowerCase()),
+    )
+  )
     throw new HttpError(
       409,
       "The requested commit is no longer the PR head. Refresh before reviewing.",
     );
   return head;
-}
-
-// Only a whole instruction asks for a new revision. "Why did you re-review?"
-// and questions about earlier findings stay bound to the reviewed revision.
-function reviewCommand(text: string) {
-  const value = text
-    .trim()
-    .replace(/\s+/g, " ")
-    .replace(/^ok(?:ay)?[,.!]? /i, "");
-  const prefix = statedHead.exec(value)?.[1];
-  const command = value
-    .replace(statedHead, "")
-    .replace(/^(?:(?:can|could|would) you )?(?:please )?/i, "")
-    .replace(/(?:,? please)?[.!?]*$/i, "");
-  const direct = !prefix && requestedHead.exec(command);
-  return direct
-    ? { command: "re-review", prefix: direct[1] }
-    : { command, prefix };
-}
-
-export function latestReviewIntent(text = "") {
-  const { command } = reviewCommand(text);
-  return /^(?:re[- ]?review(?: (?:it|this|this pr|the pr|(?:the )?(?:latest|new) (?:commit|changes?)))?|review (?:it |this |this pr |the pr )?again|review (?:the )?(?:latest|new)(?: (?:changes?|commit|revision|head))?)(?: now)?$/i.test(
-    command,
-  );
 }
 
 // Treat one explicit review request as a unit. Listing several links in a

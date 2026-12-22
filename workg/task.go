@@ -16,6 +16,7 @@ import (
 )
 
 type taskChoice struct {
+	confirm  string // Set only by the client for a separate operator confirmation.
 	Label    string `json:"label"`
 	Location string `json:"location"`
 	Action   obj    `json:"action"`
@@ -63,8 +64,8 @@ func taskCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		if wantsPR(description) {
-			return fail(2, "Choose the verified result first. Use workg deliver REF.")
+		if err := checkUnboundRequest(description); err != nil {
+			return err
 		}
 		if strings.TrimSpace(description) == "" {
 			return fail(2, "Describe a task.")

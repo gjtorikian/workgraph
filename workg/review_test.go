@@ -42,11 +42,6 @@ func TestFeedbackInReviewSession(t *testing.T) {
 	if key(tea.KeyEnter) != nil {
 		t.Fatal("blank submission")
 	}
-	typeText("Handle all the MEDIUM/LOW work")
-	if key(tea.KeyEnter) != nil || m.busy || !strings.Contains(m.notice, "Workgraph Inbox") {
-		t.Fatal("restricted review session sent an edit request as a question")
-	}
-	key(tea.KeyEsc)
 	typeText("qafjr? → 日本語")
 	key(tea.KeyLeft)
 	key(tea.KeyBackspace)
@@ -111,7 +106,7 @@ func TestReviewMergeConfirmation(t *testing.T) {
 	if view := m.View(); !strings.Contains(view, "/merge") || !strings.Contains(view, "Ask Pi") {
 		t.Fatal(view)
 	}
-	for _, msg := range []string{"Do not merge", "Is it safe to merge?", "/merge\nyes", "do a squash merge later"} {
+	for _, msg := range []string{"merge", "Approve & Merge", "Do not merge", "Is it safe to merge?", "/merge\nyes", "do a squash merge later"} {
 		m = fresh()
 		text(msg)
 		if key(tea.KeyEnter) == nil || m.editor.merging != nil || !m.busy {
@@ -141,12 +136,9 @@ func TestReviewMergeConfirmation(t *testing.T) {
 			}
 		}
 	}
-	for _, msg := range []string{"merge", "/merge", "Approve & Merge"} {
-		start(msg)
-		// A second Enter cannot send a second merge.
-		if key(tea.KeyEnter) != nil {
-			t.Fatal("sent a merge twice")
-		}
+	start("/merge")
+	if key(tea.KeyEnter) != nil {
+		t.Fatal("sent a merge twice")
 	}
 	m = fresh()
 	m.offline = true
@@ -164,7 +156,7 @@ func TestReviewMergeConfirmation(t *testing.T) {
 	}
 	m = fresh()
 	m.s.Issues[0].Actions = []string{"review", "review-again"}
-	text("merge")
+	text("/merge")
 	if key(tea.KeyEnter) != nil || m.editor.merging != nil || m.busy || strings.Contains(m.View(), "Approve & Merge") {
 		t.Fatal(m.View())
 	}
@@ -178,7 +170,7 @@ func TestReviewMergeConfirmation(t *testing.T) {
 	if m.editor.merging != nil || !strings.Contains(m.View(), "Tests still running") || m.busy {
 		t.Fatal(m.View())
 	}
-	text("merge")
+	text("/merge")
 	if key(tea.KeyEnter) == nil {
 		t.Fatal(m.View())
 	}

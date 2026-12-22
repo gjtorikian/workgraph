@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -10,12 +9,16 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// A narrow, whole-message instruction. A sentence mentioning a PR is
-// ordinary feedback. The match opens a preview and never confirms it.
-var requestPR = regexp.MustCompile("(?i)^(please )?(make|open|create) (a |the )?(pr|pull request)( please)?[.!?]*$")
+// This is a menu shortcut in New task. Free-text replies go to the planner.
+func newPRShortcut(text string) bool {
+	return strings.EqualFold(strings.TrimSpace(text), "make a PR")
+}
 
-func wantsPR(s string) bool {
-	return requestPR.MatchString(strings.Join(strings.Fields(s), " "))
+func checkUnboundRequest(text string) error {
+	if newPRShortcut(text) {
+		return fail(2, "Choose a verified result in the Inbox and press d to preview a new PR.")
+	}
+	return nil
 }
 
 type deliveryPlan struct {

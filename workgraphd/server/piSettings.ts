@@ -192,16 +192,25 @@ export async function readProjectTiers(
  * (its src/settings.ts effectiveTiers) — the repo's own settings when they
  * have one, else the machine-level settings — and never merges them role by
  * role: a repo table that leaves a role out means that role runs untiered
- * there. (A table stored with the `workgraph_tiers` tool sits between the two
- * and is not visible from here.)
+ * there. A one-shot caller can supply the workspace store reader.
  */
 export async function effectiveTier(
   repoPath: string,
   role: string,
+  stored?: (path: string) => string | undefined,
 ): Promise<TierSpec | null> {
-  const project = await readProjectTiers(repoPath);
-  const table =
-    Object.keys(project).length > 0 ? project : await readUserTiers();
+  function parseTable(value?: string): WorkgraphTiers {
+    if (!value) return {};
+    try {
+      return coerceTiers(JSON.parse(value));
+    } catch {
+      return {};
+    }
+  }
+  let table = parseTable(process.env.WORKGRAPH_TIERS);
+  if (!Object.keys(table).length) table = await readProjectTiers(repoPath);
+  if (!Object.keys(table).length) table = parseTable(stored?.(repoPath));
+  if (!Object.keys(table).length) table = await readUserTiers();
   return table[role] ?? null;
 }
 

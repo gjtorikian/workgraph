@@ -11,14 +11,7 @@ import { retained } from "../fixtures/retained.ts";
 import { Journal, hash } from "./journal.ts";
 import { Observer, eventsOf } from "./observer.ts";
 import { validator } from "./commands.ts";
-import {
-  deliveryIntent,
-  mergeIntent,
-  previewDelivery,
-  publish,
-  pushIntent,
-  pushRequest,
-} from "./delivery.ts";
+import { previewDelivery, publish } from "./delivery.ts";
 import { normalizeIssue } from "../normalize.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -47,7 +40,30 @@ let tmp: Scratch,
 let server: ChildProcess | undefined;
 let base: string, headers: Record<string, string>, hostId: string;
 const cli = fileURLToPath(new URL("../../bin/workgraphd", import.meta.url));
+function plannerReply(intent: string) {
+  fs.writeFileSync(
+    path.join(tmp.root, "planner-reply"),
+    JSON.stringify({ intent }),
+  );
+}
 function start(active = false, env: NodeJS.ProcessEnv = {}) {
+  // Isolate classification from each test's worker/draft Pi fixture.
+  const bin = path.join(tmp.root, "classifier");
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(
+    path.join(bin, "pi"),
+    `#!/bin/sh
+case " $* " in
+  *" --system-prompt "*)
+    printf '%s\\n' "$*" >> '${tmp.root}/planner-flags'
+    cat >> '${tmp.root}/planner-input'
+    if test -f '${tmp.root}/planner-reply'; then cat '${tmp.root}/planner-reply'; else echo '{"intent":"work"}'; fi
+    exit 0 ;;
+esac
+exec '${tmp.root}/pi' "$@"
+`,
+    { mode: 0o700 },
+  );
   const child = spawn(
     process.execPath,
     [
@@ -67,7 +83,18 @@ function start(active = false, env: NodeJS.ProcessEnv = {}) {
         WORKGRAPHD_STATE_DIR: path.join(tmp.root, "state"),
         WORKGRAPHD_PORT: String(port),
         WORKGRAPHD_SANDBOX: tmp.root,
-        PATH: tmp.root + ":" + process.env.PATH,
+        // Slack fixtures must resolve Pi's original npm symlink.
+        PATH: [
+          fs
+            .lstatSync(path.join(tmp.root, "pi"), { throwIfNoEntry: false })
+            ?.isSymbolicLink()
+            ? undefined
+            : bin,
+          tmp.root,
+          process.env.PATH,
+        ]
+          .filter(Boolean)
+          .join(path.delimiter),
         ...env,
       },
     },
@@ -1687,8 +1714,12 @@ exit 1
     await up(true);
     headers["X-Workgraph-Client"] = "slack";
     for (const action of [
-      { kind: "follow-up", instructions: "please fix and push" },
-      { kind: "follow-up", instructions: "commit and push" },
+      {
+        kind: "follow-up",
+        instructions: "please fix and push",
+        operation: "edit-push",
+      },
+      { kind: "follow-up", instructions: "commit and push", operation: "push" },
       { kind: "answer", instructions: "push" },
       { kind: "merge" },
       { kind: "deliver" },
@@ -2001,6 +2032,7 @@ console.log(JSON.stringify({html_url:"https://github.com/example/demo/pull/7",he
           kind: "follow-up",
           target: issue.target,
           instructions: "push",
+          operation: "push",
         };
         headers["X-Workgraph-Client"] = "slack";
         expect((await submit(push)).status).toBe(403);
@@ -2174,6 +2206,7 @@ console.log(JSON.stringify({html_url:"https://github.com/example/demo/pull/7",he
         kind: "follow-up",
         target: issue.target,
         instructions: "push",
+        operation: "push",
       };
       const pushed = await submit(push);
       expect(pushed.status, JSON.stringify(pushed.body)).toBe(200);
@@ -2274,7 +2307,9 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
 
       // The worker writes instructions and changes nothing. The word "push"
       // on the marker line records the request for a push.
+      plannerReply("edit-push");
       let drafted = await follow(first, "can you fix and push to that branch?");
+      plannerReply("work");
       expect(drafted.result).toBe(
         "Not started. Use the action Start edits to begin. The host then pushes to the PR after checks.\n\nI cannot change code here.\n\nEdit instructions:\n\n" +
           brief,
@@ -2486,39 +2521,6 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
     expect(calls()).toEqual(effects);
   });
 
-  it("recognizes only direct push instructions, never surrounding text", () => {
-    for (const text of [
-      "push",
-      "Please commit and push.",
-      "make the commit and push",
-      "push and watch checks",
-      "go ahead and push it",
-      "push it, then monitor CI",
-    ])
-      expect(pushRequest(text), text).toBe("push");
-    for (const text of [
-      "please fix and push",
-      "fix CI and push",
-      "fix it, then commit and push",
-    ])
-      expect(pushRequest(text), text).toBe("fix");
-    for (const text of [
-      "don't push",
-      "push notifications",
-      "push and pop",
-      "please fix and push notifications",
-      "I recommend push",
-      "push it?",
-      "push to main",
-      "push to PR #17",
-      "do not push",
-      "push and merge",
-      "fix and push if necessary",
-      "should I push?",
-      "review this PR that says push",
-    ])
-      expect(pushRequest(text), text).toBeUndefined();
-  });
   it("fast-forwards just the linked PR once from the approved tree, leaving other edits alone", async () => {
     const { git, bare, pathFor, calls, proof, change } = await result(
       false,
@@ -2530,6 +2532,7 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
         kind: "follow-up",
         target,
         instructions: "please commit and push",
+        operation: "push",
       };
     const response = await submit(action, commandId);
     expect(response.body.message).toBeUndefined();
@@ -2597,6 +2600,7 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
           kind: "follow-up",
           target: (await get(pathFor)).issue.target,
           instructions: "please commit and push",
+          operation: "push",
         });
       if (!signed) {
         git("config", "user.signingkey", key + "-missing");
@@ -2639,6 +2643,7 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
         kind: "follow-up",
         target,
         instructions: "push",
+        operation: "push",
       });
       expect(response.status, JSON.stringify(response.body)).toBe(409);
     }
@@ -2649,10 +2654,37 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
       kind: "follow-up",
       target,
       instructions: "push",
+      operation: "push",
     });
     expect(response.status).toBe(409);
     expect(calls()).toEqual([]);
   });
+  it("does not restart active work or queue a push for an ambiguous delivery request", async () => {
+    const { change, pathFor, calls } = await result(false, true);
+    sql(
+      dir,
+      `UPDATE issues SET status='in_progress',metadata=json_set(metadata,'$.workgraph_phase','implementing') WHERE id='${change}'`,
+    );
+    const { target } = (await get(pathFor)).issue;
+    const before = stored(dir, change);
+    plannerReply("push");
+    for (const instructions of [
+      "can you ommit and push",
+      "commit and push deliver REF",
+      "can you please commit and push?",
+      "commit and push to main",
+      "workg deliver demo/other",
+    ]) {
+      const rejected = await submit({
+        kind: "follow-up",
+        target,
+        instructions,
+      });
+      expect(rejected.status, instructions).toBe(409);
+      expect(stored(dir, change)).toEqual(before);
+    }
+    expect(calls()).toEqual([]);
+  }, 10000);
   it("queues a requested push on active work without interrupting it, and waits for review", async () => {
     const { change, pathFor, calls } = await result(false, true);
     const phase = (status: string, phase: string) =>
@@ -2670,7 +2702,12 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
     const target = (await get(pathFor)).issue.target;
     const commandId = randomUUID();
     const queued = await submit(
-      { kind: "follow-up", target, instructions: "push and watch checks" },
+      {
+        kind: "follow-up",
+        target,
+        instructions: "push and watch checks",
+        operation: "push",
+      },
       commandId,
     );
     expect(queued.body.summary, JSON.stringify(queued.body)).toContain(
@@ -2693,21 +2730,25 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
   it("binds fix and push to the new run and cancels delivery without starting another run", async () => {
     const { change, pathFor, calls } = await result(false, true);
     const id = randomUUID();
-    const act = async (instructions: string, key = randomUUID()) => {
+    const act = async (
+      operation: string,
+      instructions: string,
+      key = randomUUID(),
+    ) => {
       const { issue } = await get(pathFor);
       return submit(
-        { kind: "follow-up", target: issue.target, instructions },
+        { kind: "follow-up", target: issue.target, instructions, operation },
         key,
       );
     };
-    const fixed = await act("please fix and push", id);
+    const fixed = await act("edit-push", "please fix and push", id);
     expect(fixed.status, JSON.stringify(fixed.body)).toBe(200);
     const started = stored(dir, change);
     expect(started.metadata.workgraphd_push_request).toBe(id);
     expect(started.metadata.workgraph_phase).toBe("ready");
     expect((await get(pathFor)).issue.pushStatus).toContain("Push queued");
     expect(calls()).toEqual([]);
-    const canceled = await act("cancel push");
+    const canceled = await act("cancel-push", "cancel push");
     expect(canceled.status, JSON.stringify(canceled.body)).toBe(200);
     expect(canceled.body.summary).toContain("Push canceled");
     const next = stored(dir, change);
@@ -2737,7 +2778,12 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
     const target = (await get(pathFor)).issue.target;
     const id = randomUUID();
     const queued = await submit(
-      { kind: "follow-up", target, instructions: "commit and push" },
+      {
+        kind: "follow-up",
+        target,
+        instructions: "commit and push",
+        operation: "push",
+      },
       id,
     );
     expect(queued.status, JSON.stringify(queued.body)).toBe(200);
@@ -2788,6 +2834,7 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
     expect(input).toContain("+reviewed");
     expect(input).not.toContain("private draft");
     expect(input).toContain("issues/285");
+    plannerReply("deliver");
     expect(
       (
         await submit({
@@ -2979,82 +3026,76 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
     );
   }, 15000);
 
-  it("leaves requests about push behavior and code changes to the worker", () => {
-    for (const text of [
-      "open the PR template, check the headings",
-      "don't open a PR",
-      "create a PR review tool",
-      "Fix it and open a PR",
-    ])
-      expect(deliveryIntent(text), text).toBe(false);
-    for (const text of [
-      "push notifications",
-      "push and pop items from the stack",
-      "push.ts needs more tests",
-      "push this value into the list",
-      "do not push that change",
-      "explain how to push the changes",
-      "OK, fix the test and push",
-      "push that change detection logic into the parser",
-    ])
-      expect(pushIntent(text), text).toBe(false);
-    for (const text of [
-      "merge the two lists",
-      "merge and sort both arrays",
-      "do not merge",
-      "merge it into a map",
-    ])
-      expect(mergeIntent(text), text).toBe(false);
-  });
-
-  it("keeps the verified result when a follow-up asks to commit and push or merge", async () => {
+  it("uses the selected planner and reuses the exact preview without granting publication", async () => {
     const { pathFor, calls } = await result();
     const { target } = (await get(pathFor)).issue;
-    for (const instructions of [
-      "make the commit and push",
-      "Please commit and push.",
-      "push it",
-      "ok push that change",
-      "Okay, please push those changes!",
-      "commit this change and push it please",
-      "yes, push to the existing branch",
-      "push the fix to the PR",
-      "push it, then monitor CI",
-    ]) {
+    fs.mkdirSync(path.join(dir, ".pi"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, ".pi/workgraph.json"),
+      JSON.stringify({
+        tiers: { planner: { model: "test/plan-a", thinking: "low" } },
+      }),
+    );
+    const instructions =
+      "This looks good. Can my teammates see it upstream yet?";
+    const plan = async (text: string, t = target) =>
+      fetch(base + "/follow-up-plans", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ hostId, target: t, instructions: text }),
+      });
+    plannerReply("push");
+    expect(
+      (await plan(instructions, { ...target, version: "old" })).status,
+    ).toBe(409);
+    const preview = await (await plan(instructions)).json();
+    check("FollowUpPlan", preview);
+    expect(preview).toEqual({ hostId, target, intent: "deliver" });
+    const flags = fs.readFileSync(path.join(tmp.root, "planner-flags"), "utf8");
+    for (const option of [
+      "--model test/plan-a",
+      "--thinking low",
+      "--no-tools",
+      "--no-extensions",
+      "--no-mcp",
+      "--no-skills",
+      "--no-session",
+      "--no-context-files",
+    ])
+      expect(flags).toContain(option);
+    plannerReply("work");
+    expect(
+      (await submit({ kind: "follow-up", target, instructions })).status,
+    ).toBe(409);
+    expect(fs.readFileSync(path.join(tmp.root, "planner-flags"), "utf8")).toBe(
+      flags,
+    );
+    expect(
+      ((await (await plan("Fix push notifications")).json()) as any).intent,
+    ).toBe("work");
+    for (const intent of ["merge", "deliver", "push", "edit-push", "unclear"]) {
+      plannerReply(intent);
       const rejected = await submit({
         kind: "follow-up",
         target,
-        instructions,
+        instructions: "A new request for " + intent,
       });
-      expect(rejected.status).toBe(409);
-      expect(rejected.body.message).toContain("existing branch");
+      expect(rejected.status, intent).toBe(409);
     }
-    for (const instructions of [
-      "merge it",
-      "/merge",
-      "Approve and merge!",
-      "merge it and watch CI",
+    for (const invalid of [
+      "",
+      "not json",
+      '{"intent":"other"}',
+      '{"intent":"work","operation":"push"}',
     ]) {
+      fs.writeFileSync(path.join(tmp.root, "planner-reply"), invalid);
       const rejected = await submit({
         kind: "follow-up",
         target,
-        instructions,
+        instructions: "Don't start work " + invalid,
       });
-      expect(rejected.status).toBe(409);
-      expect(rejected.body.message).toContain("PR review");
-    }
-    for (const instructions of [
-      "open  the PR, babysit",
-      "please make a PR and watch the checks",
-      "OK, open a pull request. Then report back.",
-    ]) {
-      const rejected = await submit({
-        kind: "follow-up",
-        target,
-        instructions,
-      });
-      expect(rejected.status).toBe(409);
-      expect(rejected.body.message).toContain("make a PR");
+      expect(rejected.status).toBe(503);
+      expect(rejected.body.receipt.state).toBe("rejected");
     }
     const after = (await get(pathFor)).issue;
     expect(after.target).toEqual(target);
@@ -4916,6 +4957,7 @@ exit 1
       instructions: "ok review again",
     };
     setHead(17, "c");
+    plannerReply("review");
     for (const change of [
       { url: urls[1] },
       { headSha: "c".repeat(40) },
@@ -4923,7 +4965,12 @@ exit 1
       { instructions: "ok review again and push" },
       { instructions: "Why did you review again?" },
     ]) {
+      if (change.instructions === "ok review again and push")
+        plannerReply("unclear");
+      if (change.instructions === "Why did you review again?")
+        plannerReply("question");
       expect((await submit({ ...legacy, ...change })).status).toBe(409);
+      plannerReply("review");
     }
     const key = randomUUID();
     const result = await submit(legacy, key);
@@ -4976,6 +5023,7 @@ exit 1
       expect(blocked.body.message).toContain("Review latest commit");
     }
     expect(fs.existsSync(file("input18"))).toBe(false);
+    plannerReply("review");
     const moved = await submit({
       kind: "follow-up",
       target: failed.issue.target,
@@ -4996,6 +5044,7 @@ exit 1
       "c".repeat(40),
     ]);
     setHead(18, "d");
+    plannerReply("question");
     expect(
       (
         await submit({
@@ -5582,11 +5631,9 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
       { workspaceVersion: "wrong" },
       { headSha: "d".repeat(40) },
       { target: { ...reviewTarget, version: "new" } },
-      { instructions: "push" },
-      { instructions: "fix and push" },
-      { instructions: "merge it" },
     ])
       expect((await submit({ ...action, ...change })).status).toBe(409);
+    expect((await submit({ ...action, operation: "push" })).status).toBe(400);
     fs.writeFileSync(gh, stub);
     expect((await submit(action)).status).toBe(409);
     expect((await get("/work")).issues).toHaveLength(count);

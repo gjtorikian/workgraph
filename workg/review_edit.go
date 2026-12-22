@@ -1,7 +1,7 @@
 package main
 
 import (
-	"regexp"
+	"maps"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -10,53 +10,8 @@ import (
 	"github.com/gjtorikian/workgraph/workg/client"
 )
 
-// Only inspect the leading request. A discussion about how to handle a
-// finding stays read-only. Always send the operator's original scope intact.
-var editIntro = regexp.MustCompile(`(?i)^(?:(?:ok(?:ay)?|please|can you|could you|would you|go ahead and|let['’]s)[,.!]? )+`)
-var editRequest = regexp.MustCompile(`(?i)^(?:` +
-	`handle|tackle|take care of|work on|fix|address|implement|apply|change|update|correct|repair|resolve|patch|edit` +
-	`|add|remove|refactor|rewrite|adjust|clean up` +
-	`|make (?:the|those|these) (?:edits|changes)` +
-	`|do (?:all|the|these|those|both|just|only) (?:the )?(?:mediums?|lows?|highs?|nits?|fixes|edits|changes|findings|issues|work)` +
-	`)\b`)
-
-var discussionOnly = regexp.MustCompile(`(?i)\b(?:` +
-	`(?:no (?:file |code )?(?:changes|edits)|(?:just|only) (?:explain|discuss|describe|suggest)|read-only mode)\b` +
-	`|(?:do not|don['’]t) (?:edit|change|modify|touch) (?:any files|anything)(?:$|[.!?,])` +
-	`)`)
-
-func requestsEdits(text string) bool {
-	words := strings.Join(strings.Fields(text), " ")
-	return reviewPushRequest(text) || editRequest.MatchString(editIntro.ReplaceAllString(words, "")) && !discussionOnly.MatchString(words)
-}
-
-// Only complete, affirmative replies to a review can opt into publication.
-// Never derive this from a saved request, review text or an edit preview.
-var reviewPush = regexp.MustCompile(`(?i)^(?:(?:make|apply|implement|do|address|handle|fix|push)(?: and push)? (?:all )?(?:(?:the|these|those|your) )?(?:(?:suggested|proposed|recommended|review) )?(?:edits|changes|fixes|suggestions|findings)(?: and push(?: them)?)?|fix and push)(?:[, ]+please)?[.!]*$`)
-
-func reviewPushRequest(text string) bool {
-	words := strings.Join(strings.Fields(text), " ")
-	return reviewPush.MatchString(editIntro.ReplaceAllString(words, ""))
-}
-
 func canPushEdits() bool {
 	return cli != nil && slices.Contains(cli.Meta.Capabilities, "review-edit-push")
-}
-
-// Other mentions of publication still go through an explicit preview.
-var publication = regexp.MustCompile(`(?i)\b(?:push|publish|deliver|merge|approve|post|(?:open|create|make|send) (?:a |the )?(?:pr|pull request))\b`)
-
-func localEditRequest(text string) bool {
-	return requestsEdits(text) && !publication.MatchString(strings.Join(strings.Fields(text), " "))
-}
-
-// Project follow-ups normally start implementation. Send a review question
-// to the same read-only action used by the Inbox's reply field.
-var questionIntro = regexp.MustCompile(`(?i)^(?:how|why|what|when|where|which|who|should|explain|describe|show me)\b`)
-
-func asksAboutReview(request string) bool {
-	words := strings.Join(strings.Fields(request), " ")
-	return !requestsEdits(words) && (strings.HasSuffix(words, "?") || discussionOnly.MatchString(words) || questionIntro.MatchString(editIntro.ReplaceAllString(words, "")))
 }
 
 func projectQuestion(i client.Issue, text string) obj {
@@ -216,22 +171,14 @@ func (m *model) focusLinkedCard(linked client.Issue) tea.Cmd {
 	return m.focusIssue()
 }
 
-// When there are no edits to open, e offers a preview. The ordinary reply
-// field makes Enter's effect visible as the operator types.
-func (m model) startsEdits(i client.Issue) bool {
-	return (m.feedback || m.editing == "follow-up" && reviewTask(i)) && hasLocalEdits(i) &&
-		(localEditRequest(m.draft) || canPushEdits() && reviewPushRequest(m.draft))
-}
-
-func (m model) offeringEdits(i client.Issue) bool {
-	return m.editing == "review-edits" || m.editing == "follow-up" && canSuggest(i) ||
-		(m.feedback || m.editing == "follow-up" && reviewTask(i)) && requestsEdits(m.draft)
+func (m model) explicitEdit(i client.Issue) bool {
+	return m.editing == "review-edits" || m.editing == "follow-up" && canSuggest(i) && (i.Attention == nil || i.Attention.Kind != "verified")
 }
 
 func priorEditRequest(i client.Issue, d detail) string {
 	if i.Target == d.Issue.Target && len(d.Turns) > 1 {
 		last := d.Turns[len(d.Turns)-1]
-		if request := val(last, "input"); requestsEdits(request) && val(last, "headSha") == i.PR.Head {
+		if request := val(last, "input"); request != "" && last["editRequest"] == true && val(last, "headSha") == i.PR.Head {
 			return request
 		}
 	}
@@ -241,7 +188,6 @@ func priorEditRequest(i client.Issue, d detail) string {
 type editPreview struct {
 	choice taskChoice
 	err    error
-	start  bool
 }
 
 func (m *model) beginReviewEdits(i client.Issue) tea.Cmd {
@@ -275,13 +221,9 @@ func (m *model) previewEdits(i client.Issue, request string) tea.Cmd {
 		m.notice = editUnavailable(i) + " Nothing started."
 		return nil
 	}
-	start := m.startsEdits(i)
 	if canSuggest(i) {
 		m.editing, m.feedback = "follow-up", false
 		c := projectEditChoice(i, request)
-		if start {
-			return m.startEdits(c)
-		}
 		m.showEditChoice(c)
 		return nil
 	}
@@ -290,16 +232,16 @@ func (m *model) previewEdits(i client.Issue, request string) tea.Cmd {
 	m.notice = "Checking the reviewed commit…"
 	return func() tea.Msg {
 		choice, err := reviewEditChoice(i, request)
-		return editPreview{choice, err, start}
+		return editPreview{choice, err}
 	}
 }
 
 func (m *model) startEdits(c taskChoice) tea.Cmd {
+	m.editing = val(c.Action, "kind")
 	m.busy = true
 	m.notice = "Starting local edits…"
-	if m.editChoice == nil && canPushEdits() && reviewPushRequest(m.draft) {
-		c.Action["pushReviewedHead"] = m.bound.PR.Head
-		m.notice = "Starting edits · push after checks and review…"
+	if c.confirm != "" {
+		m.notice = "Sending confirmed action…"
 	}
 	if m.s.Demo {
 		return func() tea.Msg { return sent{obj{"state": "applied", "summary": "Sample saved"}, nil} }
@@ -347,6 +289,23 @@ func (m model) validEdit(i client.Issue) bool {
 		return false
 	}
 	request := strings.TrimSpace(m.draft)
+	if m.editChoice.confirm != "" {
+		a := m.editChoice.Action
+		if i.PR.Changed || i.PR.Head == "" || a["instructions"] != request {
+			return false
+		}
+		if head := a["pushReviewedHead"]; head != nil {
+			if head != i.PR.Head || !canPushEdits() {
+				return false
+			}
+			a = maps.Clone(a)
+			delete(a, "pushReviewedHead")
+			if reviewTask(i) {
+				return matchesEdit(taskChoice{Action: a, Location: m.editChoice.Location}, i, request)
+			}
+		}
+		return a["target"] == i.Target && a["kind"] == "follow-up" && supports(i, "follow-up")
+	}
 	if canSuggest(i) {
 		a := m.editChoice.Action
 		target, ok := a["target"].(client.Target)
@@ -365,6 +324,11 @@ func matchesEdit(c taskChoice, i client.Issue, request string) bool {
 
 func (m model) editPreviewLines(w int) []string {
 	i := m.bound
+	if title := m.editChoice.confirm; title != "" {
+		lines := wrap(title+"?", w)
+		lines = append(lines, wrap(prLabel(i.PR)+" · "+i.PR.Head[:min(12, len(i.PR.Head))], w)...)
+		return append(lines, wrap(m.draft, w)...)
+	}
 	lines := []string{accent.Render("Start local edits?")}
 	lines = append(lines, wrap(prLabel(i.PR)+" · "+i.PR.Head[:min(8, len(i.PR.Head))], w)...)
 	lines = append(lines, "", accent.Render("Request"))
@@ -386,7 +350,7 @@ func (m model) editPreviewLines(w int) []string {
 
 // fix already starts work for a project PR. A review task needs the host's
 // separate checkout plan instead of another message to its read-only worker.
-func fixReview(i client.Issue, args []string, direct bool) error {
+func fixReview(i client.Issue, args []string) error {
 	d, err := fetchDetail(ctx, i.Target, false)
 	if err != nil {
 		return err
@@ -426,10 +390,6 @@ func fixReview(i client.Issue, args []string, direct bool) error {
 		}
 		action = projectEditChoice(i, request).Action
 		preview = d.Review + "\n" + request
-	}
-	if direct && canPushEdits() && reviewPushRequest(request) {
-		action["pushReviewedHead"] = i.PR.Head
-		preview = prLabel(i.PR) + " · " + i.PR.Head[:min(8, len(i.PR.Head))] + "\n" + request + "\nPush to this PR after checks and independent review."
 	}
 	if opt.preview {
 		return listResult(obj{"hostId": cli.Meta.HostID, "action": action, "location": location}, preview)

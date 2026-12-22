@@ -1,12 +1,5 @@
-import {
-  deliveryIntent,
-  mergeIntent,
-  publish,
-  pushIntent,
-  pushRequest,
-  waitingForDelivery,
-  type Deliver,
-} from "./delivery.ts";
+import { FollowUps, type Intent } from "./followUp.ts";
+import { publish, waitingForDelivery, type Deliver } from "./delivery.ts";
 import { pushTarget, pushReceipt, pushVerified, queuePush } from "./push.ts";
 import { reviewPlan } from "../../shared/plan-review.ts";
 import fs from "node:fs";
@@ -41,7 +34,6 @@ import { changeWorkspace } from "./workspaces.ts";
 import {
   planReviews,
   latestReviewHead,
-  latestReviewIntent,
   type ReviewBatch,
 } from "./reviewBatch.ts";
 import { unresolved, verifyMerge, resolveVerified } from "./reconcile.ts";
@@ -64,6 +56,7 @@ const valid = validator("Command");
 interface Action {
   kind: string;
   pushReviewedHead?: string;
+  operation?: "push" | "edit-push" | "cancel-push";
   push?: boolean;
   receiptId?: string;
   name?: string;
@@ -99,10 +92,13 @@ function conflict(
 }
 export class Commands {
   inFlight = new Set<Promise<unknown>>();
+  readonly followUps: FollowUps;
   constructor(
     readonly view: View,
     readonly deps: Services,
-  ) {}
+  ) {
+    this.followUps = new FollowUps(view);
+  }
   lookup(id: string) {
     const old = this.view.journal.receipt(id);
     if (!old) throw new HttpError(404, "Receipt not found");
@@ -161,35 +157,50 @@ export class Commands {
       try {
         if (j.unknown().some((u) => u.scope === scope))
           conflict("Inspect unresolved command");
-        const request = ["run", "create"].includes(a.kind)
-          ? a.description
-          : ["follow-up", "answer", "review-edits"].includes(a.kind)
-            ? a.instructions
-            : undefined;
-        const push = pushRequest(request);
+        if (a.operation && a.pushReviewedHead)
+          conflict("Choose one push action.");
+        if (p === TASKS && a.operation && a.operation !== "push")
+          conflict("Choose the reviewed PR or its verified edits first.");
+        let intent: Intent | undefined;
         if (
-          (push || pushIntent(request)) &&
+          !pin &&
+          !a.operation &&
           !a.pushReviewedHead &&
-          !(p === TASKS && a.kind === "follow-up" && push === "push") &&
-          (!push ||
-            !["follow-up", "answer"].includes(a.kind) ||
-            !a.target ||
-            p === TASKS)
-        )
-          conflict(
-            "Nothing pushed. Use push on a linked existing branch. For a new PR, preview the verified change with workg deliver REF.",
-          );
-        if (
-          ["follow-up", "review-edits"].includes(a.kind) &&
-          mergeIntent(request)
-        )
-          conflict(
-            "Nothing merged. Open the PR review for the current commit and confirm the merge there. This task is unchanged.",
-          );
-        if (deliveryIntent(request))
-          conflict(
-            'Use "make a PR" on its own once the change is verified. Workgraph tracks checks after publication. This request started nothing.',
-          );
+          a.target &&
+          a.instructions &&
+          (a.kind === "follow-up" || a.kind === "review-again")
+        ) {
+          intent = (await this.followUps.plan(a.target, a.instructions)).intent;
+          // No text or model response can mint a publication grant.
+          switch (intent) {
+            case "deliver":
+              conflict(
+                "Choose Make a PR after verification. Nothing started or pushed.",
+              );
+            case "push":
+            case "edit-push":
+            case "cancel-push":
+              conflict(
+                "Confirm the push action in the Inbox. Nothing changed.",
+              );
+            case "merge":
+              conflict(
+                "Open the PR review and confirm the merge there. Nothing changed.",
+              );
+            case "question":
+              if (p !== TASKS && a.kind !== "review-again")
+                conflict(
+                  "Ask this question in the PR review. Nothing started.",
+                );
+              break;
+            case "work":
+              if (a.kind === "review-again")
+                conflict(
+                  "Choose Start local edits for changes to this review.",
+                );
+              break;
+          }
+        }
         if (a.kind === "review-edits") {
           if (!this.view.tasks || p !== TASKS)
             throw new HttpError(400, "Choose a private review task.");
@@ -305,7 +316,7 @@ export class Commands {
             );
           } else if (
             a.kind === "follow-up" &&
-            push === "push" &&
+            a.operation === "push" &&
             !a.pushReviewedHead
           ) {
             await this.view.tasks.pushEdit(a.target!, receipt, () => {
@@ -325,7 +336,7 @@ export class Commands {
             await this.view.tasks.comment(a, receipt);
           } else if (a.kind === "pull-edits") {
             await this.view.tasks.startTaskEdits(a, receipt);
-          } else await this.view.tasks.control(a, receipt);
+          } else await this.view.tasks.control(a, receipt, intent);
         } else if (root || a.kind === "project-remove") {
           await withIssueControl(
             "workgraphd-registry",
@@ -339,9 +350,16 @@ export class Commands {
             },
           );
         } else
-          await this.perform(a, p, receipt, (pending = true) => {
-            external = pending;
-          });
+          await this.perform(
+            a,
+            p,
+            receipt,
+            (pending = true) => {
+              external = pending;
+            },
+            undefined,
+            intent,
+          );
         if (receipt.state === "pending") receipt.state = "applied";
         if (receipt.summary === "Accepted")
           receipt.summary =
@@ -520,6 +538,7 @@ export class Commands {
     r: Receipt,
     external: (pending?: boolean) => void,
     verify?: () => void,
+    intent?: Intent,
   ): Promise<void> {
     const v = this.view,
       entry = v.entry(p),
@@ -627,7 +646,7 @@ export class Commands {
       !v.reviewSession &&
       a.target &&
       (k === "follow-up" || k === "review-again") &&
-      latestReviewIntent(a.instructions)
+      intent === "review"
     ) {
       const issue = v.raw(p, a.target.issueId);
       const pr = issuePullRequest(issue);
@@ -647,6 +666,7 @@ export class Commands {
           verify,
         );
       }
+      conflict("Choose the PR to review. Nothing started.");
     }
     if (k === "review" || k === "review-again") {
       const found = await v.targets({ url: a.url, projectId: p });
@@ -721,16 +741,10 @@ export class Commands {
             issue.metadata.workgraphd_review_head !== a.pushReviewedHead)
         )
           conflict("Review changed. Inspect the new PR head before editing.");
-        const instruction = a.pushReviewedHead
-          ? "fix"
-          : pushRequest(a.instructions);
-        if (
-          k === "follow-up" &&
-          /^(?:cancel (?:the )?push|do not push|don't push|keep (?:it )?local)[.!]?$/i.test(
-            a.instructions!.trim(),
-          ) &&
-          pushReceipt(v, p, issue)
-        ) {
+        const instruction = a.pushReviewedHead ? "edit-push" : a.operation;
+        if (instruction === "cancel-push") {
+          if (!pushReceipt(v, p, issue))
+            conflict("There is no queued push to cancel.");
           atomic(cwd, () => {
             guard();
             patchIssue(

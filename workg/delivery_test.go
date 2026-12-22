@@ -9,19 +9,6 @@ import (
 	"github.com/gjtorikian/workgraph/workg/client"
 )
 
-func TestRequestPRIsAnExplicitInstruction(t *testing.T) {
-	for _, text := range []string{"make a PR", "Please create a pull request!", "  open   the Pr please. ", "MAKE PR"} {
-		if !wantsPR(text) {
-			t.Errorf("missed request %q", text)
-		}
-	}
-	for _, text := range []string{"", "Don't make a PR", "I may want to make a PR", "Fix it and open a PR", "make a PR and merge it", "make a PR\nfor something else", "approve this PR", "please review this"} {
-		if wantsPR(text) {
-			t.Errorf("unexpected delivery %q", text)
-		}
-	}
-}
-
 func TestRequestPRDuringReviewKeepsRunAndDraft(t *testing.T) {
 	old := cli
 	defer func() { cli = old }()
@@ -32,15 +19,21 @@ func TestRequestPRDuringReviewKeepsRunAndDraft(t *testing.T) {
 		Current: client.Object{"state": "succeeded", "role": "implementer", "traceId": "run"},
 	}
 	m := model{
-		section: "compose", editing: "follow-up", draft: "open the PR",
+		section: "compose", editing: "follow-up",
 		bound: issue, s: client.Snapshot{Issues: []client.Issue{issue}},
 	}
 	m.selectFirst()
 	if issue.Label() != "reviewing" || humanState(issue) == "succeeded" || len(badges(m.s, false)) != 1 {
 		t.Fatalf("completed worker hid the ongoing review: %s", issue.Label())
 	}
-	if cmd := m.submit(); cmd != nil || m.busy || m.draft != "open the PR" || !strings.Contains(m.notice, "verified") {
-		t.Fatalf("unexpected delivery while reviewing: %q, %q", m.draft, m.notice)
+	for _, text := range []string{"open the PR", "can you ommit and push", "commit and push deliver REF"} {
+		m.draft, m.notice = text, ""
+		if cmd := m.submit(); cmd == nil || !m.busy {
+			t.Fatal("expected planner preflight")
+		}
+		if cmd := m.applyReply(plannedFollowUp{target: issue.Target, intent: "deliver", text: text}); cmd != nil || m.busy || m.draft != text || !strings.Contains(m.notice, "verified") {
+			t.Fatalf("unexpected delivery while reviewing: %q, %q", m.draft, m.notice)
+		}
 	}
 }
 
@@ -100,6 +93,9 @@ func TestManualDeliveryMobile(t *testing.T) {
 	key("f")
 	key("make a PR")
 	if enter() == nil || !m.busy {
+		t.Fatal("no planner request")
+	}
+	if update(plannedFollowUp{target: target, intent: "deliver", text: "make a PR"}) == nil || !m.busy {
 		t.Fatal("no preview requested")
 	}
 	plan := deliveryPlan{HostID: "host", Stat: strings.Repeat("many-file-changes\n", 18), Action: obj{

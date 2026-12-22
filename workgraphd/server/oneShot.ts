@@ -1,9 +1,7 @@
-/**
- * What the one-shot Pi sessions this server starts have in common. Today
- * that is the pull request reviewer.
- */
+/** Shared settings and process controls for one-shot Pi sessions. */
 import fs from "node:fs/promises";
 import { resolveTier, type ModelRef } from "../shared/tiers.ts";
+import { workspaceTiers } from "./store.ts";
 import { getPiOptions } from "./piOptions.ts";
 import { effectiveTier, userSettingsPath } from "./piSettings.ts";
 
@@ -85,7 +83,7 @@ export async function tierModelArgs(
   listModels: () => Promise<readonly ModelRef[]> = async () =>
     (await getPiOptions()).models,
 ): Promise<string[]> {
-  const tier = await effectiveTier(repoPath, role);
+  const tier = await effectiveTier(repoPath, role, workspaceTiers);
   if (!tier) return [];
   let model = tier.model;
   if (model.includes("*")) {

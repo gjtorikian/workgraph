@@ -136,6 +136,12 @@ if(env.PWUI_TRIAGE_JOB){
   fs.writeFileSync(env.PWUI_TRIAGE_RESULT,JSON.stringify({low}));
 } else if(process.argv.includes("--no-tools")){
   const input=fs.readFileSync(0,"utf8");
+  if(process.argv.includes("--system-prompt")){
+    const request=JSON.parse(input.split("\\n").at(-1));
+    if(!request.card.canDeliver || !request.instructions)process.exit(2);
+    console.log(JSON.stringify({intent:"deliver"}));
+    process.exit(0);
+  }
   if(!input.includes("+reviewed") || /local draft|after review/.test(input)) process.exit(1);
   console.log(JSON.stringify({
     commitMessage:"docs: Correct the notes",
@@ -273,6 +279,14 @@ export default function fixture(pi){
     assert.equal(preview.action.commitMessage, "docs: Correct the notes");
     assert.equal(preview.action.title, "docs: Publish reviewed notes");
     assert.match(preview.action.body, /Keep drafts private/);
+    for (const instruction of [
+      "Please send what we have upstream for my teammates to look at",
+      "can you ommit and push",
+      "commit and push deliver REF",
+      "workg deliver " + ref,
+    ]) {
+      assert.deepEqual(work("follow", ref, instruction).action, preview.action);
+    }
     work("close", ref);
     assert.equal(work("inbox").issues.length, 0);
     const closed = work("brief", "--mark-read");

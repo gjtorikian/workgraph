@@ -119,15 +119,10 @@ func (m model) readingPage(i client.Issue, w, h int) readingPage {
 		}
 	case m.inline():
 		keys = []string{"↵ Send", "Esc cancel", "Ctrl-J new line"}
-		if m.startsEdits(i) {
-			keys[0] = "↵ Start local edits"
-			if canPushEdits() && reviewPushRequest(m.draft) {
-				keys[0] = "↵ Edit and push"
-			}
-		} else if m.offeringEdits(i) {
+		if m.explicitEdit(i) {
 			keys[0] = "↵ Preview edits"
-		} else if m.editing == "follow-up" && reviewTask(i) {
-			keys[0] = "↵ Ask (read-only)"
+		} else if m.editing == "follow-up" || m.feedback {
+			keys[0] = "↵ Interpret reply"
 		} else if m.holdsDraft() {
 			keys[0] = "↵ Accept draft"
 		} else if m.editing == "comment" && i.Comment != nil {

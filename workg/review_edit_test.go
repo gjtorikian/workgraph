@@ -25,7 +25,7 @@ func editableInbox(t *testing.T, last string) (*model, *atomic.Int32, *atomic.In
 	original := "Review " + i.PR.URL
 	m.detail = detail{Issue: *i, Description: original, Turns: []obj{{"input": original, "headSha": i.PR.Head, "output": "Review findings"}}, Result: "Review findings"}
 	if last != "" {
-		m.detail.Turns = append(m.detail.Turns, obj{"input": last, "headSha": i.PR.Head, "output": "Proposed patch"})
+		m.detail.Turns = append(m.detail.Turns, obj{"input": last, "headSha": i.PR.Head, "output": "Proposed patch", "editRequest": true})
 		m.detail.Result = "Proposed patch"
 	}
 	target, url, head := i.Target, i.PR.URL, i.PR.Head
@@ -53,6 +53,22 @@ func editableInbox(t *testing.T, last string) (*model, *atomic.Int32, *atomic.In
 			return
 		}
 		switch r.URL.Path {
+		case "/api/v1/follow-up-plans":
+			intent := "work"
+			switch req["instructions"] {
+			case "can you push the suggested changes":
+				intent = "edit-push"
+			case "how do I fix this?", "why did the check fail?":
+				intent = "question"
+			case "the plan changed":
+				target := target
+				target.Version = "different"
+				enc.Encode(followPlan{HostID: "local", Target: target, Intent: "work"})
+				return
+			case "bad answer":
+				intent = "unknown"
+			}
+			enc.Encode(followPlan{HostID: "local", Target: target, Intent: intent})
 		case "/api/v1/task-plans":
 			previews.Add(1)
 			source, _ := req["reviewTarget"].(obj)
@@ -69,11 +85,11 @@ func editableInbox(t *testing.T, last string) (*model, *atomic.Int32, *atomic.In
 					t.Errorf("unbound edit %v", req)
 				}
 				switch a["instructions"] {
-				case "ok make the edits", "can you push the suggested changes":
+				case "can you push the suggested changes":
 					if a["pushReviewedHead"] != head {
 						t.Errorf("missing push target %v", a)
 					}
-				case "fix that e2e test", "Handle all the MEDIUM/LOW work", "make the edits locally":
+				case "fix that e2e test", "Handle all the MEDIUM/LOW work", "make the edits locally", "ok make the edits":
 					if a["pushReviewedHead"] != nil {
 						t.Errorf("unexpected push target %v", a)
 					}
@@ -104,11 +120,7 @@ func TestPushFromReviewReply(t *testing.T) {
 			press(m, "enter")
 			press(m, "tab")
 			press(m, request)
-			hint := "Edit and push"
-			if strings.HasSuffix(request, "locally") {
-				hint = "Start local edits"
-			}
-			if !strings.Contains(m.View(), hint) {
+			if !strings.Contains(m.View(), "Interpret reply") {
 				t.Fatal(m.View())
 			}
 			cmd := press(m, "enter")
@@ -116,6 +128,12 @@ func TestPushFromReviewReply(t *testing.T) {
 				t.Fatal(m.View())
 			}
 			send := updateInbox(m, cmd())
+			if request == "can you push the suggested changes" {
+				if send != nil || m.busy || sends.Load() != 0 || m.editChoice == nil || !strings.Contains(m.View(), "Edit and push") {
+					t.Fatal(m.View())
+				}
+				send = press(m, "enter")
+			}
 			if send == nil || !m.busy || previews.Load() != 1 || sends.Load() != 0 {
 				t.Fatal(m.View())
 			}
@@ -124,16 +142,6 @@ func TestPushFromReviewReply(t *testing.T) {
 				t.Fatal(m.View())
 			}
 		})
-	}
-	for _, request := range []string{"OK, make those changes!", "apply the suggested fixes", "please address those findings and push", "fix and push"} {
-		if !reviewPushRequest(request) {
-			t.Errorf("missed %q", request)
-		}
-	}
-	for _, request := range []string{"don't make the edits", "make the edits but do not push", "apply the changes locally", "Should we push the changes?", "fix push notifications", "make the edits and merge", "fix the typo", "push to main", "make the edits?"} {
-		if reviewPushRequest(request) {
-			t.Errorf("unexpected push for %q", request)
-		}
 	}
 }
 
@@ -208,7 +216,7 @@ func TestScopedEditFromReviewReply(t *testing.T) {
 	press(m, "enter")
 	press(m, "tab")
 	press(m, request)
-	if !strings.Contains(m.View(), "Start local edits") {
+	if !strings.Contains(m.View(), "Interpret reply") {
 		t.Fatal(m.View())
 	}
 	if cmd := updateInbox(m, tea.KeyMsg{Type: tea.KeyEnter, Paste: true}); cmd != nil || m.busy {
@@ -256,65 +264,36 @@ func TestDuplicateEditSelectsExistingDecision(t *testing.T) {
 }
 
 func TestReviewRepliesSeparateEditsFromQuestions(t *testing.T) {
-	for _, text := range []string{
-		"fix that e2e test", "address those findings", "Please   apply the patch",
-		"could you please update the tests?", "implement the recommended changes",
-		"Handle all the MEDIUM/LOW work", "ok, handle just the MEDIUMs", "please take care of findings 1 and 3",
-		"okay go ahead and tackle the two low issues", "Can you work on the medium findings?",
-		"do all the medium and low fixes", "Please resolve only #4", "let’s fix the remaining nits",
-		"add a regression test", "remove the stray comma", "please do the work", "rewrite the example",
-		"handle MEDIUM/LOW only, don't change anything else",
-	} {
-		if !requestsEdits(text) {
-			t.Fatal(text)
+	for _, request := range []string{"how do I fix this?", "the plan changed", "bad answer"} {
+		m, previews, sends := editableInbox(t, "")
+		press(m, "enter")
+		press(m, "tab")
+		press(m, request)
+		cmd := updateInbox(m, press(m, "enter")())
+		if previews.Load() != 0 || sends.Load() != 0 || m.editChoice != nil {
+			t.Fatal(m.View())
 		}
-	}
-	for _, text := range []string{
-		"why does it fail?", "review again", "how do I fix this?", "can you review this fix?", "fixed?",
-		"how should I handle the medium/low work?", "do you agree with the LOWs?", "ok, review again",
-		"don't handle the nits", "please do not fix this", "what did you handle?", "is the handle valid?",
-		"could you explain how to address the MEDIUM issues?", "only list the LOW findings", "handled already",
-		"Handle the findings in read-only mode", "Fix the example? Don't change any files.",
-		"Handle the issues, just explain what needs fixing", "patch proposal only, no changes",
-	} {
-		if requestsEdits(text) {
-			t.Fatal(text)
+		if request == "how do I fix this?" {
+			if cmd == nil {
+				t.Fatal(m.View())
+			}
+			updateInbox(m, cmd())
+			if sends.Load() != 1 {
+				t.Fatal(m.View())
+			}
+		} else if cmd != nil || m.busy || m.draft != request || m.notice == "" {
+			t.Fatal("planner error changed the card", m.View())
 		}
-	}
-	m, previews, sends := editableInbox(t, "why did it fail?")
-	if cmd := press(m, "e"); cmd != nil || m.draft != "" || !m.inline() {
-		t.Fatal(m.View())
-	}
-	press(m, "esc")
-	press(m, "enter")
-	press(m, "tab")
-	press(m, "address those findings and push")
-	if !strings.Contains(m.View(), "Preview edits") {
-		t.Fatal(m.View())
-	}
-	updateInbox(m, press(m, "enter")())
-	if m.editChoice == nil || sends.Load() != 0 || previews.Load() != 1 {
-		t.Fatal(m.View())
-	}
-	updateInbox(m, press(m, "a")())
-	if sends.Load() != 1 || m.queuedRef != "" {
-		t.Fatal(m.View())
-	}
-	m.detail = detail{Issue: m.s.Issues[0], Result: "Proposed fix"}
-	press(m, "enter")
-	press(m, "tab")
-	press(m, "how do I fix this?")
-	if !strings.Contains(m.View(), "Ask (read-only)") {
-		t.Fatal(m.View())
-	}
-	updateInbox(m, press(m, "enter")())
-	if sends.Load() != 2 || previews.Load() != 1 || m.editChoice != nil {
-		t.Fatal(m.View())
 	}
 }
 
 func TestReviewEditPreviewInvalidatedOnChange(t *testing.T) {
 	m, _, sends := editableInbox(t, "fix that e2e test")
+	m.detail.Turns[1]["editRequest"] = false
+	if priorEditRequest(m.detail.Issue, m.detail) != "" {
+		t.Fatal("unclassified history was reused as edits")
+	}
+	m.detail.Turns[1]["editRequest"] = true
 	m.detail.Turns[1]["headSha"] = strings.Repeat("b", 40)
 	if priorEditRequest(m.detail.Issue, m.detail) != "" {
 		t.Fatal("used feedback on another commit")
@@ -366,7 +345,7 @@ func TestReviewEditsUnavailableOnPatchOnlyOrOlderHosts(t *testing.T) {
 	press(m, "enter")
 	press(m, "tab")
 	press(m, "fix that e2e test")
-	if cmd := press(m, "enter"); cmd != nil || previews.Load() != 0 || sends.Load() != 0 || !strings.Contains(m.notice, "Read-only") {
+	if cmd := updateInbox(m, press(m, "enter")()); cmd != nil || previews.Load() != 0 || sends.Load() != 0 || !strings.Contains(m.notice, "Read-only") {
 		t.Fatal(m.View())
 	}
 }
@@ -467,7 +446,7 @@ func TestProjectReviewOffersLocalWorkOrReadOnlyReply(t *testing.T) {
 		press(m, key)
 		press(m, "fix the test")
 		if key != "e" {
-			if !m.feedback || !strings.Contains(m.View(), "Start local edits") || press(m, "enter") == nil || !m.busy || m.editChoice != nil || m.editing != "follow-up" || m.feedback {
+			if !m.feedback || !strings.Contains(m.View(), "Interpret reply") || press(m, "enter") == nil || !m.busy || m.editChoice != nil {
 				t.Fatal(m.View())
 			}
 			continue

@@ -108,6 +108,22 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Snapshot' }
         default: { $ref: '#/components/responses/Error' }
+  /follow-up-plans:
+    post:
+      operationId: planFollowUp
+      summary: Classify a follow-up with the selected card's planner without starting work
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FollowUpRequest' }
+      responses:
+        '200':
+          description: Suggested intent only. Publication always requires an explicit operator action.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FollowUpPlan' }
+        default: { $ref: '#/components/responses/Error' }
   /task-plans:
     post:
       operationId: planTasks
@@ -1070,12 +1086,31 @@ components:
         target: { $ref: '#/components/schemas/Target' }
         decisionId: { $ref: '#/components/schemas/Id' }
         instructions: { $ref: '#/components/schemas/Text' }
+    FollowUpRequest:
+      type: object
+      additionalProperties: false
+      required: [hostId, target, instructions]
+      properties:
+        hostId: { type: string }
+        target: { $ref: '#/components/schemas/Target' }
+        instructions: { $ref: '#/components/schemas/Text' }
+    FollowUpPlan:
+      type: object
+      additionalProperties: false
+      required: [hostId, target, intent]
+      properties:
+        hostId: { type: string }
+        target: { $ref: '#/components/schemas/Target' }
+        intent: { enum: [work, question, review, deliver, push, edit-push, cancel-push, merge] }
     FollowUp:
       type: object
       additionalProperties: false
       required: [kind, target, instructions]
       properties:
         kind: { const: follow-up }
+        operation:
+          description: Explicit operator action only. Never infer this field from the planner response.
+          enum: [push, edit-push, cancel-push]
         pushReviewedHead: { $ref: '#/components/schemas/Sha', description: "With review-edit-push, start project review edits and push after verification at this exact reviewed head." }
         target: { $ref: '#/components/schemas/Target' }
         instructions: { $ref: '#/components/schemas/Text' }

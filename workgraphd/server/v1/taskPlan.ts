@@ -112,19 +112,18 @@ function catalog(
 
 // Ask the operator's Pi model one question, with no tools. The answer is
 // data: each caller checks it against facts that the host has.
-export function askPi(prompt: string) {
+export function askPi(
+  prompt: string,
+  args: string[] = ["--thinking", "minimal"],
+) {
   return new Promise<string>((resolve, reject) => {
-    const proc = spawn(
-      "pi",
-      [...taskFlags, "--no-tools", "--thinking", "minimal"],
-      {
-        cwd: process.env.WORKGRAPHD_STATE_DIR,
-        env: piEnv(),
-        stdio: ["pipe", "pipe", "ignore"],
-        timeout: 25000,
-        killSignal: "SIGKILL",
-      },
-    );
+    const proc = spawn("pi", [...taskFlags, "--no-tools", ...args], {
+      cwd: process.env.WORKGRAPHD_STATE_DIR,
+      env: piEnv(),
+      stdio: ["pipe", "pipe", "ignore"],
+      timeout: 25000,
+      killSignal: "SIGKILL",
+    });
     let out = "";
     proc.stdout.setEncoding("utf8").on("data", (s: string) => {
       out += s;

@@ -348,6 +348,14 @@ function existing(cwd: string): Handle | null {
   return file ? open(file) : null;
 }
 
+// pi-workgraph stores workspace overrides separately from the project files.
+export function workspaceTiers(cwd: string): string | undefined {
+  const row = existing(cwd)
+    ?.db.prepare("SELECT value FROM meta WHERE key = 'setting:tiers'")
+    .get();
+  return typeof row?.value === "string" ? row.value : undefined;
+}
+
 function required(cwd: string): DatabaseSync {
   const handle = existing(cwd);
   if (!handle) {

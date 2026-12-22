@@ -29,7 +29,6 @@ import { repository } from "./projects.ts";
 import {
   instructionsFor,
   latestReviewHead,
-  latestReviewIntent,
   type ReviewBatch,
 } from "./reviewBatch.ts";
 import {
@@ -95,6 +94,7 @@ type Turn = {
   output?: string;
   run: string;
   reviewResult?: "completed" | "failed";
+  editRequest?: boolean;
   headSha?: string;
   freshReview?: boolean;
 };
@@ -813,6 +813,18 @@ export class Tasks {
     } finally {
       if (!running(t)) closeLocalWorkspace(privateRoot(id));
     }
+  }
+  followUpContext(id: string) {
+    const task = this.get(id);
+    return {
+      card: this.card(task),
+      repo:
+        task.plan.paths.length === 1
+          ? task.plan.paths[0]!
+          : process.env.WORKGRAPHD_STATE_DIR!,
+      review: !!task.review,
+      mode: task.plan.mode,
+    };
   }
   private cwd(t: Task) {
     return (
@@ -1546,7 +1558,12 @@ export class Tasks {
     setImmediate(() => this.pump());
   }
 
-  async control(action: Control, r: Receipt) {
+  async control(
+    action: Control,
+    r: Receipt,
+    intent?: import("./followUp.ts").Intent,
+  ) {
+    const reviewLatest = intent === "review";
     if (!action.target || action.target.projectId !== TASKS)
       throw new HttpError(400, "Choose a host task.");
     const t = this.get(action.target.issueId);
@@ -1575,8 +1592,7 @@ export class Tasks {
     }
     const explicit = action.kind === "review-again";
     const fresh =
-      explicit ||
-      (action.kind === "follow-up" && latestReviewIntent(action.instructions))
+      explicit || (action.kind === "follow-up" && reviewLatest)
         ? t.review
         : undefined;
     if (!fresh) {
@@ -1591,7 +1607,9 @@ export class Tasks {
             !reviewTurns(t).some((turn) => turn.reviewResult === "completed")))
       )
         throw new HttpError(409, movedReviewHint(moved));
-      return this.submit(action, r);
+      return this.submit(action, r, {
+        editRequest: !!t.review && intent === "work",
+      });
     }
     if (
       version(t) !== action.target.version ||
@@ -1613,7 +1631,7 @@ export class Tasks {
           409,
           "The reviewed commit changed. Refresh the card.",
         );
-      if (!latestReviewIntent(action.instructions))
+      if (!reviewLatest)
         throw new HttpError(
           409,
           "Reopen the Inbox to ask about findings or request edits. Type “review again” for a fresh review. Nothing queued.",
@@ -1636,6 +1654,7 @@ export class Tasks {
       issueContext,
       review,
       freshHead,
+      editRequest,
       edits,
       pin,
       changedPaths,
@@ -1643,6 +1662,7 @@ export class Tasks {
       issueContext?: string;
       review?: Task["review"];
       freshHead?: string;
+      editRequest?: boolean;
       edits?: EditSource;
       pin?: PushTarget;
       changedPaths?: string[];
@@ -1751,6 +1771,7 @@ export class Tasks {
           run: r.commandId,
           headSha: t.review?.headSha,
           ...(freshHead ? { freshReview: true } : {}),
+          ...(editRequest ? { editRequest: true } : {}),
         });
         t.state = "queued";
         t.closed = false;

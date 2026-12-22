@@ -1,6 +1,5 @@
 import { it, expect } from "vitest";
 import {
-  latestReviewIntent,
   batchChoice,
   batchLinks,
   chosenNumbers,
@@ -25,43 +24,6 @@ const pr = (
   description: { base, title: "example", baseSha: "b".repeat(40) },
 });
 
-it("recognizes explicit new reviews, keeping all other questions on prior findings", () => {
-  for (const text of [
-    "review again",
-    "ok review again",
-    "OK, please review this PR again!",
-    "Okay. Can you review again?",
-    "ok re-review commit 1234abc",
-    "Please re-review now.",
-    "Can you review again?",
-    "could you re-review it?",
-    "review the latest commit",
-    "review this PR again",
-    "re-review new commit",
-    "please review again!",
-    "0123456 is the last commit, please re-review",
-    "please re-review commit 1234abc",
-  ])
-    expect(latestReviewIntent(text), text).toBe(true);
-  for (const text of [
-    "why did you review again?",
-    "okay, why did you review again?",
-    "ok do not review again",
-    "ok review again and push",
-    "okay review again if I ask",
-    "ok review again commit 1234abc and merge",
-    "what about the latest commit?",
-    "do not re-review",
-    "0123456 is the last commit, do not re-review",
-    "please re-review 0123456 if approved",
-    "0123456 is the last commit, please re-review 1234567",
-    "should I review again?",
-    "review again and publish",
-    "Review these findings",
-    "",
-  ])
-    expect(latestReviewIntent(text), text).toBe(false);
-});
 it("deduplicates targets and keeps shared criteria isolated from a sibling entry", () => {
   const request =
     "Review two open pull requests\n1. " +

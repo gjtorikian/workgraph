@@ -1,4 +1,4 @@
-import { previewDelivery, resultDiff, pushRequest } from "./delivery.ts";
+import { previewDelivery, resultDiff } from "./delivery.ts";
 import { timingSafeEqual } from "node:crypto";
 import express, { type Express, type ErrorRequestHandler } from "express";
 import type { IncomingMessage, Server } from "node:http";
@@ -148,6 +148,7 @@ export function api(app: Express, v: View, c: Commands) {
               "review-edits",
               "review-edit-push",
               "review-latest",
+              "follow-up-plans",
               "manual-delivery",
               "pr-push",
               "named-workspaces",
@@ -185,6 +186,19 @@ export function api(app: Express, v: View, c: Commands) {
           : [],
     }),
   );
+  const validFollowUp = validator("FollowUpRequest");
+  r.post("/follow-up-plans", async (req, res) => {
+    const body = req.body;
+    if (!validFollowUp(req.body) || body.hostId !== hostId)
+      throw new HttpError(400, "Invalid follow-up request or wrong host.");
+    if (
+      !v.active ||
+      v.reviewSession ||
+      req.get("X-Workgraph-Client") === "slack"
+    )
+      throw new HttpError(403, "Use the active operator Inbox.");
+    res.json(await c.followUps.plan(body.target, body.instructions));
+  });
   r.get("/work", (req, res) => {
     const snapshot = v.snapshot(req.query.include === "all");
     if (req.get("X-Workgraph-Client") === "slack")
@@ -420,9 +434,7 @@ export function api(app: Express, v: View, c: Commands) {
         "review-batch",
       ].includes(action?.kind) ||
         action?.pushReviewedHead ||
-        (action?.kind === "follow-up" &&
-          typeof action.instructions === "string" &&
-          pushRequest(action.instructions)))
+        action?.operation)
     )
       throw new HttpError(
         403,
