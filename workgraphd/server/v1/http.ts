@@ -1,3 +1,4 @@
+import { assistantStatus } from "../assistant.ts";
 import { previewDelivery, resultDiff } from "./delivery.ts";
 import { timingSafeEqual } from "node:crypto";
 import express, { type Express, type ErrorRequestHandler } from "express";
@@ -186,6 +187,15 @@ export function api(app: Express, v: View, c: Commands) {
           : [],
     }),
   );
+  r.get("/assistant", async (req, res) => {
+    if (
+      !v.active ||
+      v.reviewSession ||
+      req.get("X-Workgraph-Client") === "slack"
+    )
+      throw new HttpError(403, "Use the active operator Inbox.");
+    res.json({ hostId, steps: await assistantStatus(v.registry) });
+  });
   const validFollowUp = validator("FollowUpRequest");
   r.post("/follow-up-plans", async (req, res) => {
     const body = req.body;
@@ -452,7 +462,7 @@ export function api(app: Express, v: View, c: Commands) {
         400,
         "The Slack bot must supply its own message text or a GitHub URL.",
       );
-    const reply = await c.submit(req.body);
+    const reply = await c.submit(req.body, fromSlack);
     res.status(reply.status).json(reply.data);
   });
   r.use((_, res) =>

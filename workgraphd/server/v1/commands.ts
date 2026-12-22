@@ -110,7 +110,7 @@ export class Commands {
           : old.body,
     };
   }
-  async submit(input: unknown) {
+  async submit(input: unknown, fromSlack = false) {
     if (!this.view.active) throw new HttpError(403, "Read-only observer");
     if (!valid(input))
       throw new HttpError(400, "Invalid command. Check the v1 schema.");
@@ -170,7 +170,9 @@ export class Commands {
           a.instructions &&
           (a.kind === "follow-up" || a.kind === "review-again")
         ) {
-          intent = (await this.followUps.plan(a.target, a.instructions)).intent;
+          intent = (
+            await this.followUps.plan(a.target, a.instructions, fromSlack)
+          ).intent;
           // No text or model response can mint a publication grant.
           switch (intent) {
             case "deliver":

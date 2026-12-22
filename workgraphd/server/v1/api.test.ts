@@ -1083,6 +1083,22 @@ echo '{"type":"tool_execution_end","toolName":"read","toolCallId":"x","result":{
 echo '{"type":"message_end","message":{"role":"assistant","model":"fake","content":[{"type":"thinking","thinking":"private"},{"type":"text","text":"One finding"}]}}'
 `,
     );
+    if (!isolated) {
+      const skills = path.join(tmp.piHome, "skills", "standards");
+      fs.mkdirSync(skills, { recursive: true });
+      fs.writeFileSync(
+        path.join(skills, "SKILL.md"),
+        "Our project review policy.",
+      );
+      fs.writeFileSync(path.join(tmp.root, "style.md"), "Project voice.");
+      fs.writeFileSync(
+        path.join(tmp.root, "assistant.json"),
+        JSON.stringify({
+          contextFiles: ["style.md"],
+          steps: { prReview: { skills: ["standards"] } },
+        }),
+      );
+    }
     await up(
       true,
       isolated
@@ -1183,8 +1199,17 @@ echo '{"type":"message_end","message":{"role":"assistant","model":"fake","conten
     const args = fs.readFileSync(path.join(tmp.root, "pi.log"), "utf8");
     expect(args.match(/--no-session/g)).toHaveLength(1);
     expect(args).toContain(
-      "--no-extensions --no-mcp --tools read,grep,find,ls",
+      "--no-extensions --no-mcp --no-skills --no-context-files --tools read,grep,find,ls",
     );
+    if (!isolated) {
+      const input = fs.readFileSync(path.join(tmp.root, "pi-input"), "utf8");
+      expect(input).toContain("Our project review policy.");
+      expect(input).toContain("Project voice.");
+      expect(input).toContain("+ example");
+      expect(args + JSON.stringify(page) + JSON.stringify(d)).not.toMatch(
+        /Our project review policy|Project voice/,
+      );
+    }
     if (isolated) {
       const feedback = {
         ...action,
@@ -2930,7 +2955,18 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
     expect(input).toContain("Mention compatibility");
     expect(input).not.toContain("Never launch this old publisher");
     fs.writeFileSync(output, JSON.stringify(draft));
+    const previous = (await preview()).action;
+    expect(previous).toMatchObject(draft);
+    fs.writeFileSync(
+      path.join(tmp.root, "assistant.json"),
+      JSON.stringify({ contextFiles: ["tone.md"] }),
+    );
+    fs.writeFileSync(path.join(tmp.root, "tone.md"), "Updated team voice.");
+    expect((await submit(previous)).status).toBe(409);
     expect((await preview()).action).toMatchObject(draft);
+    expect(
+      fs.readFileSync(path.join(tmp.root, "draft-input"), "utf8"),
+    ).toContain("Updated team voice.");
     expect(calls()).toEqual([]);
   });
   it("signs the reviewed Git tree with the configured SSH signer", async () => {
@@ -4419,7 +4455,7 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
         ' "pr view")',
         ' head=$(cat "$root/head$n")',
         ' base=main; if [ "$n" = 18 ]; then base=topic17; fi',
-        ' printf \'{"url":"%s","state":"OPEN","headRefOid":"%s","title":"Title %s","body":"secret-PR-body","baseRefName":"%s","headRefName":"topic%s","headRepositoryOwner":{"login":"example"},"headRepository":{"name":"platform"}}\\n\' "$3" "$head" "$n" "$base" "$n" ;;',
+        ' printf \'{"url":"%s","state":"OPEN","headRefOid":"%s","title":"Title %s","body":"secret-PR-body","commits":[{"messageHeadline":"Fix empty values"}],"baseRefName":"%s","headRefName":"topic%s","headRepositoryOwner":{"login":"example"},"headRepository":{"name":"platform"}}\\n\' "$3" "$head" "$n" "$base" "$n" ;;',
         ' "pr diff") echo "patch-$n" ;;',
         ' *) touch "$root/unexpected-write"; exit 1 ;;',
         "esac",
@@ -4748,6 +4784,66 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
     expect(fs.existsSync(file("unexpected-write"))).toBe(false);
   }, 60000);
 
+  it("uses the planner to select review instructions for a custom PR inspection without granting tools", async () => {
+    const repo = path.join(tmp.repo("custom-review"), "widget");
+    committed(repo);
+    const file = (name: string) => path.join(tmp.root, name);
+    fs.writeFileSync(
+      file("assistant.json"),
+      JSON.stringify({
+        steps: {
+          prReview: { instructions: "Apply team review criteria." },
+          task: { instructions: "Use ordinary task guidance." },
+        },
+      }),
+    );
+    fs.writeFileSync(
+      file("pi"),
+      `#!/bin/sh
+echo "$*" > "${file("flags")}"
+cat > "${file("input")}"
+echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}}'
+`,
+    );
+    await up(true);
+    for (const intent of ["review", "task", "unknown"]) {
+      plannerReply(intent);
+      const plan = await preview({
+        paths: [repo],
+        description: "Take a look at " + reviewUrl + " in a private checkout.",
+        readOnly: true,
+        shell: true,
+      });
+      expect(plan.choices[0].action).toMatchObject({
+        mode: "inspect",
+        shell: true,
+      });
+      const receipt = await submit(plan.choices[0].action);
+      const id = receipt.body.results[0].issueId;
+      const done = await waitFor(
+        id,
+        intent === "unknown" ? "failed" : "delivered",
+      );
+      if (intent === "unknown") {
+        expect(JSON.stringify(done)).toContain("could not select instructions");
+        expect(fs.existsSync(file("input"))).toBe(false);
+        continue;
+      }
+      expect(done.result).toBe("Done.");
+      const prompt = fs.readFileSync(file("input"), "utf8");
+      expect(prompt.includes("Apply team review criteria.")).toBe(
+        intent === "review",
+      );
+      expect(prompt.includes("Use ordinary task guidance.")).toBe(
+        intent === "task",
+      );
+      expect(fs.readFileSync(file("flags"), "utf8")).toContain(
+        "--tools read,grep,find,ls,bash",
+      );
+      fs.unlinkSync(file("input"));
+    }
+  }, 15000);
+
   it("gives a read-only task a shell only in a private copy of the checkout", async () => {
     const repo = path.join(tmp.repo("inspected"), "widget");
     committed(repo);
@@ -4948,6 +5044,84 @@ exit 1
       await choice({ names, readOnly: true, shell: "yes" }),
     ).toBeUndefined();
   });
+
+  it("loads only the selected review skill, host context and pinned GitHub evidence", async () => {
+    const { file } = batchFixture();
+    const skills = path.join(tmp.piHome, "skills", "team");
+    fs.mkdirSync(skills, { recursive: true });
+    fs.writeFileSync(path.join(skills, "SKILL.md"), "Team review criteria.");
+    fs.writeFileSync(file("voice.md"), "Our local writing rules.");
+    fs.writeFileSync(
+      file("assistant.json"),
+      JSON.stringify({
+        contextFiles: ["voice.md"],
+        steps: {
+          prReview: { skills: ["team"], instructions: "Include risks." },
+        },
+      }),
+    );
+    const gh = fs.readFileSync(file("gh"), "utf8");
+    fs.writeFileSync(
+      file("gh"),
+      gh.replace(
+        'case "$1 $2" in',
+        `case "$*" in
+  "api --hostname github.com repos/example/platform/pulls/17/comments?per_page=100") echo '[{"body":"Already raised","path":"foo","line":5}]';exit ;;
+  "api --hostname github.com repos/example/platform/pulls/17/reviews?per_page=100") echo '[{"body":"Original feedback","state":"COMMENTED"}]';exit ;;
+esac
+case "$1 $2" in`,
+      ),
+    );
+    await up(true);
+    const status = await get("/assistant");
+    expect(status.steps.find((s: any) => s.name === "prReview")).toMatchObject({
+      skills: ["team"],
+      contextFiles: 1,
+      instructions: true,
+    });
+    expect(JSON.stringify(status)).not.toMatch(
+      /voice.md|Our local writing|Include risks|Team review criteria/,
+    );
+    const plan = await preview({ description: reviewUrl });
+    const id = (await submit(plan.choices[0].action)).body.results[0].issueId;
+    const done = await waitFor(id, "delivered");
+    const prompt = fs.readFileSync(file("input17"), "utf8");
+    for (const s of [
+      "Team review criteria.",
+      "Our local writing rules.",
+      "Include risks.",
+      "Already raised",
+      "Original feedback",
+      "Fix empty values",
+      "patch-17",
+    ])
+      expect(prompt).toContain(s);
+    expect(JSON.stringify(done)).not.toContain("Our local writing rules.");
+    expect(fs.existsSync(file("unexpected-write"))).toBe(false);
+    const body = {
+      hostId,
+      target: done.issue.target,
+      instructions: "explain the change",
+    };
+    const classify = async () =>
+      fetch(base + "/follow-up-plans", {
+        headers,
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+    plannerReply("question");
+    expect((await classify()).status).toBe(200);
+    let input = fs.readFileSync(file("planner-input"), "utf8");
+    expect(input).toContain("Our local writing rules.");
+    expect(input).not.toContain("Team review criteria.");
+    fs.writeFileSync(file("voice.md"), "New context.");
+    expect((await classify()).status).toBe(200);
+    input = fs.readFileSync(file("planner-input"), "utf8");
+    expect(input).toContain("New context.");
+    fs.unlinkSync(file("voice.md"));
+    expect((await classify()).status).toBe(409);
+    expect((await waitFor(id, "delivered")).executions).toHaveLength(1);
+  }, 15000);
 
   it("drafts a private PR comment from saved findings after a stopped follow-up, without repeating the review", async () => {
     const { file } = batchFixture();

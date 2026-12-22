@@ -296,6 +296,17 @@ paths:
         '101': { description: Switching protocols to WebSocket }
         '426': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /assistant:
+    get:
+      operationId: assistantSettings
+      summary: Validate the host's skills and context files without returning private text
+      responses:
+        '200':
+          description: Effective step settings
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssistantSettings' }
+        default: { $ref: '#/components/responses/Error' }
   /workspaces:
     get:
       operationId: listNamedWorkspaces
@@ -741,6 +752,21 @@ components:
       else:
         not:
           required: [decisionId]
+    AssistantSettings:
+      type: object
+      required: [hostId, steps]
+      properties:
+        hostId: { type: string }
+        steps:
+          type: array
+          items:
+            type: object
+            required: [name, skills, instructions, contextFiles]
+            properties:
+              name: { type: string }
+              skills: { type: array, items: { type: string } }
+              instructions: { type: boolean }
+              contextFiles: { type: integer, minimum: 0 }
     Detail:
       type: object
       required: [issue, executions, artifacts]

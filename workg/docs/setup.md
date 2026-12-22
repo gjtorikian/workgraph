@@ -10,6 +10,45 @@
 
 Keep the work Mac logged in, awake and reachable. Only that Mac needs the daemon, CLI, Pi, checkouts and credentials. Leave the service on loopback. Never copy its token or profile to a client.
 
+## Personalize the assistant
+
+Workgraph works without a profile. To add one, create `assistant.json` beside the host's `registry.json`. The directory defaults to `~/.config/workgraphd` and respects `XDG_CONFIG_HOME` and `WORKGRAPHD_CONFIG_DIR`. Keep your profile on the work host, outside the repositories you review.
+
+For example, if you have a global Pi instructions file and an installed Pi skill named `team-review`, you can use this profile.
+
+```json
+{
+  "contextFiles": ["~/.pi/agent/AGENTS.md"],
+  "steps": {
+    "prReview": {
+      "skills": ["team-review"],
+      "instructions": "Flag missing migration tests."
+    },
+    "comment": {
+      "instructions": "Use a short paragraph and cite the affected line."
+    }
+  }
+}
+```
+
+Use the names and files on your host. For a local skill, put its instructions in `~/.pi/agent/skills/team-review/SKILL.md`. Workgraph also checks Pi's configured skill folders and packages. The host reads the selected `SKILL.md` text. It does not run bundled scripts or load referenced files automatically.
+
+| Step | When the host uses it |
+| --- | --- |
+| `prReview` | Private and subscribed project PR reviews |
+| `followUp` | The planner answers a question or chooses an action |
+| `comment` | A worker drafts a private PR comment |
+| `task` | A worker runs a one-off task outside a pi-workgraph workflow |
+| `deliver` | Pi drafts commit messages and PR text |
+
+Top-level `contextFiles` apply to all five steps. Each step can add its own `contextFiles` and `instructions`. Use absolute paths, `~/` or paths relative to the profile directory. The host accepts Markdown and plain text files (`.md` and `.txt`) up to 64 KiB combined per step and up to 128 KiB of skill text. A step's `skills` replaces the list for that step. Omit the key to keep the host's existing selection or set it to `[]` to clear the selection. pi-workgraph continues to use its own role settings for planning, implementation, independent review and revision.
+
+When the profile includes `prReview`, a general inspection that mentions a PR uses the planner to choose between `prReview` and `task`. For instance, a request to review a PR and run tests in a private copy can use review guidance. A request to diagnose CI on the same PR can use task guidance. This extra model call leaves the chosen workspace and tools unchanged.
+
+Run `workg assistant` to validate the profile and see the effective skill names and file counts. It makes no model call. Changes apply on the next request. A missing skill or context file stops the affected request. To restore the defaults, remove the profile.
+
+The model provider receives the selected text and may charge for it. Use only trusted files without secrets. Skills do not grant tools, permission to publish, or access to other repositories. Review generated text before you share it.
+
 ## After a restart
 
 Log in to the work Mac and open Rex. The LaunchAgent below starts `workgraphd` at login. Run `workg status`, then `workg rex open`. An active host with zero running coordinators is healthy when idle.

@@ -1264,14 +1264,17 @@ export async function openPulls(
   repo: string,
   url?: string,
   branch?: string,
-  details: boolean | "files" = false,
+  details: boolean | "files" | "review" = false,
 ) {
   const fields =
     "url,state,headRefOid,headRefName,headRepository,headRepositoryOwner" +
     (url && details === "files"
       ? ",changedFiles,files"
       : url && details
-        ? ",title,body,baseRefName,baseRefOid"
+        ? ",title,body,baseRefName,baseRefOid" +
+          (details === "review"
+            ? ",author,labels,changedFiles,files,commits"
+            : "")
         : "");
   const raw = await ghRunner(
     cwd,
@@ -1315,13 +1318,47 @@ export async function openPulls(
         ...(url && details === "files"
           ? { changedPaths: changedPaths(row) }
           : {}),
-        ...(url && details === true
+        ...(url && (details === true || details === "review")
           ? {
               description: {
                 title: text(row.title).slice(0, 512),
                 body: text(row.body).slice(0, 12000),
                 base: text(row.baseRefName).slice(0, 512),
                 baseSha: text(row.baseRefOid),
+                ...(details === "review"
+                  ? {
+                      author: isRecord(row.author)
+                        ? clean(text(row.author.login), 80)
+                        : "",
+                      labels: Array.isArray(row.labels)
+                        ? row.labels
+                            .slice(0, 50)
+                            .filter(isRecord)
+                            .map((l) => clean(text(l.name), 100))
+                        : [],
+                      state: row.state,
+                      branch: clean(text(row.headRefName), 200),
+                      commits: Array.isArray(row.commits)
+                        ? row.commits
+                            .slice(-50)
+                            .filter(isRecord)
+                            .map((c) => ({
+                              sha: clean(text(c.oid), 64),
+                              subject: clean(text(c.messageHeadline), 250),
+                              at: clean(text(c.committedDate), 40),
+                            }))
+                        : undefined,
+                      commitsLimited:
+                        Array.isArray(row.commits) && row.commits.length > 50,
+                      fileCount: Number(row.changedFiles) || undefined,
+                      files: Array.isArray(row.files)
+                        ? row.files
+                            .slice(0, 100)
+                            .filter(isRecord)
+                            .map((f) => clean(text(f.path), 400))
+                        : [],
+                    }
+                  : {}),
               },
             }
           : {}),
@@ -1401,7 +1438,7 @@ function changedPaths(row: Record<string, unknown>) {
 async function openPull(
   cwd: string,
   url: string,
-  details: boolean | "files" = false,
+  details: boolean | "files" | "review" = false,
 ) {
   const p = parsePullRequestUrl(url);
   if (!p) throw new HttpError(422, "Invalid PR");
@@ -1521,18 +1558,68 @@ export async function mentionedPull(cwd: string, url: string) {
 export async function reviewPatch(cwd: string, url: string, head: string) {
   return (await reviewSource(cwd, url, head, false)).patch;
 }
+// Fetch the evidence a read-only review skill cannot get through a shell.
+// Bind every request to the host-selected PR, including inline discussions.
+async function reviewEvidence(cwd: string, url: string) {
+  const ref = parsePullRequestUrl(url)!;
+  const endpoint =
+    "repos/" + ref.repository + "/pulls/" + ref.url.split("/").at(-1);
+  const discussion = async (type: "comments" | "reviews") => {
+    try {
+      const rows = parseGhRows(
+        await ghRunner(cwd, [
+          "api",
+          "--hostname",
+          "github.com",
+          endpoint + "/" + type + "?per_page=100",
+        ]),
+        type,
+      );
+      return {
+        limited: rows.length > 30,
+        items: rows.slice(-30).map((row) => ({
+          author: isRecord(row.user) ? clean(text(row.user.login), 80) : "",
+          text: clean(text(row.body), 1200),
+          path: clean(text(row.path), 400),
+          line: Number(row.line) || undefined,
+          state: clean(text(row.state), 80),
+          id: Number(row.id) || undefined,
+          replyTo: Number(row.in_reply_to_id) || undefined,
+          commit: clean(text(row.commit_id), 64),
+          at: clean(text(row.submitted_at ?? row.created_at), 40),
+        })),
+      };
+    } catch {
+      return { unavailable: true };
+    }
+  };
+  const [inlineComments, reviews] = await Promise.all([
+    discussion("comments"),
+    discussion("reviews"),
+  ]);
+  return { inlineComments, reviews };
+}
+
 export async function reviewSource(
   cwd: string,
   url: string,
   head: string,
   withDescription: boolean,
+  includeDiscussion = false,
 ) {
   // The host sets no limit on the size of the patch. The operator asked for
   // the review, and a large PR needs a review more than a small one. The
   // model can refuse a patch that is larger than its context.
   const patch = await ghRunner(cwd, ["pr", "diff", url, "--color", "never"]);
   if (!patch) throw new HttpError(422, "Review needs a non-empty patch");
-  const pr = await openPull(cwd, url, withDescription);
+  const discussion = includeDiscussion
+    ? await reviewEvidence(cwd, url)
+    : undefined;
+  const pr = await openPull(
+    cwd,
+    url,
+    includeDiscussion ? "review" : withDescription,
+  );
   if (pr.headSha !== head) throw new HttpError(409, "PR changed before review");
-  return { patch, pullRequest: pr.description };
+  return { patch, pullRequest: pr.description, githubDiscussion: discussion };
 }

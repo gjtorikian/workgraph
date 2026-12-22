@@ -12,6 +12,8 @@ The operator contract is [workgraphd/contract/openapi.yaml](workgraphd/contract/
 
 pi-workgraph stays in its own repository. It is a published Pi package with its own releases.
 
+You can [load your own Pi skills and context](workg/docs/setup.md#personalize-the-assistant) for PR reviews, follow-ups, comment drafts, one-off tasks and delivery. Run `workg assistant` to see what your host uses. The default setup needs no personal files.
+
 ## Check a change
 
 ```sh

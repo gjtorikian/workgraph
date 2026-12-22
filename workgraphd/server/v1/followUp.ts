@@ -1,5 +1,6 @@
 import { HttpError } from "../httpError.ts";
 import { tierModelArgs } from "../oneShot.ts";
+import { assistantStep, guidance } from "../assistant.ts";
 import { hash, type Target } from "./journal.ts";
 import { askPi, TASKS } from "./taskPlan.ts";
 import type { View } from "./view.ts";
@@ -92,9 +93,13 @@ export class FollowUps {
     return current;
   }
 
-  async plan(target: Target, instructions: string) {
+  async plan(target: Target, instructions: string, fromSlack = false) {
     const { card, repo, review, mode, canDraftComment, hasCommentDraft } =
       this.context(target);
+    const g =
+      fromSlack || this.view.journal.metadataOnly.has(target.projectId)
+        ? undefined
+        : await assistantStep("followUp");
     const input = JSON.stringify({
       card: {
         ref: target.projectId + "/" + target.issueId,
@@ -115,17 +120,16 @@ export class FollowUps {
       const args = await tierModelArgs(repo, "planner");
       // A preview and its submission use the same interpretation, even if
       // simultaneous. A changed card, request, or model is a new decision.
-      const key = hash(target, input, args);
+      const key = hash(target, input, args, g);
       const cached = this.cache.get(key);
       if (cached && cached.expires > Date.now()) intent = await cached.value;
       else {
         if (this.cache.size >= 128)
           this.cache.delete(this.cache.keys().next().value!);
-        const value = askPi(vocabulary + "\nRequest as JSON:\n" + input, [
-          ...args,
-          "--system-prompt",
-          system,
-        ]).then(parseIntent);
+        const value = askPi(
+          (g ? guidance(g) : "") + vocabulary + "\nRequest as JSON:\n" + input,
+          [...args, "--system-prompt", system],
+        ).then(parseIntent);
         this.cache.set(key, { expires: Date.now() + 90_000, value });
         try {
           intent = await value;

@@ -14,6 +14,7 @@ import { HttpError } from "../httpError.ts";
 import { latestProofStamp } from "../store.ts";
 import { clean, hash, type Target } from "./journal.ts";
 import { repository } from "./projects.ts";
+import { assistantStep } from "../assistant.ts";
 import { draftPullRequest, type DeliveryText } from "./deliveryDraft.ts";
 
 const exec = promisify(execFile);
@@ -267,22 +268,29 @@ const drafts = new Map<string, Preview>();
 export async function previewDelivery(getSource: () => DeliverySource) {
   const s = getSource();
   const target = deliveryTarget(s);
-  const key = hash(target, s.step);
+  const settings = await assistantStep("deliver", s.step);
+  const key = hash(target, settings);
   let preview = drafts.get(key);
   if (!preview) {
     const input = deliveryEvidence(s, target.baseCommit, target.tree);
     if (drafts.size >= 100) drafts.delete(drafts.keys().next().value!);
-    preview = { stat: input.stat, pending: draftPullRequest(s.step, input) };
+    preview = {
+      stat: input.stat,
+      pending: draftPullRequest(s.step, input, settings),
+    };
     drafts.set(key, preview);
   }
   const draft = await preview.pending.catch((e) => {
     if (drafts.get(key) === preview) drafts.delete(key);
     throw e;
   });
+  const step = getSource().step;
+  const checked = await assistantStep("deliver", step);
   const current = getSource();
   if (
+    hash(step) !== hash(current.step) ||
     drafts.get(key) !== preview ||
-    hash(deliveryTarget(current), current.step) !== key
+    hash(deliveryTarget(current), checked) !== key
   )
     refused("Delivery changed while drafting. Preview the result again.");
   preview.text = draft;
@@ -365,15 +373,19 @@ export async function publish(
   getSource: () => DeliverySource,
   external: () => void,
 ) {
-  function recheck() {
+  async function recheck() {
+    const step = getSource().step;
+    const settings = await assistantStep("deliver", step);
     const s = getSource();
+    if (hash(s.step) !== hash(step))
+      refused("Delivery changed. Preview the result again.");
     const target = deliveryTarget(s);
-    const draft = drafts.get(hash(target, s.step))?.text;
+    const draft = drafts.get(hash(target, settings))?.text;
     if (!draft || hash({ ...target, ...draft }) !== hash(a))
       refused("Delivery changed. Preview the result again.");
     return s;
   }
-  const s = recheck();
+  const s = await recheck();
   const { remote } = destination(s);
   const base = "refs/heads/" + a.baseBranch,
     head = "refs/heads/" + a.branch;
@@ -408,7 +420,7 @@ export async function publish(
       "The delivery branch already exists. Inspect it before continuing.",
     );
   const commit = await prepareCommit(s, a, opts.env);
-  recheck();
+  await recheck();
   // An empty expected value means create-only. Even a concurrent writer
   // creating the branch after ls-remote cannot have its work replaced.
   external();

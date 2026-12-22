@@ -110,18 +110,23 @@ function catalog(
   return entries;
 }
 
+// The configured planner may use extended thinking and write a full reply.
+// Keep the client timeout for /follow-up-plans above this value.
+export const PLANNER_TIMEOUT_MS = 60_000;
+
 // Ask the operator's Pi model one question, with no tools. The answer is
 // data: each caller checks it against facts that the host has.
 export function askPi(
   prompt: string,
   args: string[] = ["--thinking", "minimal"],
+  timeout = 25_000,
 ) {
   return new Promise<string>((resolve, reject) => {
     const proc = spawn("pi", [...taskFlags, "--no-tools", ...args], {
       cwd: process.env.WORKGRAPHD_STATE_DIR,
       env: piEnv(),
       stdio: ["pipe", "pipe", "ignore"],
-      timeout: 25000,
+      timeout,
       killSignal: "SIGKILL",
     });
     let out = "";

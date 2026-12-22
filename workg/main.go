@@ -864,6 +864,32 @@ func rootCommand() *cobra.Command {
 		}
 		return listResult(s, inbox(s))
 	})
+	add(root, "assistant", "Check the skills and context in use on the work host", 0, 0, func(_ []string) error {
+		var config struct {
+			HostID string `json:"hostId"`
+			Steps  []struct {
+				Name         string   `json:"name"`
+				Skills       []string `json:"skills"`
+				ContextFiles int      `json:"contextFiles"`
+				Instructions bool     `json:"instructions"`
+			} `json:"steps"`
+		}
+		if err := cli.Get(ctx, "/assistant", &config); err != nil {
+			return err
+		}
+		if config.HostID != cli.Meta.HostID {
+			return fail(4, "Work host changed.")
+		}
+		lines := []string{"Workgraph assistant · host settings"}
+		for _, step := range config.Steps {
+			skills := strings.Join(step.Skills, ", ")
+			if skills == "" {
+				skills = "none"
+			}
+			lines = append(lines, fmt.Sprintf("%-10s  skills %s · context files %d · extra instructions %t", step.Name, safe(skills), step.ContextFiles, step.Instructions))
+		}
+		return listResult(config, strings.Join(lines, "\n"))
+	})
 	w := add(root, "watch", "Follow changes or open a selected issue", 0, 1, func(a []string) error {
 		if len(a) > 0 {
 			opt.ref = a[0]

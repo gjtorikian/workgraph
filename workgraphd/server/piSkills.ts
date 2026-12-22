@@ -287,7 +287,10 @@ export async function listPiSkills(): Promise<PiSkill[]> {
 
 // A tool-free Pi process cannot open a skill itself. Use only installed
 // host skills and never interpret a configured name as a filesystem path.
-export async function readPiSkills(names: readonly string[]) {
+export async function readPiSkills(
+  names: readonly string[],
+  step = "Delivery",
+) {
   if (!names.length) return [];
   const installed = await installedSkills();
   let remaining = 128 * 1024;
@@ -297,7 +300,7 @@ export async function readPiSkills(names: readonly string[]) {
     if (!skill)
       throw new HttpError(
         409,
-        `Delivery skill "${name}" is missing. Check the host's Pi settings.`,
+        `${step} skill "${name}" is missing. Check the host's Pi settings.`,
       );
     const file = await fs.open(skill.file, "r").catch(() => undefined);
     try {
@@ -311,7 +314,7 @@ export async function readPiSkills(names: readonly string[]) {
     } catch {
       throw new HttpError(
         409,
-        `Cannot read delivery skill "${name}". Check the skill files and their combined 128 KiB limit.`,
+        `Cannot read ${step === "Delivery" ? "delivery" : step} skill "${name}". Check the skill files and their combined 128 KiB limit.`,
       );
     } finally {
       await file?.close();
