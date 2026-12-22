@@ -26,7 +26,7 @@ func planFollowUp(i client.Issue, text string) (string, error) {
 		return "", fail(4, "The selected card changed. Refresh before sending.")
 	}
 	switch plan.Intent {
-	case "work", "question", "review", "deliver", "push", "edit-push", "cancel-push":
+	case "work", "question", "draft-comment", "review", "deliver", "push", "edit-push", "cancel-push":
 		return plan.Intent, nil
 	case "merge":
 		return "", fail(4, "Open the PR review and confirm the merge there. Nothing merged.")
@@ -38,6 +38,12 @@ func planFollowUp(i client.Issue, text string) (string, error) {
 func followChoice(i client.Issue, text, intent string) (taskChoice, error) {
 	c := projectEditChoice(i, text)
 	switch intent {
+	case "draft-comment":
+		// A draft request is a private follow-up. Only the operator can
+		// submit the separate comment command with the reviewed body.
+		if i.Task == nil || !supports(i, "follow-up") {
+			return taskChoice{}, fail(4, "Select a task with one PR to draft a comment.")
+		}
 	case "question":
 		if canSuggest(i) {
 			if utf8.RuneCountInString(text) > 4000 {

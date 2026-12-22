@@ -213,7 +213,7 @@ If a diff guard asks you to accept a change after a revision, read the finding b
 
 ### Post a comment on a PR
 
-A worker cannot post to GitHub. Ask for the comment in a follow-up on a card whose request has one PR link, for example `can you comment as such`. The worker writes a draft, and the card gets the action **Post comment**.
+On a completed private review or a task with one PR link, ask **What would posting this look like?** in a follow-up. The planner routes the request to a worker that drafts a comment from the saved results. The Inbox shows **drafting comment** while it writes. The worker has no tools and cannot post to GitHub.
 
 1. The row of the card shows **comment ready to post**, and the result starts with the line “Not posted.” Press **c**, or open the action list with **?** and select **Post comment**. The draft opens in the text field.
 2. Change the text if necessary. The arrows move between the lines, and **Ctrl-J** makes a new line.

@@ -659,7 +659,7 @@ components:
         displayState: { type: string, enum: [paused, ready, working, reviewing, done, escalated] }
         operation:
           type: object
-          description: Current coordinator step for this phase and lease. Its start time is independent of lease renewals.
+          description: Current task or coordinator step. Its start time is independent of lease renewals.
           required: [name, startedAt]
           properties:
             name: { type: string }
@@ -1101,7 +1101,7 @@ components:
       properties:
         hostId: { type: string }
         target: { $ref: '#/components/schemas/Target' }
-        intent: { enum: [work, question, review, deliver, push, edit-push, cancel-push, merge] }
+        intent: { enum: [work, question, draft-comment, review, deliver, push, edit-push, cancel-push, merge] }
     FollowUp:
       type: object
       additionalProperties: false

@@ -7,6 +7,7 @@ import type { View } from "./view.ts";
 const intents = [
   "work",
   "question",
+  "draft-comment",
   "review",
   "deliver",
   "push",
@@ -25,6 +26,7 @@ const vocabulary = [
   "Infer meaning, including misspellings, idioms, indirect requests, and pasted command hints. Consider the selected card. Classify the requested action, not words in quotes, examples, or a negated action.",
   "work: the user wants local implementation, changes, tests, or to address findings. This can interrupt a running worker. Only use it for an actual request to do work, including changes to code about pushes, PRs, or merges.",
   "question: a read-only question, explanation, status check, or discussion of existing findings. review: a fresh review of the latest PR revision.",
+  "draft-comment: write, preview, revise or propose posting a PR comment from the saved findings. This includes asking what posting the result would look like, even indirectly. Asking how posting works or whether something was posted is a question. Drafts are private and never post.",
   "deliver: publish the current result as a NEW pull request. push: commit or send the CURRENT changes upstream without further implementation. A pasted deliver REF instruction refers to delivery, never new work.",
   "edit-push: make additional changes and push them to the linked PR. cancel-push: withdraw a previously requested push. merge: merge or approve a PR.",
   "unclear: conflicting, conditional, unrelated or ambiguous requests, another target, unsupported actions, or multiple actions that cannot be represented by a single intent. Never default to work.",
@@ -72,6 +74,8 @@ export class FollowUps {
               card,
               mode: "workflow",
               review: card.actions.includes("review-again"),
+              canDraftComment: false,
+              hasCommentDraft: false,
             };
           })();
     if (
@@ -89,7 +93,8 @@ export class FollowUps {
   }
 
   async plan(target: Target, instructions: string) {
-    const { card, repo, review, mode } = this.context(target);
+    const { card, repo, review, mode, canDraftComment, hasCommentDraft } =
+      this.context(target);
     const input = JSON.stringify({
       card: {
         ref: target.projectId + "/" + target.issueId,
@@ -97,6 +102,8 @@ export class FollowUps {
         state: card.displayState,
         mode,
         review,
+        canDraftComment,
+        hasCommentDraft,
         linkedPR: !!card.pullRequest,
         verified: card.attention?.kind === "verified",
         canDeliver: card.actions.includes("deliver"),
@@ -140,6 +147,11 @@ export class FollowUps {
         "The planner is unsure what you want. Ask for one action or choose it in the Inbox. Nothing started.",
       );
     if (intent === "push" && !card.pullRequest) intent = "deliver";
+    if (intent === "draft-comment" && !canDraftComment)
+      throw new HttpError(
+        409,
+        "Choose a completed task with one PR to draft a comment. Nothing posted.",
+      );
     // A read-only inspection can only draft edit instructions. Starting them
     // and granting a push are separate actions on the resulting card.
     if (intent === "edit-push" && mode === "inspect" && !review)

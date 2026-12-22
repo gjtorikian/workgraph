@@ -231,6 +231,8 @@ func currentStepWorker(i client.Issue) bool {
 	}
 	role := val(i.Current, "role")
 	switch i.Operation.Name {
+	case "drafting comment":
+		return role == "agent"
 	case "planning":
 		return role == "planner"
 	case "reviewing plan":

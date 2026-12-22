@@ -140,10 +140,10 @@ func taskProgress(i client.Issue, asOf string, w int) []string {
 	state := "Working"
 	if fetchingReview(i) {
 		state = "Fetching the PR from GitHub…"
-	} else if reviewTask(i) {
-		state = "Read-only review"
 	} else if status := stepStatus(i, asOf); status != "" {
 		state = status
+	} else if reviewTask(i) {
+		state = "Read-only review"
 	} else if i.Task.Mode == "workflow" && i.Phase != nil {
 		switch *i.Phase {
 		case "planning":
@@ -197,7 +197,9 @@ func taskProgress(i client.Issue, asOf string, w int) []string {
 	if hint := activityHint(i); hint != "" {
 		lines = append(lines, wrap(hint, w)...)
 	}
-	if reviewTask(i) {
+	if i.Operation != nil && i.Operation.Name == "drafting comment" {
+		lines = append(lines, wrap("Private draft · nothing posted to GitHub", w)...)
+	} else if reviewTask(i) {
 		lines = append(lines, wrap("This reply can suggest changes. It cannot edit files or run tests.", w)...)
 	}
 	return lines

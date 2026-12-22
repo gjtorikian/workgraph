@@ -4260,6 +4260,14 @@ esac
     const asked = await follow(plain, "can you comment as such");
     expect(asked.result).toContain("WORKGRAPH_COMMENT:");
     expect(asked.issue.actions).not.toContain("comment");
+    plannerReply("draft-comment");
+    const noPR = await submit({
+      kind: "follow-up",
+      target: asked.issue.target,
+      instructions: "show the comment first",
+    });
+    expect(noPR.status).toBe(409);
+    expect(noPR.body.message).toContain("Nothing posted");
   });
   it("stops a silent worker and keeps a worker that reports activity past the idle limit", async () => {
     // The busy worker runs for more than two times the limit. It writes only
@@ -4940,6 +4948,96 @@ exit 1
       await choice({ names, readOnly: true, shell: "yes" }),
     ).toBeUndefined();
   });
+
+  it("drafts a private PR comment from saved findings after a stopped follow-up, without repeating the review", async () => {
+    const { file } = batchFixture();
+    await up(true);
+    const plan = await preview({ description: reviewUrl });
+    const id = (await submit(plan.choices[0].action)).body.results[0].issueId;
+    const review = await waitFor(id, "delivered");
+    const instructions = "what would posting this look like?";
+    const follow = (target: unknown) =>
+      submit({ kind: "follow-up", target, instructions });
+    // Model an older host that sent the question back to a slow reviewer.
+    plannerReply("question");
+    fs.writeFileSync(file("hold17"), "");
+    expect((await follow(review.issue.target)).status).toBe(200);
+    // "working" includes fetching the patch. Wait for the first worker
+    // to read the request before stopping it and counting GitHub calls.
+    await vi.waitFor(
+      () =>
+        expect(fs.readFileSync(file("input17"), "utf8")).toContain(
+          instructions,
+        ),
+      { timeout: 5000 },
+    );
+    const working = await waitFor(id, "working");
+    await submit({ kind: "halt", target: working.issue.target });
+    const stopped = await waitFor(id, "halted");
+
+    // The host independently polls PR status. Any other read or write
+    // (including fetching the patch) is unexpected during drafting.
+    fs.writeFileSync(
+      file("gh"),
+      [
+        "#!/bin/sh",
+        'case "$*" in "pr view "*statusCheckRollup*) exit 1 ;; esac',
+        "touch '" + file("unexpected-write") + "'",
+        "exit 1",
+      ].join("\n"),
+    );
+    // The worker returns plain Markdown without a marker and streams
+    // private intermediate text.
+    fs.writeFileSync(
+      file("pi"),
+      [
+        "#!/bin/sh",
+        "set -eu",
+        "root='" + tmp.root + "'",
+        'printf "%s" "$*" > "$root/flags"',
+        'cat > "$root/request"',
+        'for i in 1 2 3; do echo \'{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"private partial text"}}\'; done',
+        'while [ -e "$root/hold17" ]; do sleep 0.04; done',
+        'echo \'{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Could we add a test?"}]}}\'',
+      ].join("\n"),
+    );
+    plannerReply("draft-comment");
+    const request = await follow(stopped.issue.target);
+    expect(request.status, JSON.stringify(request.body)).toBe(200);
+    expect(request.body.summary).toContain("Nothing posted");
+    const active = await waitFor(id, "working");
+    expect(active.issue.operation.name).toBe("drafting comment");
+    expect(active.issue.actions).not.toContain("comment");
+    fs.unlinkSync(file("hold17"));
+    const drafted = await waitFor(id, "delivered");
+    expect(drafted.issue.actions).toContain("comment");
+    expect(drafted.issue.commentDraft).toEqual({
+      url: reviewUrl,
+      body: "Could we add a test?",
+    });
+    expect(drafted.result).toContain("Not posted.");
+    expect(drafted.turns.at(-1).reviewResult).toBeUndefined();
+    expect(drafted.issue.operation).toBeUndefined();
+    const flags = fs.readFileSync(file("flags"), "utf8");
+    expect(flags).toContain("--no-tools");
+    expect(flags).toContain("--no-mcp");
+    expect(flags).not.toContain("--extension ");
+    const input = fs.readFileSync(file("request"), "utf8");
+    expect(input).toContain("Private report 17");
+    expect(input).toContain(instructions);
+    expect(input).not.toContain("patch-17");
+    expect(input).not.toContain("Review the diff");
+    const trace = await get(
+      "/traces/" + drafted.executions[0].traceId + "/events",
+    );
+    expect(JSON.stringify(trace)).not.toContain("private partial text");
+    expect(
+      trace.events.filter(
+        (e: any) => e.summary === "Drafting a private PR comment",
+      ),
+    ).toHaveLength(2);
+    expect(fs.existsSync(file("unexpected-write"))).toBe(false);
+  }, 15000);
 
   it("accepts typed review requests from an older Inbox only for the original card and commit", async () => {
     const { urls, file, setHead } = batchFixture();

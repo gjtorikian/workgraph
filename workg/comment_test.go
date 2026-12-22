@@ -15,6 +15,20 @@ import (
 	"github.com/gjtorikian/workgraph/workg/client"
 )
 
+func TestCommentProgressOnReviewCard(t *testing.T) {
+	m := reviewInbox(t)
+	i := m.s.Issues[0]
+	i.Status, i.State, i.Task.State, i.Attention = "in_progress", "working", "working", nil
+	i.Current = obj{"role": "agent", "state": "working", "lastActivityAt": "2026-01-01T10:00:10Z"}
+	i.Operation = &client.Operation{Name: "drafting comment", StartedAt: "2026-01-01T10:00:00Z"}
+	view := strings.Join(taskProgress(i, "2026-01-01T10:00:16Z", 80), "\n")
+	for _, want := range []string{"drafting comment · 16s", "6s ago", "nothing posted to GitHub"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("missing %q in %s", want, view)
+		}
+	}
+}
+
 func TestPostCommentSendsTheTextOfTheField(t *testing.T) {
 	pull := "https://github.com/example/demo/pull/7"
 	draft := "First line.\n\nSecond paragraph."

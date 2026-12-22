@@ -60,6 +60,8 @@ func editableInbox(t *testing.T, last string) (*model, *atomic.Int32, *atomic.In
 				intent = "edit-push"
 			case "how do I fix this?", "why did the check fail?":
 				intent = "question"
+			case "what would posting this look like?":
+				intent = "draft-comment"
 			case "the plan changed":
 				target := target
 				target.Version = "different"
@@ -263,8 +265,8 @@ func TestDuplicateEditSelectsExistingDecision(t *testing.T) {
 	}
 }
 
-func TestReviewRepliesSeparateEditsFromQuestions(t *testing.T) {
-	for _, request := range []string{"how do I fix this?", "the plan changed", "bad answer"} {
+func TestReviewRepliesSeparateEditsFromQuestionsAndDrafts(t *testing.T) {
+	for _, request := range []string{"how do I fix this?", "what would posting this look like?", "the plan changed", "bad answer"} {
 		m, previews, sends := editableInbox(t, "")
 		press(m, "enter")
 		press(m, "tab")
@@ -273,7 +275,7 @@ func TestReviewRepliesSeparateEditsFromQuestions(t *testing.T) {
 		if previews.Load() != 0 || sends.Load() != 0 || m.editChoice != nil {
 			t.Fatal(m.View())
 		}
-		if request == "how do I fix this?" {
+		if request == "how do I fix this?" || request == "what would posting this look like?" {
 			if cmd == nil {
 				t.Fatal(m.View())
 			}
