@@ -121,6 +121,10 @@ func (d detail) text() string {
 	if i.PushStatus != "" {
 		lines = append(lines, i.PushStatus)
 	}
+	for n := len(d.Discussion) - 1; n >= 0; n-- {
+		turn := d.Discussion[n]
+		lines = append(lines, "", "You asked  "+safe(val(turn, "question")), safe(val(turn, "answer")))
+	}
 	if d.Planning != "" {
 		lines = append(lines, d.Planning)
 	}
@@ -227,6 +231,7 @@ func (c worktreeCleanup) text() string {
 }
 
 type detail struct {
+	Discussion        []obj            `json:"discussion,omitempty"`
 	Result            string           `json:"result,omitempty"`
 	ResultTraceID     string           `json:"resultTraceId,omitempty"`
 	FailedCheckOutput string           `json:"failedCheckOutput,omitempty"`

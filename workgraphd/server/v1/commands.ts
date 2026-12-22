@@ -55,6 +55,7 @@ export const validator = (name: string) =>
 const valid = validator("Command");
 interface Action {
   kind: string;
+  replyOnly?: boolean;
   pushReviewedHead?: string;
   operation?: "push" | "edit-push" | "cancel-push";
   push?: boolean;
@@ -157,6 +158,11 @@ export class Commands {
       try {
         if (j.unknown().some((u) => u.scope === scope))
           conflict("Inspect unresolved command");
+        if (
+          a.replyOnly &&
+          (pin || a.operation || a.pushReviewedHead || !a.instructions)
+        )
+          conflict("A discussion cannot authorize another action.");
         if (a.operation && a.pushReviewedHead)
           conflict("Choose one push action.");
         if (p === TASKS && a.operation && a.operation !== "push")
@@ -170,9 +176,32 @@ export class Commands {
           a.instructions &&
           (a.kind === "follow-up" || a.kind === "review-again")
         ) {
-          intent = (
-            await this.followUps.plan(a.target, a.instructions, fromSlack)
-          ).intent;
+          const plan = await this.followUps.plan(
+            a.target,
+            a.instructions,
+            fromSlack,
+          );
+          intent = plan.intent;
+          if (a.replyOnly && intent !== "reply")
+            conflict("The reply changed. Nothing started.");
+          if (intent === "reply") {
+            if (a.kind !== "follow-up" || !plan.answer)
+              conflict("Use Follow up to discuss this card. Nothing started.");
+            receipt.discussion = {
+              version: a.target.version,
+              question: clean(a.instructions, 4000),
+              answer: plan.answer,
+            };
+            receipt.summary = plan.answer;
+            receipt.results.push({
+              projectId: p,
+              issueId: a.target.issueId,
+              outcome: "replied",
+            });
+            receipt.state = "applied";
+            j.finish(receipt);
+            return this.lookup(commandId);
+          }
           // No text or model response can mint a publication grant.
           switch (intent) {
             case "deliver":

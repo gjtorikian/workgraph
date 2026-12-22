@@ -772,6 +772,13 @@ func (m model) issueBody(i client.Issue, w int) []string {
 	}
 	d := m.detail
 	loaded := d.Issue.Target == i.Target
+	if loaded {
+		for n := len(d.Discussion) - 1; n >= 0; n-- {
+			turn := d.Discussion[n]
+			section("You asked", val(turn, "question"))
+			section("Reply", val(turn, "answer"))
+		}
+	}
 	active := i.Status == "in_progress" && i.Attention == nil
 	if i.Task != nil && active {
 		if loaded {

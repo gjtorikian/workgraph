@@ -354,6 +354,10 @@ export function api(app: Express, v: View, c: Commands) {
       p === TASKS && v.tasks ? v.tasks.detail(i) : await v.detail(p, i);
     res.json({
       ...detail,
+      discussion:
+        v.reviewSession || req.get("X-Workgraph-Client") === "slack"
+          ? undefined
+          : v.journal.discussion(detail.issue.target),
       ...(detail.issue.pullRequest?.state === "MERGED"
         ? v.worktrees?.detail(p, i, detail.workspace)
         : {}),
@@ -424,6 +428,8 @@ export function api(app: Express, v: View, c: Commands) {
   });
   r.get("/commands/:id", (req, res) => {
     const reply = c.lookup(req.params.id);
+    if (req.get("X-Workgraph-Client") === "slack" && "discussion" in reply.data)
+      throw new HttpError(403, "Private discussion.");
     res
       .status(reply.status >= 400 ? 200 : reply.status)
       .json("receipt" in reply.data ? reply.data.receipt : reply.data);
@@ -443,6 +449,7 @@ export function api(app: Express, v: View, c: Commands) {
         "review",
         "review-batch",
       ].includes(action?.kind) ||
+        action?.replyOnly ||
         action?.pushReviewedHead ||
         action?.operation)
     )
@@ -463,6 +470,8 @@ export function api(app: Express, v: View, c: Commands) {
         "The Slack bot must supply its own message text or a GitHub URL.",
       );
     const reply = await c.submit(req.body, fromSlack);
+    if (fromSlack && "discussion" in reply.data)
+      throw new HttpError(403, "Private discussion.");
     res.status(reply.status).json(reply.data);
   });
   r.use((_, res) =>

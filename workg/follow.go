@@ -26,7 +26,7 @@ func planFollowUp(i client.Issue, text string) (string, error) {
 		return "", fail(4, "The selected card changed. Refresh before sending.")
 	}
 	switch plan.Intent {
-	case "work", "question", "draft-comment", "review", "deliver", "push", "edit-push", "cancel-push":
+	case "work", "question", "reply", "draft-comment", "review", "deliver", "push", "edit-push", "cancel-push":
 		return plan.Intent, nil
 	case "merge":
 		return "", fail(4, "Open the PR review and confirm the merge there. Nothing merged.")
@@ -38,6 +38,8 @@ func planFollowUp(i client.Issue, text string) (string, error) {
 func followChoice(i client.Issue, text, intent string) (taskChoice, error) {
 	c := projectEditChoice(i, text)
 	switch intent {
+	case "reply":
+		c.Action["replyOnly"] = true
 	case "draft-comment":
 		// A draft request is a private follow-up. Only the operator can
 		// submit the separate comment command with the reviewed body.
@@ -117,7 +119,7 @@ func (m *model) applyReply(v plannedFollowUp) tea.Cmd {
 		return nil
 	}
 	i, ok := m.current()
-	if !ok || (i.PR != nil && i.PR.Changed && v.intent != "review") || m.offline || m.section != "compose" || (m.editing != "follow-up" && !m.feedback) || i.Target != v.target || i.Target != m.bound.Target || strings.TrimSpace(m.draft) != v.text {
+	if !ok || (i.PR != nil && i.PR.Changed && v.intent != "review" && v.intent != "reply") || m.offline || m.section != "compose" || (m.editing != "follow-up" && !m.feedback) || i.Target != v.target || i.Target != m.bound.Target || strings.TrimSpace(m.draft) != v.text {
 		m.notice = "Follow-up changed. Nothing started."
 		return nil
 	}

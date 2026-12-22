@@ -130,7 +130,11 @@ Use **Workgraph · New task** and type **make a PR** to choose among eligible re
 
 Pi drafts the text from the verified change using the work host’s Deliver skills. A preview may use model credits. It never pushes or opens a PR. Workgraph reuses the draft for the same reviewed change while it remains in the host’s preview cache. If drafting fails, the verified work stays local and you can retry.
 
-Use your own words in **Follow up** or `workg follow REF`. Your planner model receives the reply, card title, reference and status. This may incur model charges. A delivery request on a card without a linked PR opens a preview only, even in the shell. During a run, wait for **verified locally** and press **d**. A delivery request leaves the run alone and queues no push. If the planner cannot interpret the reply, nothing starts. Try a more specific request or choose an action.
+Use your own words in **Follow up** or `workg follow REF`. Your planner model receives your question, the card, excerpts from saved results, recent discussion and any [personal instructions](setup.md#personalize-the-assistant). This may incur model charges.
+
+Try `workg follow REF "Why does the first finding matter?"`. When the saved evidence is enough, the planner can answer directly. This leaves the run, findings and verification intact. The Inbox and `workg show REF` show up to six exchanges for the current card version. A new revision starts a new discussion. A question that needs fresh evidence may start a read-only investigation.
+
+A delivery request on a card without a linked PR opens a preview only, even in the shell. During a run, wait for **verified locally** and press **d**. A delivery request leaves the run alone and queues no push. If the planner cannot interpret the reply, nothing starts. Try a more specific request or choose an action.
 
 After publication, Workgraph tracks checks and reviews for the linked PR. Fixes, replies and merges need a separate request.
 

@@ -3,7 +3,9 @@ local function forHost(binary, profile, host, rehearsal)
   local function cli(args, input)
     local argv = {binary, "--profile", profile, "--json"}
     for _, arg in ipairs(args) do table.insert(argv, arg) end
-    local opts = {timeout = 40}
+    local planning = args[1]=="rex" and args[2]=="edit-preview"
+    local answering = args[1]=="submit" and input and input.action and input.action.replyOnly
+    local opts = {timeout = (planning or answering) and 80 or 40}
     if input then opts.stdin = type(input)=="string" and input or assert(rex.json.encode(input)) end
     local result, err = rex.exec(argv, opts)
     if not result then error(err) end

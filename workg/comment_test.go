@@ -273,3 +273,24 @@ func TestCommentCommandPostsTheDraftTheTextOrTheFile(t *testing.T) {
 		t.Fatal("posted")
 	}
 }
+
+func TestReplyStaysOnTheSelectedCard(t *testing.T) {
+	m := reviewInbox(t)
+	i := m.s.Issues[0]
+	choice, err := followChoice(i, "Why does that matter?", "reply")
+	if err != nil || choice.Action["kind"] != "follow-up" || choice.Action["replyOnly"] != true || choice.Action["target"] != i.Target || len(choice.Action) != 4 || choice.confirm != "" {
+		t.Fatalf("unexpected reply command %+v %v", choice, err)
+	}
+	m.detail = detail{Issue: i, Result: "Original finding", Discussion: []obj{{"question": "Why does that matter?", "answer": "We may lose edits."}}}
+	for _, s := range []string{m.detail.text(), strings.Join(m.issueBody(i, 100), "\n")} {
+		for _, want := range []string{"Why does that matter?", "We may lose edits.", "Original finding"} {
+			if !strings.Contains(s, want) {
+				t.Fatalf("missing %q in %s", want, s)
+			}
+		}
+	}
+	i.Target.Version = "different"
+	if strings.Contains(strings.Join(m.issueBody(i, 100), "\n"), "We may lose edits.") {
+		t.Fatal("showed reply on a different revision")
+	}
+}

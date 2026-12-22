@@ -77,7 +77,14 @@ export interface Result {
   started?: boolean;
   traceId?: string;
 }
+export interface Discussion {
+  version: string;
+  question: string;
+  answer: string;
+}
+
 export interface Receipt {
+  discussion?: Discussion;
   hostId: string;
   commandId: string;
   state: "pending" | "applied" | "partial" | "rejected" | "unknown";
@@ -111,6 +118,7 @@ export class Journal {
       "PRAGMA journal_mode=WAL;PRAGMA synchronous=FULL;PRAGMA busy_timeout=3000;" +
         "CREATE TABLE IF NOT EXISTS stops(id TEXT PRIMARY KEY);" +
         "CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY,digest TEXT,scope TEXT,body TEXT,status INTEGER,code TEXT,resolution TEXT);" +
+        "CREATE INDEX IF NOT EXISTS receipt_scope ON receipts(scope);" +
         "CREATE TABLE IF NOT EXISTS traces(id TEXT PRIMARY KEY,p TEXT,i TEXT,body TEXT,seq INTEGER DEFAULT 0,first INTEGER DEFAULT 1,settled INTEGER DEFAULT 0);" +
         "CREATE INDEX IF NOT EXISTS issues ON traces(p,i);" +
         "CREATE TABLE IF NOT EXISTS model_usage(seq INTEGER PRIMARY KEY AUTOINCREMENT,trace TEXT,source TEXT,p TEXT,i TEXT,run TEXT,role TEXT,model TEXT,tokens INTEGER,usd REAL,at TEXT,UNIQUE(trace,source));" +
@@ -159,6 +167,18 @@ export class Journal {
       .prepare("INSERT OR REPLACE INTO occurrence VALUES(?,?,?)")
       .run(id, reason, uid);
     return uid;
+  }
+  // Replies are part of the existing idempotent receipt. They do not
+  // replace the saved result, review, draft, or verification on a card.
+  discussion(t: Target): Discussion[] {
+    if (this.metadataOnly.has(t.projectId)) return [];
+    return this.db
+      .prepare(
+        "SELECT json_extract(body,'$.discussion') AS turn FROM receipts WHERE scope=? AND status=200 AND json_extract(body,'$.discussion.version')=? ORDER BY rowid DESC LIMIT 6",
+      )
+      .all(hash(t.projectId, t.issueId), t.version)
+      .map((row) => JSON.parse(String(row.turn)) as Discussion)
+      .reverse();
   }
   receipt(id: string) {
     const r = this.db.prepare("SELECT * FROM receipts WHERE id=?").get(id);

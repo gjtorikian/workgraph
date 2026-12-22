@@ -985,6 +985,15 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 			m.refreshNow()
 			return m, nil
 		}
+		if turn, ok := v.r["discussion"].(obj); ok && v.r["state"] == "applied" && val(turn, "version") == m.bound.Target.Version {
+			m.section, m.editing, m.feedback, m.draft, m.notice, m.scroll = "issue", "", false, "", "", 0
+			if m.pending != nil {
+				m.pending.cancel()
+				m.pending = nil
+			}
+			cmd = m.load()
+			return m, cmd
+		}
 		m.notice = val(v.r, "state") + " · " + val(v.r, "summary")
 		if rows, ok := v.r["results"].([]any); ok && len(rows) == 1 && v.r["state"] == "applied" {
 			row, _ := rows[0].(obj)

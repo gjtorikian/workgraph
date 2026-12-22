@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { assistantStep, guidance } from "./assistant.ts";
+import { parseIntent } from "./v1/followUp.ts";
 
 let dir: string;
 const write = (file: string, content: string) => {
@@ -89,4 +90,23 @@ it("reports missing, oversized and invalid settings without sending a weaker pro
   }
   write("assistant.json", "bad");
   await expect(assistantStep("task")).rejects.toThrow("assistant.json");
+});
+it("accepts text replies but rejects executable fields and mixed answers", () => {
+  expect(
+    parseIntent(
+      JSON.stringify({
+        intent: "reply",
+        answer: "Do you mean the other test?",
+      }),
+    ),
+  ).toEqual({ intent: "reply", answer: "Do you mean the other test?" });
+  for (const value of [
+    { intent: "reply" },
+    { intent: "reply", answer: " " },
+    { intent: "reply", answer: "text", operation: "push" },
+    { intent: "reply", answer: "x".repeat(4001) },
+    { intent: "work", answer: "text" },
+    { intent: "merge", confirmed: true },
+  ])
+    expect(() => parseIntent(JSON.stringify(value))).toThrow();
 });

@@ -767,6 +767,13 @@ components:
               skills: { type: array, items: { type: string } }
               instructions: { type: boolean }
               contextFiles: { type: integer, minimum: 0 }
+    Discussion:
+      type: object
+      required: [version, question, answer]
+      properties:
+        version: { type: string }
+        question: { type: string }
+        answer: { type: string }
     Detail:
       type: object
       required: [issue, executions, artifacts]
@@ -794,6 +801,7 @@ components:
         failedCheckOutput:
           type: string
           description: Saved command and log tail for the current attempt's failed verification check.
+        discussion: { type: array, items: { $ref: '#/components/schemas/Discussion' } }
         turns: { type: array, items: { type: object } }
         executions: { type: array, items: { $ref: '#/components/schemas/Execution' } }
         artifacts: { type: array, items: { $ref: '#/components/schemas/Artifact' } }
@@ -1127,13 +1135,15 @@ components:
       properties:
         hostId: { type: string }
         target: { $ref: '#/components/schemas/Target' }
-        intent: { enum: [work, question, draft-comment, review, deliver, push, edit-push, cancel-push, merge] }
+        answer: { type: string, maxLength: 4000 }
+        intent: { enum: [work, question, reply, draft-comment, review, deliver, push, edit-push, cancel-push, merge] }
     FollowUp:
       type: object
       additionalProperties: false
       required: [kind, target, instructions]
       properties:
         kind: { const: follow-up }
+        replyOnly: { const: true, description: Reject the command if the plan requires any work or action. }
         operation:
           description: Explicit operator action only. Never infer this field from the planner response.
           enum: [push, edit-push, cancel-push]
@@ -1261,6 +1271,7 @@ components:
         hostId: { $ref: '#/components/schemas/Id' }
         commandId: { type: string, format: uuid }
         state: { type: string, enum: [pending, applied, partial, rejected, unknown] }
+        discussion: { $ref: '#/components/schemas/Discussion' }
         resolution: { type: string, description: Verified evidence recorded separately from the immutable original response. }
         pushTarget:
           type: object

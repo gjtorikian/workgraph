@@ -395,7 +395,12 @@ func (c *Client) Post(ctx context.Context, path string, data Object, dest any) e
 	return c.request(ctx, path, b, dest)
 }
 func (c *Client) request(ctx context.Context, path string, body []byte, dest any) error {
-	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	timeout := 35 * time.Second
+	if path == "/follow-up-plans" {
+		// The planner has up to a minute to write an answer.
+		timeout = 70 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	method := "GET"
 	if body != nil {
@@ -484,6 +489,24 @@ func (c *Client) Send(ctx context.Context, envelope Object) (Object, error) {
 	}
 	if result["commandId"] != id || result["hostId"] != c.Meta.HostID {
 		return nil, Fail(6, "Check workg command "+id)
+	}
+	// A refreshed card can require a new answer after the preview. A pending
+	// receipt contains no answer. Poll that receipt without sending a second command.
+	if kind == "follow-up" && action["replyOnly"] == true && result["state"] == "pending" {
+		wait, cancel := context.WithTimeout(ctx, 65*time.Second)
+		defer cancel()
+		for result["state"] == "pending" {
+			select {
+			case <-wait.Done():
+				return nil, Fail(6, "Check workg command "+id)
+			case <-time.After(time.Second):
+				result, e = c.Command(wait, id)
+				if e != nil {
+					return nil, Fail(6, "Check workg command "+id)
+				}
+			}
+		}
+		return result, nil
 	}
 	if result["state"] == "applied" {
 		os.Remove(pending)

@@ -5045,6 +5045,107 @@ exit 1
     ).toBeUndefined();
   });
 
+  it("keeps a private discussion on one review revision without starting work or losing findings", async () => {
+    const { file } = batchFixture();
+    await up(true);
+    const status = await get("/assistant");
+    check("AssistantSettings", status);
+    expect(
+      status.steps.every(
+        (item: any) => item.skills.length === 0 && item.contextFiles === 0,
+      ),
+    ).toBe(true);
+    const plan = await preview({ description: reviewUrl });
+    const id = (await submit(plan.choices[0].action)).body.results[0].issueId;
+    const before = await waitFor(id, "delivered"),
+      target = before.issue.target;
+    const instructions = "Explain the first concern in simpler terms.";
+    const writeReply = (answer: string) =>
+      fs.writeFileSync(
+        file("planner-reply"),
+        JSON.stringify({ intent: "reply", answer }),
+      );
+    const inspect = async () =>
+      (
+        await fetch(base + "/follow-up-plans", {
+          headers,
+          method: "POST",
+          body: JSON.stringify({ hostId, target, instructions }),
+        })
+      ).json() as Promise<any>;
+    const command = {
+      kind: "follow-up",
+      target,
+      instructions,
+      replyOnly: true,
+    };
+    writeReply("It can drop an older reply.");
+    const result = await inspect();
+    check("FollowUpPlan", result);
+    expect(result.answer).toContain("older reply");
+    expect(fs.readFileSync(file("planner-input"), "utf8")).toContain(
+      "Private report 17",
+    );
+    expect((await waitFor(id, "delivered")).discussion).toEqual([]);
+    const key = randomUUID();
+    const response = await submit(command, key);
+    expect(response.status).toBe(200);
+    expect(await submit(command, key)).toEqual(response);
+    expect(response.body.summary).toBe(result.answer);
+    const slack = { ...headers, "X-Workgraph-Client": "slack" };
+    const read = async (path: string) => fetch(base + path, { headers: slack });
+    expect((await read("/assistant")).status).toBe(403);
+    expect((await read("/commands/" + key)).status).toBe(403);
+    expect(
+      await (await read("/projects/tasks/issues/" + id)).json(),
+    ).not.toHaveProperty("discussion");
+    await stop();
+    await up(true);
+    const saved = await waitFor(id, "delivered");
+    expect(saved.discussion).toEqual([
+      {
+        version: target.version,
+        question: instructions,
+        answer: result.answer,
+      },
+    ]);
+    expect(saved.issue.target).toEqual(target);
+    expect(saved.executions).toHaveLength(1);
+    expect(saved.result).toEqual(before.result);
+    writeReply("Cap each attachment.");
+    expect(
+      (await submit({ ...command, instructions: "How do we prevent that?" }))
+        .body.summary,
+    ).toContain("Cap each");
+    expect(fs.readFileSync(file("planner-input"), "utf8")).toContain(
+      "older reply",
+    );
+    plannerReply("work");
+    expect(
+      (
+        await submit({
+          ...command,
+          instructions: "Never start work for this reply",
+        })
+      ).status,
+    ).toBe(409);
+    expect((await waitFor(id, "delivered")).executions).toHaveLength(1);
+    plannerReply("review");
+    expect(
+      (
+        await submit({
+          kind: "follow-up",
+          target,
+          instructions: "review latest",
+        })
+      ).status,
+    ).toBe(200);
+    const fresh = await waitFor(id, "delivered");
+    expect(fresh.discussion).toEqual([]);
+    expect(fresh.executions).toHaveLength(2);
+    expect(fs.existsSync(file("unexpected-write"))).toBe(false);
+  }, 20000);
+
   it("loads only the selected review skill, host context and pinned GitHub evidence", async () => {
     const { file } = batchFixture();
     const skills = path.join(tmp.piHome, "skills", "team");
@@ -5175,6 +5276,20 @@ case "$1 $2" in`,
         'echo \'{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Could we add a test?"}]}}\'',
       ].join("\n"),
     );
+    fs.writeFileSync(
+      file("planner-reply"),
+      JSON.stringify({
+        intent: "reply",
+        answer: "Consider a regression test for blank input.",
+      }),
+    );
+    const discussed = await submit({
+      kind: "follow-up",
+      target: stopped.issue.target,
+      instructions: "Which test should we ask for?",
+      replyOnly: true,
+    });
+    expect(discussed.status).toBe(200);
     plannerReply("draft-comment");
     const request = await follow(stopped.issue.target);
     expect(request.status, JSON.stringify(request.body)).toBe(200);
@@ -5198,6 +5313,7 @@ case "$1 $2" in`,
     expect(flags).not.toContain("--extension ");
     const input = fs.readFileSync(file("request"), "utf8");
     expect(input).toContain("Private report 17");
+    expect(input).toContain("Consider a regression test for blank input.");
     expect(input).toContain(instructions);
     expect(input).not.toContain("patch-17");
     expect(input).not.toContain("Review the diff");

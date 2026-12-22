@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -56,6 +57,36 @@ func TestCommandTimeoutStillRequiresReceipt(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(State(), "pending", id)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPendingReplyWaitsForAnswerWithoutResubmitting(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	id := UUID()
+	var sent atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "POST /commands":
+			sent.Add(1)
+			w.WriteHeader(http.StatusAccepted)
+			json.NewEncoder(w).Encode(Object{"hostId": "h", "commandId": id, "state": "pending"})
+		case "GET /commands/" + id:
+			json.NewEncoder(w).Encode(Object{"hostId": "h", "commandId": id, "state": "applied", "summary": "The original answer"})
+		default:
+			t.Error("Unexpected request", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c := Client{Profile: Profile{Endpoint: srv.URL}, Meta: Meta{HostID: "h", Commands: []string{"follow-up"}}, http: srv.Client()}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	result, err := c.Send(ctx, Object{"hostId": "h", "commandId": id, "action": Object{"kind": "follow-up", "replyOnly": true}})
+	if err != nil || result["summary"] != "The original answer" || sent.Load() != 1 {
+		t.Fatalf("reply %v, error %v, submissions %d", result, err, sent.Load())
+	}
+	if _, err := os.Stat(filepath.Join(State(), "pending", id)); !os.IsNotExist(err) {
+		t.Fatal("Pending marker left after reply")
 	}
 }
 
