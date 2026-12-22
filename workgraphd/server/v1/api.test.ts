@@ -1078,6 +1078,9 @@ esac
       `#!/bin/sh
 echo "$*" >> "${tmp.root}/pi.log"
 cat > "${tmp.root}/pi-input"
+echo '{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"private provider detail","content":[]}}'
+echo '{"type":"auto_retry_start","attempt":1,"errorMessage":"private provider detail"}'
+echo '{"type":"auto_retry_end","success":true,"attempt":1}'
 echo '{"type":"tool_execution_start","toolName":"read","toolCallId":"x","args":{"path":"example.ts"}}'
 echo '{"type":"tool_execution_end","toolName":"read","toolCallId":"x","result":{"content":[{"type":"text","text":"OK"}]}}'
 echo '{"type":"message_end","message":{"role":"assistant","model":"fake","content":[{"type":"thinking","thinking":"private"},{"type":"text","text":"One finding"}]}}'
@@ -1194,6 +1197,9 @@ echo '{"type":"message_end","message":{"role":"assistant","model":"fake","conten
       ),
     ).toBe(true);
     expect(JSON.stringify(page)).not.toContain("private");
+    expect(
+      page.events.some((e: any) => e.summary === "Pi retry succeeded."),
+    ).toBe(true);
     const again = await post({ hostId, commandId: randomUUID(), action });
     expect(again.body.results.at(-1).outcome).toBe("review-done");
     const args = fs.readFileSync(path.join(tmp.root, "pi.log"), "utf8");
@@ -4305,6 +4311,55 @@ esac
     expect(noPR.status).toBe(409);
     expect(noPR.body.message).toContain("Nothing posted");
   });
+  it(
+    "uses the last assistant response after a Pi retry and still requires a clean exit",
+    { timeout: 30000 },
+    async () => {
+      await up(true);
+      // The saved result must survive truncation of the trace preview.
+      const findings = "Review findings. ".repeat(350) + "End of report.";
+      const run = async (description: string, stopReason: string, exit = 0) => {
+        fs.writeFileSync(
+          path.join(tmp.root, "pi"),
+          `#!/bin/sh
+cat >/dev/null
+echo '{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"private provider detail","content":[{"type":"text","text":"Incomplete report"}]}}'
+echo '{"type":"auto_retry_start","attempt":1,"errorMessage":"private provider detail"}'
+echo '{"type":"message_end","message":{"role":"assistant","stopReason":"toolUse","content":[{"type":"text","text":"Checking the patch"}]}}'
+echo '{"type":"auto_retry_end","success":true,"attempt":1}'
+echo '{"type":"tool_execution_end","toolCallId":"read","toolName":"read","result":{"content":[]}}'
+echo '{"type":"message_end","message":{"role":"assistant","stopReason":"${stopReason}","content":[{"type":"text","text":"${findings}"}]}}'
+exit ${exit}
+`,
+        );
+        const action = (await preview({ description, scratch: true }))
+          .choices[0].action;
+        const id = (await submit(action)).body.results[0].issueId;
+        return waitFor(
+          id,
+          stopReason === "stop" && !exit ? "delivered" : "failed",
+        );
+      };
+      const done = await run("Review the patch", "stop");
+      expect(done.result).toBe(findings);
+      expect(done.executions).toHaveLength(1);
+      const trace = await get(
+        "/traces/" + done.executions[0].traceId + "/events",
+      );
+      expect(trace.events.map((event: any) => event.summary)).toContain(
+        "Pi retry succeeded.",
+      );
+      expect(JSON.stringify(trace)).not.toContain("private provider detail");
+      for (const reason of ["error", "aborted", "length", "toolUse"]) {
+        const failed = await run("Interrupted " + reason, reason);
+        expect(failed.result).toBeUndefined();
+        expect(failed.issue.attention.summary).not.toContain(
+          "private provider detail",
+        );
+      }
+      expect((await run("Process failure", "stop", 1)).result).toBeUndefined();
+    },
+  );
   it("stops a silent worker and keeps a worker that reports activity past the idle limit", async () => {
     // The busy worker runs for more than two times the limit. It writes only
     // events that the journal does not keep.

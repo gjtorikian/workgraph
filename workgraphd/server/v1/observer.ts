@@ -25,6 +25,47 @@ function text(v: unknown) {
 function preview(v: any) {
   return clean(text(v?.command || v?.path || v?.query || ""), 400);
 }
+
+// Pi can retry inside one process. Replace the result and the error together
+// on each assistant message. A tool call or a partial answer is never final.
+export function assistantResponse(
+  stopReason: unknown,
+  entries: TraceEvent[],
+  limit: number,
+): { text: string; failure?: string } {
+  switch (stopReason) {
+    case "stop":
+    case undefined: // Older Pi streams omit the reason.
+      return {
+        text: clean(
+          entries
+            .filter((entry) => entry.kind === "message")
+            .map((entry) => entry.summary)
+            .join("\n")
+            .trim(),
+          limit,
+        ),
+      };
+    case "error":
+      return {
+        text: "",
+        failure: "Pi reported an error on the final response.",
+      };
+    case "aborted":
+      return { text: "", failure: "Pi aborted the final response." };
+    case "length":
+      return {
+        text: "",
+        failure: "Pi reached the output limit before finishing.",
+      };
+    default:
+      return {
+        text: "",
+        failure: "Pi stopped before returning a final response.",
+      };
+  }
+}
+
 export function recordMessageUsage(
   journal: Journal,
   key: RecordID,
@@ -67,6 +108,16 @@ export function eventsOf(v: any): TraceEvent[] {
         : Date.now(),
   ).toISOString();
   const events: TraceEvent[] = [];
+  // The raw retry event can include private provider diagnostics.
+  if (v?.type === "auto_retry_start" || v?.type === "auto_retry_end") {
+    const summary =
+      v.type === "auto_retry_start"
+        ? "Pi is retrying a failed request."
+        : v.success === true
+          ? "Pi retry succeeded."
+          : "Pi retry failed.";
+    return [{ at, kind: "lifecycle", summary }];
+  }
   const call = String(v?.toolCallId || msg?.toolCallId || "").slice(0, 200);
   const tool = clean(String(v?.toolName || msg?.toolName || "tool"), 100);
   if (v?.type === "tool_execution_start" && call)

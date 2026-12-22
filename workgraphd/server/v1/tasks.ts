@@ -65,7 +65,7 @@ import {
 } from "./delivery.ts";
 import { planAt, planningFor } from "./view.ts";
 import { deliveryStep } from "./deliveryDraft.ts";
-import { eventsOf, recordMessageUsage } from "./observer.ts";
+import { assistantResponse, eventsOf, recordMessageUsage } from "./observer.ts";
 import { linkedPull, pullSummary } from "./pulls.ts";
 import type { PullRequestCache } from "../pullRequests.ts";
 import {
@@ -2505,15 +2505,15 @@ export class Tasks {
       paths: t.plan.paths,
       startedAt,
     });
-    let output = "",
-      buffer = "",
-      failure = "";
+    let response: ReturnType<typeof assistantResponse> = { text: "" };
+    let buffer = "",
+      processFailure = "";
     const limit = duration("WORKGRAPHD_TASK_IDLE_MS", IDLE_MS);
     let stuck = false,
       asked = false;
     const idle = setTimeout(() => {
       stuck = true;
-      failure = `Pi reported no activity for ${span(limit)}. The host stopped the task.`;
+      processFailure = `Pi reported no activity for ${span(limit)}. The host stopped the task.`;
       terminate(child);
     }, limit);
     idle.unref();
@@ -2543,6 +2543,8 @@ export class Tasks {
         if (
           ![
             "message_end",
+            "auto_retry_start",
+            "auto_retry_end",
             "tool_execution_start",
             "tool_execution_end",
           ].includes(e.type)
@@ -2584,19 +2586,8 @@ export class Tasks {
             }),
           );
         }
-        if (e.type === "message_end") {
-          if (["error", "aborted"].includes(e.message?.stopReason))
-            failure =
-              "Pi could not complete this turn. Check the host's provider and model settings.";
-          output = clean(
-            entries
-              .filter((x) => x.kind === "message")
-              .map((x) => x.summary)
-              .join("\n")
-              .trim(),
-            64000,
-          );
-        }
+        if (e.type === "message_end")
+          response = assistantResponse(e.message.stopReason, entries, 64000);
       } catch {
         /* Never store raw streams. */
       }
@@ -2619,13 +2610,15 @@ export class Tasks {
       guidance(g) + (drafting ? commentPrompt(t, discussion) : prompt),
     );
     child.on("error", () => {
-      failure = "Unable to launch Pi on the work host.";
+      processFailure = "Unable to launch Pi on the work host.";
     });
     child.on("close", (code) => {
       clearTimeout(idle);
       if (this.live.get(t.id)?.child !== child) return;
       if (buffer) consume(buffer);
       this.live.delete(t.id);
+      const failure = processFailure || response.failure;
+      let output = response.text;
       if (failure || code !== 0 || !output)
         return this.finish(
           t,

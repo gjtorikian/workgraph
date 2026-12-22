@@ -18,7 +18,11 @@
  */
 import { StringDecoder } from "node:string_decoder";
 import { randomUUID } from "node:crypto";
-import { eventsOf, recordMessageUsage } from "./v1/observer.ts";
+import {
+  assistantResponse,
+  eventsOf,
+  recordMessageUsage,
+} from "./v1/observer.ts";
 import { clean, now, type Journal } from "./v1/journal.ts";
 import { assistantStep, guidance } from "./assistant.ts";
 import { headFor, reviewSource } from "./github.ts";
@@ -267,6 +271,7 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
     return new Promise<void>((resolve) => {
       let settled = false;
       let stdout = "";
+      let response: ReturnType<typeof assistantResponse> | undefined;
       const decoder = new StringDecoder("utf8");
       let buffer = "";
       const consume = (line: string) => {
@@ -275,6 +280,8 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
           if (
             ![
               "message_end",
+              "auto_retry_start",
+              "auto_retry_end",
               "tool_execution_start",
               "tool_execution_end",
             ].includes(event.type)
@@ -300,11 +307,12 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
               ),
             );
           }
-          const final = entries
-            .filter((e) => e.kind === "message")
-            .map((e) => e.summary)
-            .join("\n");
-          if (final) stdout = clean(final, MAX_FINDINGS_CHARS);
+          if (event.type === "message_end")
+            response = assistantResponse(
+              event.message.stopReason,
+              entries,
+              MAX_FINDINGS_CHARS,
+            );
         } catch {
           /* Never expose raw model or diagnostic streams. */
         }
@@ -377,7 +385,11 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
             return;
           }
           if (deps.journal && buffer.trim()) consume(buffer + decoder.end());
-          const findings = stdout.trim();
+          if (response?.failure) {
+            fail(job, response.failure);
+            return;
+          }
+          const findings = response?.text ?? stdout.trim();
           if (code !== 0) {
             fail(
               job,
