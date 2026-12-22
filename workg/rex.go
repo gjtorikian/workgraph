@@ -438,7 +438,7 @@ func choices() error {
 		if group(i) == "Archive" {
 			continue
 		}
-		row := obj{"group": group(i), "title": flat(i.Title), "target": i.Target, "ref": i.Target.Ref(), "label": flat(refLabel(s, i)), "actions": i.Actions, "displayState": humanState(i), "attention": i.Attention, "pullRequest": i.PR, "canSuggest": canSuggest(i), "reviewTask": reviewTask(i), "pushStatus": i.PushStatus}
+		row := obj{"group": group(i), "title": flat(i.Title), "target": i.Target, "ref": i.Target.Ref(), "label": flat(refLabel(s, i)), "actions": i.Actions, "displayState": inboxState(i, s.AsOf), "attention": i.Attention, "pullRequest": i.PR, "canSuggest": canSuggest(i), "reviewTask": reviewTask(i), "pushStatus": i.PushStatus}
 		if linked, title := (model{s: s}).linkedCard(i); title != "" {
 			row["related"] = obj{"title": title, "ref": linked.Target.Ref(), "state": humanState(linked)}
 		} else if saved, ok := (model{s: s}).savedEdit(i); ok {

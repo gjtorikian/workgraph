@@ -303,6 +303,72 @@ describe("implementation reports", () => {
       file,
     };
   }
+  it("reports the current operation and refusal only for the matching run, phase and lease", async () => {
+    const startedAt = "2026-01-01T00:00:00.000Z";
+    function card(phase: string, name: string, extra: object = {}) {
+      return seed(dir, {
+        status:
+          phase === "escalated"
+            ? "blocked"
+            : phase === "ready"
+              ? "open"
+              : "in_progress",
+        metadata: {
+          workgraph_lifecycle_version: 1,
+          workgraph_workflow_run_id: "active",
+          workgraph_phase: phase,
+          lease_epoch: "7",
+          ...(phase === "reviewing"
+            ? {
+                lease_holder: "active",
+                lease_expires_at: "2099-01-01T00:00:00Z",
+              }
+            : {}),
+          workgraph_operation: JSON.stringify({
+            runId: "active",
+            leaseEpoch: 7,
+            startedAt,
+            phase,
+            name,
+            ...extra,
+          }),
+        },
+      });
+    }
+    const review = card("reviewing", "rechecking blockers");
+    const stopped = card("escalated", "stopped", {
+      reason: "wrong branch token=secretvalue",
+    });
+    const retry = card("ready", "retrying", { reason: "at-capacity" });
+    const stale = [
+      card("reviewing", "running checks", { leaseEpoch: 6 }),
+      card("reviewing", "running checks", { runId: "previous" }),
+      card("reviewing", "running checks", { startedAt: "invalid" }),
+      card("ready", "stopped", { phase: "escalated", reason: "old failure" }),
+    ];
+    await up();
+    const snapshot = await get("/work");
+    const item = (key: string) =>
+      snapshot.issues.find((i: any) => i.target.issueId === key);
+    for (const key of [review, stopped, retry, ...stale])
+      check("Issue", item(key));
+    expect(item(review).operation).toEqual({
+      name: "rechecking blockers",
+      startedAt,
+    });
+    expect(item(stopped).operation.reason).toBe(
+      "wrong branch token=[redacted]",
+    );
+    expect(item(stopped).attention.summary).toBe(
+      item(stopped).operation.reason,
+    );
+    expect(item(retry).operation.reason).toBe("at-capacity");
+    expect(item(retry).attention).toBeUndefined();
+    for (const key of stale) expect(item(key).operation).toBeUndefined();
+    expect(
+      (await get("/projects/demo/issues/" + review)).issue.operation,
+    ).toEqual(item(review).operation);
+  });
   it("shows the active reviewer instead of the author or a reviewer on another lease", async () => {
     const issueId = seed(dir, {
       status: "in_progress",

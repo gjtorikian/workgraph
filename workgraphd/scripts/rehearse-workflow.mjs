@@ -73,6 +73,16 @@ async function until(fn) {
 }
 let host;
 try {
+  // Hold the check until both the daemon and the CLI have observed it.
+  write("check-notes", `#!/bin/sh
+for n in $(seq 1 200); do
+  if test -f "$HOME/release-check"; then
+    exec grep -qx reviewed notes.txt
+  fi
+  sleep 0.1
+done
+exit 1
+`);
   for (const repo of [registered, oneOff]) {
     const git = (...args) => run("git", "-C", repo, ...args);
     git("init", "-qb", "main");
@@ -88,7 +98,7 @@ try {
     if (repo === registered)
       fs.writeFileSync(
         path.join(repo, "Makefile"),
-        "test:\n\tgrep -qx reviewed notes.txt\n",
+        "test:\n\tcheck-notes\n",
       );
     git("add", ".");
     git("commit", "-qm", "Initial");
@@ -181,6 +191,7 @@ export default function fixture(pi){
   assert(work("doctor").commands.includes("deliver"));
   for (const repo of [registered, oneOff]) {
     const shortcut = repo === oneOff;
+    fs.rmSync(path.join(root, "release-check"), { force: true });
     write("roles", "");
     const receipt = work(
       "run",
@@ -204,9 +215,19 @@ export default function fixture(pi){
         question.target.version,
         "--decision",
         question.attention.decisionId,
-        "/check grep -qx reviewed notes.txt",
+        "/check check-notes",
       );
     }
+    await until(() => {
+      const { issue } = work("show", ref);
+      if (issue.attention) throw Error(issue.attention.summary);
+      return issue.operation?.name === "running checks";
+    });
+    assert.match(
+      run(cli, "--profile", path.join(root, "profile.json"), "inbox", "--plain"),
+      /running checks · \d+s/,
+    );
+    write("release-check", "ok");
     const verified = await until(() => {
       const item = work("show", ref);
       if (item.issue.displayState === "escalated")
@@ -214,6 +235,7 @@ export default function fixture(pi){
       return item.issue.attention?.kind === "verified" && item;
     });
     assert.equal(!!verified.plan, !shortcut);
+    assert.equal(verified.issue.operation, undefined);
     const brief = work("brief", "--peek");
     const agents = shortcut ? 2 : 3;
     assert.equal(brief.cost.usd, agents * 0.125, JSON.stringify(brief.cost));

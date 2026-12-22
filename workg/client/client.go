@@ -126,6 +126,12 @@ type EditDraft struct {
 	Push         bool   `json:"push"`
 }
 
+type Operation struct {
+	Name      string `json:"name"`
+	StartedAt string `json:"startedAt"`
+	Reason    string `json:"reason,omitempty"`
+}
+
 type Issue struct {
 	PushStatus string `json:"pushStatus,omitempty"`
 	// Change is the name of the change of an edit that a read-only task
@@ -147,6 +153,7 @@ type Issue struct {
 	Attention   *Attention `json:"attention,omitempty"`
 	PR          *PR        `json:"pullRequest,omitempty"`
 	Current     Object     `json:"current,omitempty"`
+	Operation   *Operation `json:"operation,omitempty"`
 	Unconfirmed bool       `json:"unconfirmedHalt,omitempty"`
 	Expires     string     `json:"leaseExpiresAt,omitempty"`
 }

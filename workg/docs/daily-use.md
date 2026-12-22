@@ -170,10 +170,12 @@ The list in `workg` and the output of `workg inbox` use the same sections. Empty
 | **Ready** | A review, answer or verified change is available to read. A PR can still have failing CI. |
 | **Reviewing** | A PR review, independent code review or verification is running. |
 | **Working** | A worker is planning, investigating or editing. |
-| **Queued** | The task has yet to start. Select it to see why. |
+| **Queued** | The task is waiting to start or retry. Select it to see why. |
 | **Archive** | Press **h** to show completed or closed cards. |
 
 Read the section to see where the task is now. For example, **Reviewing changes** with **Last run · implementer finished** means the edit is waiting for its verdict. It moves to **Ready** once review and checks pass, or back to **Working** if it needs revisions.
+
+For subscribed projects and one-off workflows, the row and focused details show the current step and elapsed time. **Running checks**, **checking base**, **independent review** and **rechecking blockers** each have their own timer. A temporary refusal shows the reason while the task waits to retry. If the isolated checkout changed branches, the card moves to **Needs you**. Inspect the checkout and preserve edits before restoring the managed branch and resuming.
 
 While a one-off edit is queued, working or waiting for an answer, its row represents the original review in the Inbox. Press **e** to cycle through the edits and original findings. Search for the review ID, press **h** or use `workg inbox --all` to see the review separately. Both results appear as soon as editing finishes. New PR commits and decisions on the review always stay visible.
 

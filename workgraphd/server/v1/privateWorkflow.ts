@@ -6,6 +6,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { setTimeout as wait } from "node:timers/promises";
+import { operationFor, type Operation } from "./operation.ts";
 import { issueTitle } from "../../shared/title.ts";
 import { nextStep } from "../../shared/attention.ts";
 import { pendingDecision } from "../../shared/decision.ts";
@@ -67,6 +68,8 @@ export function privateEscalation(run: unknown, comments: RawComment[]) {
     if (event.workflowRunId !== run) continue;
     if (event.detail?.startsWith("the check already fails on the base tree:"))
       return "Verification failed on both the edited and unchanged code. Check the test setup, then resume this task.";
+    if (event.detail?.startsWith("workflow worktree changed branches"))
+      return "The isolated checkout changed branches. Preserve its edits and restore the managed branch before resuming.";
     if (event.detail?.startsWith("review retries exhausted"))
       return "Independent review ran out of retries. Inspect the latest review before resuming this task.";
     return;
@@ -221,7 +224,7 @@ interface Job {
   prerequisites: { id: string; result?: string }[];
   local?: LocalResult;
   created: (local: LocalResult) => void;
-  onPhase: (phase: WorkgraphPhase | null) => void;
+  onPhase: (phase: WorkgraphPhase | null, operation?: Operation) => void;
   signal: AbortSignal;
   registry: Registry;
   journal: Journal;
@@ -348,7 +351,10 @@ export async function runPrivate(job: Job) {
     for (;;) {
       signal.throwIfAborted();
       const issue = privateIssue(id, issueId);
-      job.onPhase(issue.phase);
+      const op = operationFor(issue);
+      // Private task cards carry step names and times only. Keep repository
+      // output in the private store, including on a failed launch.
+      job.onPhase(issue.phase, op && { ...op, reason: undefined });
       const m = issue.metadata;
       if (typeof m.workgraph_workspace_path === "string")
         local.workspace = m.workgraph_workspace_path;

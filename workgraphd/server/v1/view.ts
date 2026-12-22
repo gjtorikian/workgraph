@@ -1,3 +1,4 @@
+import { operationFor } from "./operation.ts";
 import { pushReceipt } from "./push.ts";
 import { deliveryStep } from "./deliveryDraft.ts";
 import {
@@ -322,6 +323,10 @@ export class View {
         : "escalated"
       : attentionFor(i, time);
     const kind = reason === "decision" && !decision?.id ? "escalated" : reason;
+    const operation =
+      !stale && !ready && column !== "done" && (!kind || kind === "escalated")
+        ? operationFor(i)
+        : undefined;
     const uid = this.journal.attention(
       hash(this.hostId, p, id),
       kind &&
@@ -364,7 +369,9 @@ export class View {
                     : (outdated ? "Review outdated. " : "") +
                       (this.reviewSession && kind === "review-ready"
                         ? "Type a suggestion to ask Pi about these findings."
-                        : decision?.question || nextStep(i, time)),
+                        : decision?.question ||
+                          operation?.reason ||
+                          nextStep(i, time)),
             20000,
           ),
           decisionId: kind === "decision" ? decision?.id : undefined,
@@ -468,6 +475,7 @@ export class View {
           : [],
       attention,
       pullRequest,
+      operation,
       current,
       unconfirmedHalt: haltUnconfirmed(i) || undefined,
       leaseExpiresAt: i.lease?.expiresAt || undefined,

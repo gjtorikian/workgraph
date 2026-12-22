@@ -222,6 +222,81 @@ func humanState(i client.Issue) string {
 	}
 	return strings.ReplaceAll(label, "-", " ")
 }
+
+// The most recent trace may belong to a previous step. In particular, a
+// coordinator check has no worker and should never show a quiet author.
+func currentStepWorker(i client.Issue) bool {
+	if i.Operation == nil {
+		return true
+	}
+	role := val(i.Current, "role")
+	switch i.Operation.Name {
+	case "planning":
+		return role == "planner"
+	case "reviewing plan":
+		return role == "plan_critic"
+	case "implementing":
+		return role == "implementer"
+	case "revising":
+		return role == "revision"
+	case "independent review", "rechecking blockers":
+		return role == "reviewer"
+	case "finalizing":
+		return role == "finalizer"
+	default:
+		return false
+	}
+}
+
+func stepStatus(i client.Issue, asOf string) string {
+	if i.Unconfirmed || i.Attention != nil || i.State == "done" {
+		return ""
+	}
+	name, start := "", ""
+	if op := i.Operation; op != nil {
+		name, start = flat(op.Name), op.StartedAt
+	} else if i.Task == nil && i.Status == "in_progress" && i.Phase != nil {
+		role, state := val(i.Current, "role"), val(i.Current, "state")
+		switch *i.Phase {
+		case "planning", "implementing", "revising", "verifying", "reviewing":
+			name = *i.Phase
+		default:
+			return ""
+		}
+		if state == "working" || state == "quiet" {
+			phase := map[string]string{"planner": "planning", "implementer": "implementing", "revision": "revising", "reviewer": "reviewing", "verifier": "verifying"}[role]
+			if phase == name {
+				start = val(i.Current, "startedAt")
+				if role == "reviewer" {
+					name = "independent review"
+				}
+			}
+		}
+	}
+	if name == "" {
+		return ""
+	}
+	now, err := time.Parse(time.RFC3339, asOf)
+	if at, e := time.Parse(time.RFC3339, start); e == nil && err == nil && !now.Before(at) {
+		name += " · " + now.Sub(at).Truncate(time.Second).String()
+	}
+	if val(i.Current, "state") == "quiet" && currentStepWorker(i) {
+		name += " · quiet 90s+"
+	}
+	return name
+}
+
+func inboxState(i client.Issue, asOf string) string {
+	state := stepStatus(i, asOf)
+	if state == "" {
+		state = humanState(i)
+	}
+	if op := i.Operation; op != nil && op.Reason != "" {
+		state += " · " + flat(op.Reason)
+	}
+	return state
+}
+
 func refLabel(s client.Snapshot, i client.Issue) string {
 	if i.PR != nil {
 		return prLabel(i.PR)
@@ -682,6 +757,12 @@ func (m model) issueBody(i client.Issue, w int) []string {
 	if i.PushStatus != "" {
 		plain(i.PushStatus)
 	}
+	if status := stepStatus(i, m.s.AsOf); i.Task == nil && status != "" {
+		plain(status)
+		if op := i.Operation; op != nil && op.Reason != "" {
+			plain(op.Reason)
+		}
+	}
 	if i.Task != nil && i.Task.State == "queued" {
 		for _, line := range queueLines(i) {
 			plain(line)
@@ -704,7 +785,9 @@ func (m model) issueBody(i client.Issue, w int) []string {
 	}
 	reason := ""
 	question := i.Task == nil && i.Attention != nil && i.Attention.Kind == "decision" && strings.TrimSpace(i.Attention.Summary) != ""
-	if loaded {
+	if i.Operation != nil && i.Attention != nil && i.Attention.Kind == "escalated" {
+		reason = i.Operation.Reason
+	} else if loaded {
 		reason = escalationReason(i, d)
 	}
 	if reason != "" {

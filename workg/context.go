@@ -142,6 +142,8 @@ func taskProgress(i client.Issue, asOf string, w int) []string {
 		state = "Fetching the PR from GitHub…"
 	} else if reviewTask(i) {
 		state = "Read-only review"
+	} else if status := stepStatus(i, asOf); status != "" {
+		state = status
 	} else if i.Task.Mode == "workflow" && i.Phase != nil {
 		switch *i.Phase {
 		case "planning":
@@ -156,7 +158,13 @@ func taskProgress(i client.Issue, asOf string, w int) []string {
 			state = "Verifying changes"
 		}
 	}
-	lines := []string{"", accent.Render(state)}
+	lines := []string{""}
+	for _, line := range wrap(state, w) {
+		lines = append(lines, accent.Render(line))
+	}
+	if !currentStepWorker(i) {
+		return lines
+	}
 	previous := val(i.Current, "state") == "succeeded" || val(i.Current, "state") == "finished"
 	if role := val(i.Current, "role"); previous && role != "" {
 		lines = append(lines, wrap("Last run     "+role+" finished", w)...)
@@ -196,7 +204,7 @@ func taskProgress(i client.Issue, asOf string, w int) []string {
 }
 
 func activityLines(i client.Issue, d detail, loaded bool, w int) []string {
-	if i.Current == nil || repeatedActivity(i, d, loaded) {
+	if i.Current == nil || !currentStepWorker(i) || repeatedActivity(i, d, loaded) {
 		return nil
 	}
 	role, state, summary := val(i.Current, "role"), val(i.Current, "state"), val(i.Current, "summary")

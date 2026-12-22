@@ -38,3 +38,13 @@ it("uses only the latest escalation on the current run", () => {
     privateEscalation("here", [{ text: "workgraph-lease escalated {" }]),
   ).toBeUndefined();
 });
+
+it("identifies a branch conflict without exposing private checkout details", () => {
+  const event = escalation(
+    "here",
+    "workflow worktree changed branches; expected private-name",
+  );
+  const reason = privateEscalation("here", [event]);
+  expect(reason).toContain("restore the managed branch");
+  expect(reason).not.toContain("private-name");
+});

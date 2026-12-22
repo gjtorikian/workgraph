@@ -272,6 +272,50 @@ func TestWorkflowPhaseWinsBetweenWorkers(t *testing.T) {
 	}
 }
 
+func TestProjectStepsAndRefusalsInInbox(t *testing.T) {
+	phase := "reviewing"
+	i := client.Issue{
+		Target: client.Target{ProjectID: "proj", IssueID: "card"},
+		Status: "in_progress", State: "reviewing", Title: "Fix CI", Phase: &phase,
+		Current: obj{"role": "implementer", "state": "succeeded", "startedAt": "2026-01-01T09:00:00Z"},
+	}
+	check := func(want string) {
+		t.Helper()
+		s := client.Snapshot{AsOf: "2026-01-01T10:08:42Z", Issues: []client.Issue{i}}
+		m := model{s: s, selected: i.Target.Ref(), section: "inbox"}
+		for _, got := range []string{inbox(s), strings.Join(m.list(120, 24, false), "\n"), strings.Join(m.contextLines(i, 96), "\n")} {
+			text := ansi.Strip(got)
+			if !strings.Contains(text, want) || strings.Contains(text, "1h8m") {
+				t.Fatalf("want %q, got %q", want, text)
+			}
+		}
+	}
+	check("reviewing")
+	for _, step := range []string{"running checks", "checking base", "independent review", "rechecking blockers"} {
+		i.Operation = &client.Operation{Name: step, StartedAt: "2026-01-01T10:00:00Z"}
+		check(step + " · 8m42s")
+	}
+	i.Current["state"] = "quiet"
+	i.Operation = &client.Operation{Name: "running checks", StartedAt: "2026-01-01T10:00:00Z"}
+	i.Task = &client.Task{State: "working", Mode: "workflow"}
+	check("running checks · 8m42s")
+	if text := strings.Join(taskProgress(i, "2026-01-01T10:08:42Z", 80), "\n"); strings.Contains(text, "quiet") || strings.Contains(text, "Started") {
+		t.Fatal(text)
+	}
+	i.Task = nil
+	phase, i.Status, i.State, i.Current = "ready", "open", "ready", nil
+	i.Operation = &client.Operation{Name: "retrying", StartedAt: "2026-01-01T10:08:12Z", Reason: "at-capacity"}
+	check("at-capacity")
+	check("retrying · 30s")
+	phase, i.Status, i.State = "escalated", "blocked", "escalated"
+	i.Operation = &client.Operation{Name: "stopped", Reason: "workflow worktree changed branches"}
+	i.Attention = &client.Attention{Kind: "escalated", Summary: i.Operation.Reason}
+	check(i.Operation.Reason)
+	if group(i) != "Needs you" {
+		t.Fatal(group(i))
+	}
+}
+
 func TestArchivedVerifiedEditsAllowReadingOnlyTheDiff(t *testing.T) {
 	m := phone(t)
 	i := client.Issue{Title: "Docs fix", Target: client.Target{ProjectID: "tasks", IssueID: "t-edit"}, Status: "closed", State: "done", Task: &client.Task{State: "verified", Mode: "workflow"}, Actions: []string{"follow-up"}}

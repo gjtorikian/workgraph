@@ -41,11 +41,11 @@ func inbox(s client.Snapshot) string {
 			last = group(i)
 			l = append(l, "", last)
 		}
-		l = append(l, fmt.Sprintf("  %s/%s  ·  %s", flat(s.Name(i.Target.ProjectID)), flat(i.Target.IssueID), humanState(i)), "    "+flat(i.Title))
+		l = append(l, fmt.Sprintf("  %s/%s  ·  %s", flat(s.Name(i.Target.ProjectID)), flat(i.Target.IssueID), inboxState(i, s.AsOf)), "    "+flat(i.Title))
 		if i.PushStatus != "" {
 			l = append(l, "    "+flat(i.PushStatus))
 		}
-		if i.Attention != nil {
+		if i.Attention != nil && (i.Operation == nil || i.Operation.Reason != i.Attention.Summary) {
 			l = append(l, "    "+flat(taskResult(i, i.Attention.Summary)))
 		}
 	}
@@ -1519,14 +1519,14 @@ func (m model) list(w, h int, compact bool) []string {
 		} else if i.PR != nil && strings.Contains(title, inboxTitle(i.PR.URL)) {
 			id = flat(i.Target.IssueID)
 		}
-		state := flat(humanState(i))
+		state := flat(inboxState(i, m.s.AsOf))
 		// An edit that a question started has the title of the question.
 		// The name of the change goes in the line below it.
 		if i.Change != "" {
 			state += " · " + flat(i.Change)
 		}
 		info := state + " · " + id
-		if i.PR != nil && id != i.Target.IssueID {
+		if i.PR != nil && id != i.Target.IssueID && i.Operation == nil {
 			info = id + " · " + state
 		}
 		if i.Target.Ref() == m.selected {
@@ -1734,7 +1734,7 @@ func (m model) layout(w, h int) screenLayout {
 	}
 	if m.section == "issue" || m.section == "diff" {
 		if i, ok := m.current(); ok {
-			title = refLabel(m.s, i) + " · " + humanState(i)
+			title = refLabel(m.s, i) + " · " + inboxState(i, m.s.AsOf)
 		}
 	}
 	if m.background() {

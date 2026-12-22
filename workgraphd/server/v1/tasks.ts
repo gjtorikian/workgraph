@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import type { Operation } from "./operation.ts";
 import { TaskCapacity } from "./taskCapacity.ts";
 import path from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -371,6 +372,7 @@ export class Tasks {
       controller: AbortController;
       done: Promise<void>;
       phase?: WorkgraphPhase | null;
+      operation?: Operation;
     }
   >();
   private readonly budget = new TaskCapacity();
@@ -603,8 +605,9 @@ export class Tasks {
     const moved = movedReview(t);
     // A child can finish well before the next child reports its first
     // event. Use the coordinator's last observation for that entire gap.
-    const phase =
-      t.state === "working" ? this.workflows.get(t.id)?.phase : undefined;
+    const workflow =
+      t.state === "working" ? this.workflows.get(t.id) : undefined;
+    const phase = workflow?.phase;
     // An archived task can move back to the Inbox with no new run. A task
     // that is done because its PR is merged was not archived by the operator.
     const actions = done
@@ -720,6 +723,7 @@ export class Tasks {
         : {}),
       attention,
       pullRequest,
+      operation: workflow?.operation,
       current: active ? this.j.executions(TASKS, t.id)[0] : undefined,
       task: {
         state: fetching ? "working" : t.state,
@@ -1930,10 +1934,12 @@ export class Tasks {
         registry: this.registry,
         triage: this.triage,
         signal,
-        onPhase: (phase) => {
+        onPhase: (phase, operation) => {
           const live = this.workflows.get(t.id);
-          if (live?.controller.signal === signal && !signal.aborted)
+          if (live?.controller.signal === signal && !signal.aborted) {
             live.phase = phase;
+            live.operation = operation;
+          }
         },
         created: (local) => {
           if (!current()) throw new HttpError(409, "Task stopped.");

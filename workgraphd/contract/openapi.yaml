@@ -641,6 +641,14 @@ components:
             instructions: { type: string, minLength: 1 }
             push: { type: boolean }
         displayState: { type: string, enum: [paused, ready, working, reviewing, done, escalated] }
+        operation:
+          type: object
+          description: Current coordinator step for this phase and lease. Its start time is independent of lease renewals.
+          required: [name, startedAt]
+          properties:
+            name: { type: string }
+            startedAt: { $ref: '#/components/schemas/Time' }
+            reason: { type: string, description: Why the last attempt stopped or returned to the queue. }
         actions:
           type: array
           uniqueItems: true
