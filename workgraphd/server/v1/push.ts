@@ -11,6 +11,7 @@ import { atomic, patchIssue } from "../store.ts";
 import { uiActor } from "../workgraph.ts";
 import {
   destination,
+  deliveryEvidence,
   git,
   prepareCommit,
   sha,
@@ -18,7 +19,8 @@ import {
   verifiedTree,
   type DeliverySource,
 } from "./delivery.ts";
-import { clean, hash, type Receipt } from "./journal.ts";
+import { draftCommit } from "./deliveryDraft.ts";
+import { hash, type Receipt } from "./journal.ts";
 import type { View } from "./view.ts";
 
 const exec = promisify(execFile);
@@ -207,17 +209,16 @@ async function reviewedCommit(
     )
       return tip;
   }
+  const commitMessage = await draftCommit(
+    s.step,
+    deliveryEvidence(s, pin.headSha, tree),
+  );
   return prepareCommit(
     s,
     {
       baseCommit: pin.headSha,
       tree,
-      title: s.title
-        ? s.title
-        : s.cwd !== s.source
-          ? "Address review feedback on #" + pin.url.split("/").at(-1)
-          : clean(s.issue.title, 180).replace(/\s+/g, " ").trim() ||
-            "Update pull request",
+      commitMessage,
     },
     env,
   );

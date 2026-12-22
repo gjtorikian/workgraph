@@ -56,6 +56,7 @@ import {
   type DeliverySource,
 } from "./delivery.ts";
 import { planAt, planningFor } from "./view.ts";
+import { deliveryStep } from "./deliveryDraft.ts";
 import { eventsOf, recordMessageUsage } from "./observer.ts";
 import { linkedPull, pullSummary } from "./pulls.ts";
 import type { PullRequestCache } from "../pullRequests.ts";
@@ -961,22 +962,7 @@ export class Tasks {
       target: this.card(t).target,
       repo: t.plan.githubRepository,
       branch: t.plan.baseBranch,
-      // A direct PR task has no review. Name its commit after the request.
-      // An edit from a task has instructions: their first line is the name.
-      ...(t.edits && !t.edits.issueId
-        ? {
-            title:
-              changeName(t) ??
-              clean(
-                t.plan.description
-                  .replace(t.edits.url, "#" + t.edits.url.split("/").at(-1))
-                  .replace(/\s+/g, " ")
-                  .trim()
-                  .replace(/^./, (c) => c.toUpperCase()),
-                180,
-              ),
-          }
-        : {}),
+      step: deliveryStep(this.registry),
     };
   }
   async deliver(a: Deliver, r: Receipt, external: () => void) {

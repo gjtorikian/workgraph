@@ -126,7 +126,9 @@ To change an existing PR, name the PR as the place of the work: `fix the lint er
 - **Preview** with **Make a PR** then **Esc**, or `workg deliver REF --preview`.
 - **Open a PR** with **Make a PR** or type **make a PR** in **Follow up**. In a shell, use `workg follow REF "make a PR"` or `workg deliver REF`.
 
-Use **Workgraph · New task** and type **make a PR** to choose among eligible results. Pressing **d** in the terminal opens the same preview. Check the repo, base, branch and title. **Push branch and open PR** in Rex, or **Enter** on the terminal preview, publishes. **Esc** keeps the result local. `workg deliver REF` publishes at once, and `workg deliver REF --preview` only shows the plan.
+Use **Workgraph · New task** and type **make a PR** to choose among eligible results. Pressing **d** in the terminal opens the same preview. Check the repo, base, branch, commit message, PR title and description. **Push branch and open PR** in Rex, or **Enter** on the terminal preview, publishes. **Esc** keeps the result local. `workg deliver REF` publishes at once, and `workg deliver REF --preview` only shows the plan.
+
+Pi drafts the text from the verified change using the work host’s Deliver skills. A preview may use model credits. It never pushes or opens a PR. Workgraph reuses the draft for the same reviewed change while it remains in the host’s preview cache. If drafting fails, the verified work stays local and you can retry.
 
 Wait for **verified locally** before asking for a PR. Use `make a PR` by itself. A combined request like `open the PR, babysit` leaves the current run alone. After publication, Workgraph tracks checks and reviews for the linked PR. Fixes, replies and merges need a separate request.
 

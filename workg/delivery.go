@@ -26,13 +26,21 @@ type deliveryPlan struct {
 
 func (p deliveryPlan) text() string {
 	a := p.Action
-	return fmt.Sprintf("Push a new branch and open a PR?\n%s → %s\n%s\n%s\nReviewed tree %.12s\n%s", flat(val(a, "repository")), flat(val(a, "baseBranch")), flat(val(a, "branch")), flat(val(a, "title")), flat(val(a, "tree")), safe(p.Stat))
+	return fmt.Sprintf("Push a new branch and open a PR?\n%s → %s\n%s\nReviewed tree %.12s\n\nCommit\n%s\n\nPull request\n%s\n\n%s\n\n%s",
+		flat(val(a, "repository")), flat(val(a, "baseBranch")), flat(val(a, "branch")), flat(val(a, "tree")),
+		safe(val(a, "commitMessage")), flat(val(a, "title")), safe(val(a, "body")), safe(p.Stat))
 }
 
 func (p deliveryPlan) matches(t client.Target) bool {
 	a := p.Action
 	b, _ := a["target"].(obj)
-	return cli != nil && p.HostID != "" && p.HostID == cli.Meta.HostID && a["kind"] == "deliver" && a["confirmed"] == true && b["projectId"] == t.ProjectID && b["issueId"] == t.IssueID && b["version"] == t.Version && val(a, "baseCommit") != "" && val(a, "tree") != "" && val(a, "repository") != "" && val(a, "baseBranch") != "" && val(a, "branch") != "" && val(a, "title") != ""
+	for _, field := range []string{"baseCommit", "tree", "repository", "baseBranch", "branch", "commitMessage", "title", "body"} {
+		value, _ := a[field].(string)
+		if strings.TrimSpace(value) == "" {
+			return false
+		}
+	}
+	return cli != nil && p.HostID != "" && p.HostID == cli.Meta.HostID && a["kind"] == "deliver" && a["confirmed"] == true && b["projectId"] == t.ProjectID && b["issueId"] == t.IssueID && b["version"] == t.Version
 }
 func previewDelivery(i client.Issue) (deliveryPlan, error) {
 	var p deliveryPlan
@@ -104,6 +112,6 @@ func deliveryCommand() *cobra.Command {
 		}
 		return deliver(i, preview)
 	}}
-	c.Flags().BoolVar(&preview, "preview", false, "inspect the exact destination and files without publishing")
+	c.Flags().BoolVar(&preview, "preview", false, "draft the commit and PR with Pi and inspect the destination and files without publishing")
 	return c
 }

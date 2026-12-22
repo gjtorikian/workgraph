@@ -115,7 +115,7 @@ try {
   );
   fs.mkdirSync(path.join(piHome, "extensions"));
   write("gh", '#!/bin/sh\ntouch "$HOME/unexpected-github"\nexit 1\n');
-  // Triage only. All actual coordinators run through the installed Pi binary.
+  // Stub triage and drafting. Coordinators run through the installed Pi binary.
   write(
     "pi",
     `#!/usr/bin/env node
@@ -124,6 +124,14 @@ if(env.PWUI_TRIAGE_JOB){
   const {items}=JSON.parse(fs.readFileSync(env.PWUI_TRIAGE_JOB));
   const low=Object.fromEntries(items.filter(i=>JSON.stringify(i.state).includes("Shortcut")).map(i=>[i.key,0.98]));
   fs.writeFileSync(env.PWUI_TRIAGE_RESULT,JSON.stringify({low}));
+} else if(process.argv.includes("--no-tools")){
+  const input=fs.readFileSync(0,"utf8");
+  if(!input.includes("+reviewed") || /local draft|after review/.test(input)) process.exit(1);
+  console.log(JSON.stringify({
+    commitMessage:"docs: Correct the notes",
+    title:"docs: Publish reviewed notes",
+    body:"- Replace the original notes.\\n- Use reviewed text.\\n- Keep drafts private."
+  }));
 } else {
   process.execve(${JSON.stringify(pi)},[${JSON.stringify(pi)},...process.argv.slice(2)],env);
 }
@@ -240,6 +248,9 @@ export default function fixture(pi){
     const preview = work("deliver", "--preview", ref);
     assert.equal(preview.action.repository, "example/" + path.basename(repo));
     assert.equal(preview.action.baseBranch, "main");
+    assert.equal(preview.action.commitMessage, "docs: Correct the notes");
+    assert.equal(preview.action.title, "docs: Publish reviewed notes");
+    assert.match(preview.action.body, /Keep drafts private/);
     work("close", ref);
     assert.equal(work("inbox").issues.length, 0);
     const closed = work("brief", "--mark-read");

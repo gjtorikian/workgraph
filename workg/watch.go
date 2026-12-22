@@ -457,7 +457,7 @@ func (m *model) action(kind string) tea.Cmd {
 	m.bound = i
 	if kind == "deliver" {
 		m.busy = true
-		m.notice = "Reading verified change…"
+		m.notice = "Drafting commit and PR with Pi…"
 		return func() tea.Msg { p, e := previewDelivery(i); return deliveryPreview{p, e} }
 	}
 	if !takesText(kind) && !m.feedback {

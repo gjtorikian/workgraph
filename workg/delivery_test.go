@@ -104,8 +104,21 @@ func TestManualDeliveryMobile(t *testing.T) {
 	}
 	plan := deliveryPlan{HostID: "host", Stat: strings.Repeat("many-file-changes\n", 18), Action: obj{
 		"kind": "deliver", "confirmed": true, "target": obj{"projectId": "tasks", "issueId": "t-123", "version": "one"},
-		"tree": strings.Repeat("a", 40), "baseBranch": "main", "baseCommit": strings.Repeat("b", 40), "repository": "example/demo", "branch": "workgraph/abc", "title": "Add notes",
+		"tree": strings.Repeat("a", 40), "baseBranch": "main", "baseCommit": strings.Repeat("b", 40), "repository": "example/demo", "branch": "workgraph/abc", "title": "docs: Add notes",
+		"commitMessage": "docs: Explain the release\n\nReaders need upgrade instructions.",
+		"body":          "- Document the upgrade.\n- Explain the impact.\n- Link to support.",
 	}}
+	for _, field := range []string{"commitMessage", "title", "body"} {
+		v := val(plan.Action, field)
+		if !strings.Contains(plan.text(), v) {
+			t.Fatal("missing preview field", field)
+		}
+		delete(plan.Action, field)
+		if plan.matches(target) {
+			t.Fatal("accepted incomplete draft without", field)
+		}
+		plan.Action[field] = v
+	}
 	update(deliveryPreview{plan: plan})
 	if !strings.Contains(m.View(), "example/demo") || m.draft != "" || m.editing != "deliver" {
 		t.Fatal(m.View())

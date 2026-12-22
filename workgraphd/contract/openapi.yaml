@@ -177,10 +177,10 @@ paths:
       - { $ref: '#/components/parameters/Issue' }
     get:
       operationId: previewDelivery
-      summary: Preview creation of a pull request without contacting GitHub
+      summary: Draft the commit and pull request with Pi without contacting GitHub
       responses:
         '200':
-          description: Local preview
+          description: Verified destination, commit message, PR text and changed files
           content:
             application/json:
               schema: { $ref: '#/components/schemas/DeliveryPlan' }
@@ -1125,7 +1125,7 @@ components:
     Deliver:
       type: object
       additionalProperties: false
-      required: [kind, target, repository, baseCommit, baseBranch, tree, branch, title, confirmed]
+      required: [kind, target, repository, baseCommit, baseBranch, tree, branch, commitMessage, title, body, confirmed]
       properties:
         kind: { const: deliver }
         target: { $ref: '#/components/schemas/Target' }
@@ -1134,7 +1134,9 @@ components:
         baseCommit: { $ref: '#/components/schemas/Sha' }
         tree: { $ref: '#/components/schemas/Sha' }
         branch: { type: string }
-        title: { type: string }
+        commitMessage: { type: string, minLength: 1, maxLength: 3000 }
+        title: { type: string, minLength: 1, maxLength: 69 }
+        body: { type: string, minLength: 1, maxLength: 4000 }
         confirmed: { const: true }
     DeliveryPlan:
       type: object

@@ -1,4 +1,5 @@
 import { pushReceipt } from "./push.ts";
+import { deliveryStep } from "./deliveryDraft.ts";
 import {
   acceptedProof,
   canDeliver,
@@ -607,6 +608,7 @@ export class View {
       cwd,
       source: cwd,
       repo: this.repos.get(p),
+      step: deliveryStep(this.registry),
     };
   }
   async detail(p: string, id: string) {

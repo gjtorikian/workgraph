@@ -14,6 +14,7 @@ import { validator } from "./commands.ts";
 import {
   deliveryIntent,
   mergeIntent,
+  previewDelivery,
   publish,
   pushIntent,
   pushRequest,
@@ -1671,9 +1672,32 @@ function committed(repo: string) {
 // These suites start full service processes and exercise real local Git
 // remotes or multiple staggered starts in one test.
 describe("manual delivery", { timeout: 15_000 }, () => {
+  const draft = {
+    commitMessage:
+      "fix(notes): Keep reviewed wording\n\nDraft notes can mislead the reader.",
+    title: "fix: Publish the reviewed notes",
+    body: "- Replace the draft.\n- Keep the reviewed wording.\n- Leave local edits private.",
+  };
+  const draftPi = `case " $* " in
+ *" --no-tools "*)
+  root=$(dirname "$0")
+  echo "$*" >> "$root/draft-flags"
+  cat > "$root/draft-input"
+  cat "$root/draft-output"
+  exit $? ;;
+esac`;
   // Real Git objects and a bare, file-only remote. The two network commands
   // are redirected only in this test host. GitHub never receives a request.
   async function result(fail = false, linked = false) {
+    fs.writeFileSync(
+      path.join(tmp.root, "pi"),
+      "#!/bin/sh\n" + draftPi + "\nexit 1\n",
+      { mode: 0o700 },
+    );
+    fs.writeFileSync(
+      path.join(tmp.root, "draft-output"),
+      JSON.stringify(draft),
+    );
     const git = committed(dir);
     const bare = path.join(tmp.root, "remote");
     git("init", "--bare", "-q", bare);
@@ -1710,7 +1734,7 @@ describe("manual delivery", { timeout: 15_000 }, () => {
     };
     const change = seed(dir, {
       status: "closed",
-      title: "Edit notes",
+      title: "Can you fixhttps://github.com/example/demo/issues/285",
       metadata,
     });
     const proof = {
@@ -1772,6 +1796,7 @@ if(process.argv[2]==="pr"&&process.argv[3]==="view"&&${linked}){
 }
 if(process.argv[2]!=="api")process.exit(1);
 fs.appendFileSync(${JSON.stringify(log)},"gh\\n");
+fs.writeFileSync(${JSON.stringify(path.join(tmp.root, "pr-args"))},JSON.stringify(process.argv.slice(2)));
 if(!process.argv.includes("POST") || !process.argv.includes("repos/example/demo/pulls") || !process.argv.includes("base=main") || ${fail})process.exit(1);
 const ref=process.argv.find(a=>a.startsWith("head=")).slice(5);
 const sha=cp.execFileSync(${JSON.stringify(binary)},["-C",${JSON.stringify(bare)},"rev-parse",ref],{encoding:"utf8"}).trim();
@@ -2092,7 +2117,7 @@ console.log(JSON.stringify({html_url:"https://github.com/example/demo/pull/7",he
       );
       expect(git("--git-dir=" + bare, "rev-parse", "pr-7^")).toBe(head);
       expect(git("--git-dir=" + bare, "log", "-1", "--format=%s", "pr-7")).toBe(
-        "Fix the lint errors on #7",
+        "fix(notes): Keep reviewed wording",
       );
       expect(calls()).toEqual(["ls-remote", "push"]);
       expect(local("rev-parse", "HEAD")).toBe(feature);
@@ -2120,6 +2145,7 @@ console.log(JSON.stringify({html_url:"https://github.com/example/demo/pull/7",he
       fs.writeFileSync(
         path.join(tmp.root, "pi"),
         `#!/bin/sh
+${draftPi}
 case " $* " in
  *" --mode json "*) ;;
  *) exit 1;;
@@ -2318,7 +2344,7 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
       );
       expect(git("--git-dir=" + bare, "rev-parse", "pr-7^")).toBe(head);
       expect(git("--git-dir=" + bare, "log", "-1", "--format=%s", "pr-7")).toBe(
-        "Use the reviewed text in notes.txt",
+        "fix(notes): Keep reviewed wording",
       );
       expect(calls()).toEqual(["ls-remote", "push"]);
     },
@@ -2667,7 +2693,7 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
     expect(calls()).toEqual([]);
   });
 
-  it("previews locally and publishes the exact reviewed tree once, only after confirmation", async () => {
+  it("previews and publishes the exact draft and reviewed tree once, only after confirmation", async () => {
     const { git, bare, change, legacy, pathFor, calls } = await result();
     const snapshot = await get("/work");
     check("Snapshot", snapshot);
@@ -2685,11 +2711,17 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
     check("DeliveryPlan", preview);
     const a = preview.action;
     expect(a).toMatchObject({
+      ...draft,
       kind: "deliver",
       repository: "example/demo",
       baseBranch: "main",
       target: card.target,
     });
+    expect((await get(pathFor + "/delivery")).action).toEqual(a);
+    const input = fs.readFileSync(path.join(tmp.root, "draft-input"), "utf8");
+    expect(input).toContain("+reviewed");
+    expect(input).not.toContain("private draft");
+    expect(input).toContain("issues/285");
     expect(
       (
         await submit({
@@ -2705,6 +2737,8 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
       { branch: "main" },
       { repository: "example/other" },
       { title: "different" },
+      { commitMessage: "fix: Replaced by client" },
+      { body: "Changed by client" },
     ])
       expect((await submit({ ...a, ...patch })).status).toBe(409);
     expect(calls()).toEqual([]);
@@ -2718,6 +2752,27 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
     expect((await submit(a)).status).toBe(409);
     expect(calls()).toEqual(["ls-remote", "push", "gh"]);
     expect(git("-C", bare, "show", a.branch + ":notes.txt")).toBe("reviewed");
+    expect(git("-C", bare, "log", "-1", "--format=%B", a.branch)).toBe(
+      draft.commitMessage,
+    );
+    expect(
+      JSON.parse(fs.readFileSync(path.join(tmp.root, "pr-args"), "utf8")),
+    ).toEqual(
+      expect.arrayContaining(["title=" + draft.title, "body=" + draft.body]),
+    );
+    const flags = fs
+      .readFileSync(path.join(tmp.root, "draft-flags"), "utf8")
+      .trim()
+      .split("\n");
+    expect(flags).toHaveLength(1);
+    for (const flag of [
+      "--no-tools",
+      "--no-mcp",
+      "--no-extensions",
+      "--no-context-files",
+      "--no-session",
+    ])
+      expect(flags[0]).toContain(flag);
     expect(git("-C", bare, "cat-file", "commit", a.branch)).not.toMatch(
       /^gpgsig /m,
     );
@@ -2727,6 +2782,44 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
     expect((await get(pathFor)).issue.actions).not.toContain("deliver");
     expect(stored(dir, change).metadata.workgraph_delivery).toBe("published");
   }, 15000);
+  it("loads the saved delivery skills and retries a failed draft without publishing a fallback", async () => {
+    const registry = path.join(tmp.root, "registry.json");
+    const config = JSON.parse(fs.readFileSync(registry, "utf8"));
+    config.workgraphDefaults = {
+      subagentsExecutor: {
+        enabled: true,
+        options: { finalizer: { skills: ["wording", "summary"] } },
+      },
+      finalization: { instructions: "Never launch this old publisher" },
+    };
+    config.steps = { deliver: { extra: "Mention compatibility" } };
+    fs.writeFileSync(registry, JSON.stringify(config));
+    const skill = (name: string, text: string) => {
+      const folder = path.join(tmp.piHome, "skills", name);
+      fs.mkdirSync(folder, { recursive: true });
+      fs.writeFileSync(path.join(folder, "SKILL.md"), text);
+    };
+    skill("wording", "State the motivation in the commit.");
+    const { pathFor, calls } = await result();
+    const preview = () => get(pathFor + "/delivery");
+    expect((await preview()).message).toContain("summary");
+    expect(fs.existsSync(path.join(tmp.root, "draft-input"))).toBe(false);
+    skill("summary", "Use short bullets for reviewers.");
+    const output = path.join(tmp.root, "draft-output");
+    fs.writeFileSync(
+      output,
+      JSON.stringify({ ...draft, body: "Checks passed." }),
+    );
+    expect((await preview()).message).toContain("Invalid delivery draft");
+    const input = fs.readFileSync(path.join(tmp.root, "draft-input"), "utf8");
+    expect(input).toContain("State the motivation in the commit.");
+    expect(input).toContain("Use short bullets for reviewers.");
+    expect(input).toContain("Mention compatibility");
+    expect(input).not.toContain("Never launch this old publisher");
+    fs.writeFileSync(output, JSON.stringify(draft));
+    expect((await preview()).action).toMatchObject(draft);
+    expect(calls()).toEqual([]);
+  });
   it("signs the reviewed Git tree with the configured SSH signer", async () => {
     const { git, bare, pathFor, calls } = await result();
     const key = path.join(tmp.root, "throwaway");
@@ -2767,26 +2860,30 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
     original("config", "gpg.format", "ssh");
     original("config", "user.signingkey", key);
     git("config", "commit.gpgSign", "false");
-    const a = (await get(pathFor + "/delivery")).action;
+    const target = (await get(pathFor)).issue.target;
     const getSource = () => ({
       source,
       cwd: dir,
-      repo: a.repository,
-      target: a.target,
+      step: { skills: [], extra: "" },
+      repo: "example/demo",
+      target,
       issue: normalizeIssue(stored(dir, change)),
     });
     const external = vi.fn();
+    let branch: string;
     try {
       vi.stubEnv("PATH", tmp.root + ":" + process.env.PATH);
       vi.stubEnv("GIT_ALLOW_PROTOCOL", "file");
       vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
       vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
-      await publish(a, getSource, external);
+      const { action } = await previewDelivery(getSource);
+      branch = action.branch;
+      await publish(action, getSource, external);
     } finally {
       vi.unstubAllEnvs();
     }
     expect(external).toHaveBeenCalledOnce();
-    const sha = git("-C", bare, "rev-parse", a.branch);
+    const sha = git("-C", bare, "rev-parse", branch);
     expect(git("cat-file", "commit", sha)).toMatch(
       /^gpgsig -----BEGIN SSH SIGNATURE-----/m,
     );

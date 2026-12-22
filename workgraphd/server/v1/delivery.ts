@@ -1,11 +1,11 @@
 /**
- * Only a confirmed, versioned operator command may publish. A plan is a
- * local read. The checked Git tree, never the current contents of a working
- * directory, is the input to both the preview and the commit.
+ * Only a confirmed, versioned operator command may publish. Pi drafts text.
+ * Both the preview and the commit use the checked Git tree.
  */
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import type { Issue } from "../../shared/types.ts";
+import type { StepWithExtra } from "../../shared/steps.ts";
 import {
   issuePullRequest,
   parsePullRequestUrl,
@@ -14,6 +14,7 @@ import { HttpError } from "../httpError.ts";
 import { latestProofStamp } from "../store.ts";
 import { clean, hash, type Target } from "./journal.ts";
 import { repository } from "./projects.ts";
+import { draftPullRequest, type DeliveryText } from "./deliveryDraft.ts";
 
 const exec = promisify(execFile);
 export const sha = (v: unknown): v is string =>
@@ -46,10 +47,9 @@ export type DeliverySource = {
   target: Target;
   repo?: string;
   branch?: string;
-  /** The subject of the commit for a push to an existing PR. */
-  title?: string;
+  step: StepWithExtra;
 };
-export type Deliver = {
+type DeliveryTarget = {
   kind: "deliver";
   target: Target;
   repository: string;
@@ -57,9 +57,9 @@ export type Deliver = {
   baseCommit: string;
   tree: string;
   branch: string;
-  title: string;
   confirmed: true;
 };
+export type Deliver = DeliveryTarget & DeliveryText;
 
 function commandText(text: string) {
   const command = text
@@ -209,25 +209,47 @@ export function verifiedTree(cwd: string, issue: Issue) {
   return proof;
 }
 
+// Bound the Git output itself. Large changes (especially lockfiles) still
+// have a useful summary and must not make the whole change undeliverable.
+function diffExcerpt(cwd: string, base: string, tree: string, limit: number) {
+  try {
+    const diff = execFileSync(
+      "git",
+      [
+        "--no-replace-objects",
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        base,
+        tree,
+        "--",
+      ],
+      {
+        cwd,
+        timeout: 5000,
+        encoding: "utf8",
+        maxBuffer: limit,
+        stdio: ["ignore", "pipe", "ignore"],
+      },
+    );
+    return clean(diff.trimEnd(), limit);
+  } catch (error) {
+    const e = error as { code?: string; stdout?: string };
+    if (e.code === "ENOBUFS" && e.stdout)
+      return (
+        clean(e.stdout, limit) +
+        "\n[Diff truncated. Inspect the full change in the local workspace.]"
+      );
+    return refused(
+      "Cannot read the reviewed Git diff. Inspect the checkout before delivery.",
+    );
+  }
+}
+
 export function resultDiff(s: DeliverySource) {
   const { baseCommit, tree } = verifiedTree(s.cwd, s.issue);
-  const diff = git(
-    s.cwd,
-    "diff",
-    "--no-ext-diff",
-    "--no-textconv",
-    "--no-color",
-    baseCommit,
-    tree,
-    "--",
-  );
-  const limit = 1_048_576;
-  return (
-    clean(diff, limit) +
-    (diff.length > limit
-      ? "\n[Diff truncated. Inspect the full change in the local workspace.]"
-      : "")
-  );
+  return diffExcerpt(s.cwd, baseCommit, tree, 1_048_576);
 }
 
 export function destination(s: Pick<DeliverySource, "source" | "repo">) {
@@ -256,7 +278,7 @@ export function destination(s: Pick<DeliverySource, "source" | "repo">) {
   return { repo, remote };
 }
 
-export function previewDelivery(s: DeliverySource) {
+function deliveryTarget(s: DeliverySource): DeliveryTarget {
   const { baseCommit, tree } = verifiedTree(s.cwd, s.issue);
   if (!canDeliver(s.issue))
     return refused(
@@ -268,7 +290,7 @@ export function previewDelivery(s: DeliverySource) {
   if (!baseBranch || baseBranch.startsWith("-") || baseBranch === "HEAD")
     return refused("Select the base branch in the source checkout first.");
   git(s.source, "check-ref-format", "refs/heads/" + baseBranch);
-  const action: Deliver = {
+  return {
     kind: "deliver",
     target: s.target,
     confirmed: true,
@@ -279,11 +301,11 @@ export function previewDelivery(s: DeliverySource) {
     branch:
       "workgraph/" +
       hash(s.target.projectId, s.target.issueId, tree).slice(0, 16),
-    title:
-      clean(s.issue.title, 120).replace(/\s+/g, " ").trim() ||
-      "Workgraph change",
   };
-  const stat = clean(
+}
+
+function diffStat(s: DeliverySource, baseCommit: string, tree: string) {
+  return clean(
     git(
       s.cwd,
       "diff",
@@ -295,7 +317,54 @@ export function previewDelivery(s: DeliverySource) {
       "--",
     ),
   );
-  return { action, stat };
+}
+
+export function deliveryEvidence(
+  s: DeliverySource,
+  base: string,
+  tree: string,
+) {
+  return {
+    request: clean(s.issue.description || s.issue.title, 12000),
+    history: clean(git(s.cwd, "log", "-10", "--format=%s", base, "--")),
+    stat: diffStat(s, base, tree),
+    diff: diffExcerpt(s.cwd, base, tree, 64 * 1024),
+  };
+}
+
+// A CLI preview and its subsequent delivery can be separate requests.
+// Keep drafts only in memory. An evicted draft or a restart requires a new
+// preview. Never rerun the model during publication or trust client text.
+type Preview = {
+  stat: string;
+  pending: Promise<DeliveryText>;
+  text?: DeliveryText;
+};
+const drafts = new Map<string, Preview>();
+
+export async function previewDelivery(getSource: () => DeliverySource) {
+  const s = getSource();
+  const target = deliveryTarget(s);
+  const key = hash(target, s.step);
+  let preview = drafts.get(key);
+  if (!preview) {
+    const input = deliveryEvidence(s, target.baseCommit, target.tree);
+    if (drafts.size >= 100) drafts.delete(drafts.keys().next().value!);
+    preview = { stat: input.stat, pending: draftPullRequest(s.step, input) };
+    drafts.set(key, preview);
+  }
+  const draft = await preview.pending.catch((e) => {
+    if (drafts.get(key) === preview) drafts.delete(key);
+    throw e;
+  });
+  const current = getSource();
+  if (
+    drafts.get(key) !== preview ||
+    hash(deliveryTarget(current), current.step) !== key
+  )
+    refused("Delivery changed while drafting. Preview the result again.");
+  preview.text = draft;
+  return { action: { ...target, ...draft }, stat: preview.stat };
 }
 
 export function signsCommits(source: string) {
@@ -319,7 +388,7 @@ export function signsCommits(source: string) {
 
 export async function prepareCommit(
   s: DeliverySource,
-  a: Pick<Deliver, "tree" | "baseCommit" | "title">,
+  a: Pick<Deliver, "tree" | "baseCommit" | "commitMessage">,
   baseEnv: NodeJS.ProcessEnv,
 ) {
   // commit-tree ignores commit.gpgSign without an explicit -S. Read the
@@ -338,17 +407,19 @@ export async function prepareCommit(
   }
   const args = ["--no-replace-objects", "commit-tree"];
   if (sign) args.push("-S");
-  args.push(a.tree, "-p", a.baseCommit, "-m", a.title);
+  args.push(a.tree, "-p", a.baseCommit, "-F", "-");
   let commit: string;
   try {
     // Keep serving the Inbox while waiting for the operator's signer.
-    const { stdout } = await exec("git", args, {
+    const writing = exec("git", args, {
       cwd: s.source,
       env,
       timeout: 25_000,
       killSignal: "SIGKILL",
     });
-    commit = stdout.trim();
+    writing.child.stdin!.on("error", () => {});
+    writing.child.stdin!.end(a.commitMessage + "\n");
+    commit = (await writing).stdout.trim();
   } catch {
     return refused(
       sign
@@ -374,7 +445,9 @@ export async function publish(
 ) {
   function recheck() {
     const s = getSource();
-    if (hash(previewDelivery(s).action) !== hash(a))
+    const target = deliveryTarget(s);
+    const draft = drafts.get(hash(target, s.step))?.text;
+    if (!draft || hash({ ...target, ...draft }) !== hash(a))
       refused("Delivery changed. Preview the result again.");
     return s;
   }
@@ -457,7 +530,7 @@ export async function publish(
         "-f",
         "title=" + a.title,
         "-f",
-        "body=This change passed local checks and independent review.",
+        "body=" + a.body,
       ],
       opts,
     );

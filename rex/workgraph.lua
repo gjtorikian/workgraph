@@ -147,13 +147,20 @@ local function forHost(binary, profile, host, rehearsal)
     local plan=cli({"deliver","--preview",v.ref})
     local a=plan.action
     if not a or a.kind~="deliver" or not a.confirmed or not a.target
+        or not a.commitMessage or not a.title or not a.body
         or a.target.version~=v.target.version or a.target.issueId~=v.target.issueId
         or a.target.projectId~=v.target.projectId then return skip("Result changed. Inspect it again.") end
     -- The list shows the plan of the host. Enter on the first row publishes it.
-    local choice,why=pick("Open PR in "..a.repository.." → "..a.baseBranch,{
+    local rows={
       {id="send",title="Push branch and open PR",subtitle=a.title,detail=a.branch},
       {id="view",title="Inspect local result",subtitle=plan.stat,detail=a.tree:sub(1,12)},
-    })
+    }
+    for _,part in ipairs({{"Commit",a.commitMessage},{"PR description",a.body}}) do
+      for line in part[2]:gmatch("[^\n]+") do
+        table.insert(rows,{id="line"..#rows,title=line,subtitle=part[1]})
+      end
+    end
+    local choice,why=pick("Open PR in "..a.repository.." → "..a.baseBranch,rows)
     if choice=="view" then return open(v.ref) end
     if choice~="send" then return skip(why) end
     return cli({"submit"},{hostId=host,commandId=data.commandId,action=a})

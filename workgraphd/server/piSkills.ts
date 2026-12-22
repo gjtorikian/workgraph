@@ -20,6 +20,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { PiSkill } from "../shared/steps.ts";
+import { HttpError } from "./httpError.ts";
 import { piAgentDir, userSettingsPath } from "./piSettings.ts";
 
 const SKILL_FILE = "SKILL.md";
@@ -49,7 +50,9 @@ export function parseSkillFrontmatter(text: string): {
   return { name, description };
 }
 
-async function readSkill(dir: string): Promise<PiSkill | null> {
+type LocatedSkill = PiSkill & { file: string };
+
+async function readSkill(dir: string): Promise<LocatedSkill | null> {
   let handle: fs.FileHandle | null = null;
   try {
     handle = await fs.open(path.join(dir, SKILL_FILE), "r");
@@ -63,6 +66,7 @@ async function readSkill(dir: string): Promise<PiSkill | null> {
       buffer.subarray(0, bytesRead).toString("utf8"),
     );
     return {
+      file: path.join(dir, SKILL_FILE),
       name: parsed.name ?? path.basename(dir),
       description: parsed.description,
     };
@@ -75,7 +79,7 @@ async function readSkill(dir: string): Promise<PiSkill | null> {
 
 /** Every skill at or under `dir`. A folder that is itself a skill is not
  * searched further. */
-async function scan(dir: string, depth: number): Promise<PiSkill[]> {
+async function scan(dir: string, depth: number): Promise<LocatedSkill[]> {
   const own = await readSkill(dir);
   if (own) return [own];
   if (depth >= MAX_DEPTH) return [];
@@ -85,7 +89,7 @@ async function scan(dir: string, depth: number): Promise<PiSkill[]> {
   } catch {
     return [];
   }
-  const found: PiSkill[] = [];
+  const found: LocatedSkill[] = [];
   for (const entry of entries) {
     if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
     // Follow links: a dotfiles setup symlinks skill folders into place.
@@ -258,19 +262,60 @@ async function packageSkillPaths(
   return roots;
 }
 
-/** Sorted by name; the first folder to define a name wins. */
-export async function listPiSkills(): Promise<PiSkill[]> {
+/** The first folder to define a name wins. */
+async function installedSkills() {
   const settings = await readJson(userSettingsPath());
   const roots = [
     path.join(piAgentDir(), "skills"),
     ...settingsSkillPaths(settings),
     ...(await packageSkillPaths(settings)),
   ];
-  const byName = new Map<string, PiSkill>();
+  const byName = new Map<string, LocatedSkill>();
   for (const root of roots) {
     for (const skill of await scan(root, 0)) {
       if (!byName.has(skill.name)) byName.set(skill.name, skill);
     }
   }
-  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+  return byName;
+}
+
+export async function listPiSkills(): Promise<PiSkill[]> {
+  return [...(await installedSkills()).values()]
+    .map(({ name, description }) => ({ name, description }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// A tool-free Pi process cannot open a skill itself. Use only installed
+// host skills and never interpret a configured name as a filesystem path.
+export async function readPiSkills(names: readonly string[]) {
+  if (!names.length) return [];
+  const installed = await installedSkills();
+  let remaining = 128 * 1024;
+  const skills = [];
+  for (const name of names) {
+    const skill = installed.get(name);
+    if (!skill)
+      throw new HttpError(
+        409,
+        `Delivery skill "${name}" is missing. Check the host's Pi settings.`,
+      );
+    const file = await fs.open(skill.file, "r").catch(() => undefined);
+    try {
+      const stat = await file?.stat();
+      if (!file || !stat?.isFile() || !stat.size || stat.size > remaining)
+        throw Error();
+      const text = await file.readFile("utf8");
+      remaining -= Buffer.byteLength(text);
+      if (!text.trim() || remaining < 0) throw Error();
+      skills.push({ name, text });
+    } catch {
+      throw new HttpError(
+        409,
+        `Cannot read delivery skill "${name}". Check the skill files and their combined 128 KiB limit.`,
+      );
+    } finally {
+      await file?.close();
+    }
+  }
+  return skills;
 }

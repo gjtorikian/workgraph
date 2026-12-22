@@ -335,12 +335,14 @@ export function api(app: Express, v: View, c: Commands) {
         : {}),
     });
   });
-  r.get("/projects/:p/issues/:i/delivery", (req, res) => {
+  r.get("/projects/:p/issues/:i/delivery", async (req, res) => {
     if (!v.active || v.reviewSession)
       throw new HttpError(403, "Delivery requires the active host.");
     res.json({
       hostId,
-      ...previewDelivery(v.deliverySource(req.params.p, req.params.i)),
+      ...(await previewDelivery(() =>
+        v.deliverySource(req.params.p, req.params.i),
+      )),
     });
   });
   r.get("/projects/:p/issues/:i/diff", (req, res) => {

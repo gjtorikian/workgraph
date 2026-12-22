@@ -34,7 +34,7 @@ rex={
   elseif argv[5]=="deliver" then
     assert(argv[6]=="--preview" and argv[7]=="demo/i")
     data={hostId="h",stat="1 file changed",action={kind="deliver",target=stale_delivery and {projectId="demo",issueId="i",version="another"} or target,confirmed=true,
-      title="Change",baseBranch="main",repository="example/demo",branch="workgraph/change",tree="abc"}}
+      title="fix: Change",commitMessage="fix: Change the notes\n\nExplain why.",body="- One\n- Two\n- Three",baseBranch="main",repository="example/demo",branch="workgraph/change",tree="abc"}}
   elseif argv[5]=="run" then
     assert(argv[6]=="--preview" and argv[7]=="-")
     if batch_plan then return {ok=true,stdout=batch_plan} end
@@ -159,7 +159,8 @@ table.insert(view.issues[1].actions,"deliver")
 assert(actions.workgraph_deliver({session_id="other"}).skipped)
 -- The delivery list shows the plan. Its first row publishes. Esc cancels.
 picks={"1"};assert(actions.workgraph_deliver(ctx).skipped)
-assert(last_picker.items[1].id=="send" and last_picker.items[1].detail=="workgraph/change" and #last_picker.items==2)
+assert(last_picker.items[1].id=="send" and last_picker.items[1].detail=="workgraph/change")
+assert(last_picker.items[3].title=="fix: Change the notes" and last_picker.items[7].title=="- Three")
 picks={"1"};prompts={"make a PR"};assert(actions.workgraph_follow_up(ctx).skipped)
 picks={"1"};prompts={"make a PR"};assert(actions.workgraph_run(ctx).skipped)
 assert(#sent==8)
