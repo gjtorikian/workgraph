@@ -12,7 +12,7 @@ import {
 } from "../../shared/pullRequest.ts";
 import { HttpError } from "../httpError.ts";
 import { latestProofStamp } from "../store.ts";
-import { clean, hash, type Target } from "./journal.ts";
+import { clean, hash, type Target, type Journal } from "./journal.ts";
 import { repository } from "./projects.ts";
 import { assistantStep } from "../assistant.ts";
 import { draftPullRequest, type DeliveryText } from "./deliveryDraft.ts";
@@ -42,6 +42,7 @@ export function canDeliver(i: Issue) {
 }
 
 export type DeliverySource = {
+  journal?: Journal;
   cwd: string; // graph and Git objects
   source: string; // checkout containing the operator's origin
   issue: Issue;
@@ -276,7 +277,11 @@ export async function previewDelivery(getSource: () => DeliverySource) {
     if (drafts.size >= 100) drafts.delete(drafts.keys().next().value!);
     preview = {
       stat: input.stat,
-      pending: draftPullRequest(s.step, input, settings),
+      pending: draftPullRequest(s.step, input, settings, {
+        journal: s.journal,
+        target: s.target,
+        role: "pr-draft",
+      }),
     };
     drafts.set(key, preview);
   }

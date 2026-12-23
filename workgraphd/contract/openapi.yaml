@@ -76,6 +76,26 @@ paths:
                   hostId: { $ref: '#/components/schemas/Id' }
                   marked: { const: true }
         default: { $ref: '#/components/responses/Error' }
+  /usage:
+    get:
+      operationId: getUsage
+      summary: Model call ledger and totals across the entire filtered interval
+      parameters:
+        - { in: query, name: projectId, schema: { type: string } }
+        - { in: query, name: issueId, schema: { type: string } }
+        - { in: query, name: runId, schema: { type: string } }
+        - { in: query, name: stage, schema: { type: string } }
+        - { in: query, name: model, schema: { type: string } }
+        - { in: query, name: hours, schema: { type: integer, minimum: 1, maximum: 87600 } }
+        - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 500, default: 30 } }
+        - { in: query, name: before, schema: { type: integer, minimum: 1 } }
+      responses:
+        '200':
+          description: Newest observations first. Prices come from Pi and may be unknown.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UsageReport' }
+        default: { $ref: '#/components/responses/Error' }
   /stats:
     get:
       operationId: getStats
@@ -530,6 +550,55 @@ components:
         stale: { type: integer, minimum: 0 }
         unavailable: { type: integer, minimum: 0 }
         cost: { $ref: '#/components/schemas/Cost' }
+    UsageTotals:
+      type: object
+      required: [records, calls, aggregates, tokens, usd, priced, unpriced]
+      properties:
+        records: { type: integer, minimum: 0 }
+        calls: { type: integer, minimum: 0 }
+        aggregates: { type: integer, minimum: 0 }
+        tokens: { type: [integer, 'null'], minimum: 0 }
+        usd: { type: [number, 'null'], minimum: 0 }
+        priced: { type: integer, minimum: 0 }
+        unpriced: { type: integer, minimum: 0 }
+        stage: { type: string }
+        provider: { type: [string, 'null'] }
+        model: { type: [string, 'null'] }
+    UsageReport:
+      type: object
+      required: [hostId, asOf, summary, breakdown, entries]
+      properties:
+        hostId: { $ref: '#/components/schemas/Id' }
+        asOf: { $ref: '#/components/schemas/Time' }
+        since: { $ref: '#/components/schemas/Time' }
+        nextBefore: { type: integer, minimum: 1 }
+        summary: { $ref: '#/components/schemas/UsageTotals' }
+        breakdown: { type: array, items: { $ref: '#/components/schemas/UsageTotals' } }
+        entries:
+          type: array
+          items:
+            type: object
+            required: [seq, at, projectId, issueId, runId, traceId, stage, model, kind, tokens, usd]
+            properties:
+              seq: { type: integer, minimum: 1 }
+              at: { $ref: '#/components/schemas/Time' }
+              calledAt: { $ref: '#/components/schemas/Time' }
+              projectId: { type: string }
+              issueId: { type: string }
+              runId: { type: string }
+              traceId: { type: string }
+              executionId: { type: string }
+              stage: { type: string }
+              model: { type: [string, 'null'] }
+              provider: { type: string }
+              status: { type: string }
+              kind: { enum: [call, aggregate] }
+              tokens: { type: [integer, 'null'], minimum: 0 }
+              input: { type: integer, minimum: 0 }
+              output: { type: integer, minimum: 0 }
+              cacheRead: { type: integer, minimum: 0 }
+              cacheWrite: { type: integer, minimum: 0 }
+              usd: { type: [number, 'null'], minimum: 0 }
     Stats:
       type: object
       required: [hostId, asOf, totals, shortcuts, reviews, cost, merges, pairs, unavailable, stale]
@@ -550,6 +619,7 @@ components:
             examples: { type: array, items: { type: object, required: [projectId, issueId, reasons] } }
         reviews: { type: object, required: [completed, failed], additionalProperties: { type: integer, minimum: 0 } }
         cost: { $ref: '#/components/schemas/Cost' }
+        breakdown: { type: array, items: { $ref: '#/components/schemas/UsageTotals' } }
         merges:
           type: object
           required: [changes, priced, partial, usd, meanUsd]

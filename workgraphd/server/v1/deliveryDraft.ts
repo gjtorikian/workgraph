@@ -5,6 +5,7 @@ import { assistantStep, type Guidance } from "../assistant.ts";
 import type { Registry } from "../registry.ts";
 import { stepsView } from "../steps.ts";
 import { clean } from "./journal.ts";
+import type { Meter } from "./meter.ts";
 import { askPi } from "./taskPlan.ts";
 
 export function deliveryStep(registry: Registry): StepWithExtra {
@@ -56,6 +57,7 @@ async function draft(
   evidence: Evidence,
   pullRequest: boolean,
   prepared?: Guidance,
+  meter?: Meter,
 ) {
   const { skills, extra, context } =
     prepared ?? (await assistantStep("deliver", step));
@@ -69,15 +71,17 @@ async function draft(
       : 'This is a new commit on an existing PR. Return only JSON {"commitMessage":"..."}.',
     JSON.stringify(evidence),
   ].join("\n");
-  const raw = await askPi(prompt).catch((error) => {
-    throw new HttpError(
-      502,
-      withPiFailure(
-        "Pi could not draft the delivery text. Check Pi on the work host and retry. Nothing was pushed.",
-        error,
-      ),
-    );
-  });
+  const raw = await askPi(prompt, undefined, undefined, meter).catch(
+    (error) => {
+      throw new HttpError(
+        502,
+        withPiFailure(
+          "Pi could not draft the delivery text. Check Pi on the work host and retry. Nothing was pushed.",
+          error,
+        ),
+      );
+    },
+  );
   let data;
   try {
     data = JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi, ""));
@@ -98,16 +102,21 @@ async function draft(
   return { commitMessage, title: data.title, body: data.body };
 }
 
-export async function draftCommit(step: StepWithExtra, evidence: Evidence) {
-  return (await draft(step, evidence, false)).commitMessage;
+export async function draftCommit(
+  step: StepWithExtra,
+  evidence: Evidence,
+  meter?: Meter,
+) {
+  return (await draft(step, evidence, false, undefined, meter)).commitMessage;
 }
 
 export async function draftPullRequest(
   step: StepWithExtra,
   evidence: Evidence,
   prepared?: Guidance,
+  meter?: Meter,
 ): Promise<DeliveryText> {
-  const data = await draft(step, evidence, true, prepared);
+  const data = await draft(step, evidence, true, prepared, meter);
   const title = field(data.title, 69);
   const body = field(data.body, 4000);
   if (title.includes("\n") || !conventional.test(title))

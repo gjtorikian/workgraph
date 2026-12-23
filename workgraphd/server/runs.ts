@@ -257,6 +257,7 @@ function firstAssistantLine(message: unknown): string | null {
 }
 
 export interface RunManagerDeps {
+  onModelMessage?: (id: string, session: string, message: unknown) => void;
   onChild?: (id: string, e: unknown) => void;
   onActivity?: (id: string, e: RunActivityEntry) => void;
   registry: Pick<Registry, "get" | "getLaunchConfig">;
@@ -388,6 +389,12 @@ export function createRunManager(deps: RunManagerDeps) {
       return;
     }
     const msg = event as Record<string, unknown>;
+    if (msg?.type === "message_end")
+      deps.onModelMessage?.(
+        record.status.projectId,
+        String(record.spawnedAtMs),
+        msg.message,
+      );
     if (
       msg?.type === "extension_ui_request" &&
       msg.method === "setStatus" &&

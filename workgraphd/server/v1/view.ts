@@ -617,6 +617,7 @@ export class View {
       source: cwd,
       repo: this.repos.get(p),
       step: deliveryStep(this.registry),
+      journal: this.journal,
     };
   }
   async detail(p: string, id: string) {

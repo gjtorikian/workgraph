@@ -340,6 +340,8 @@ export async function runPrivate(job: Job) {
     onActivity: (_, e) => {
       if (e.issueId === issueId) journal.activity(TASKS, { ...e, issueId: id });
     },
+    onModelMessage: (_, session, msg) =>
+      observer.coordinator(TASKS, id, session, msg),
     onChild: (_, e: any) => {
       if (e?.issueId === issueId) observer.child(TASKS, { ...e, issueId: id });
     },

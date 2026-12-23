@@ -16,6 +16,7 @@ import { resolveSlackReviews, slackReviewRequest } from "./slackReview.ts";
 import { parseSlackUrl } from "../slack.ts";
 import { namedWorkspaces } from "./workspaces.ts";
 import { discover } from "./discover.ts";
+import { usageReport } from "./usage.ts";
 import { quality } from "./quality.ts";
 import { allCommands, View } from "./view.ts";
 import { validator, type Commands } from "./commands.ts";
@@ -161,7 +162,7 @@ export function api(app: Express, v: View, c: Commands) {
         "review-targets",
         "slack-last-seen",
         ...(v.briefs
-          ? ["brief", "stats", "linked-pr-status", "slack-reactions"]
+          ? ["brief", "stats", "usage", "linked-pr-status", "slack-reactions"]
           : []),
         ...(v.active && !v.reviewSession ? ["discover"] : []),
         ...(v.reviewSession ? ["review-session"] : []),
@@ -242,6 +243,20 @@ export function api(app: Express, v: View, c: Commands) {
     if (!validRead(req.body) || body.hostId !== hostId)
       throw new HttpError(400, "Invalid brief cursor or wrong host.");
     res.json(v.briefs.mark(body.cursor));
+  });
+  r.get("/usage", (req, res) => {
+    if (!v.briefs)
+      throw new HttpError(403, "Usage requires the active work host.");
+    res.json({
+      hostId,
+      ...usageReport(
+        v.journal,
+        req.query,
+        integer(req.query.limit, 1, 500, 30),
+        integer(req.query.before, 1, Number.MAX_SAFE_INTEGER, 0),
+        integer(req.query.hours, 1, 87600, 0),
+      ),
+    });
   });
   r.get("/stats", (_req, res) => {
     if (!v.briefs)

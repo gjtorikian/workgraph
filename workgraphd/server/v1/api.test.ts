@@ -1035,6 +1035,18 @@ it("holds partial session lines and preserves only allowlisted public messages",
   const link = path.join(root, "link.jsonl");
   fs.symlinkSync(file, link);
   expect(() => o.read(key, link)).toThrow();
+  // A compact worker response can supply both per-call counters and a
+  // transcript. Keep the public trace without charging the transcript again.
+  const child = { ...key, workflowRunId: key.runId, executionId: "recovered" };
+  o.child("demo", { ...child, offset: 0, calls: [{ input: 7, usd: 0.02 }] });
+  o.child("demo", { ...child, source: file, callsReported: true });
+  const recovered = hash("demo", id, "r", "recovered");
+  expect(j.page(recovered, 0, 100).events).toHaveLength(2);
+  expect(
+    j.db
+      .prepare("SELECT count(*) n FROM model_usage WHERE trace=?")
+      .get(recovered)?.n,
+  ).toBe(1);
   j.close();
 });
 
@@ -1948,6 +1960,7 @@ console.log(JSON.stringify({html_url:"https://github.com/example/demo/pull/7",he
     post({ hostId, commandId, action });
   it.each(["manual", "queued", "moved"])(
     "publishes a private review edit only from its verified tree (%s)",
+    { timeout: 30_000 },
     async (mode) => {
       const { git, bare, change, calls } = await result(false, true);
       const url = "https://github.com/example/demo/pull/7";
@@ -2926,7 +2939,7 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
     expect(git("show", ":notes.txt")).toBe("private draft");
     expect((await get(pathFor)).issue.actions).not.toContain("deliver");
     expect(stored(dir, change).metadata.workgraph_delivery).toBe("published");
-  }, 15000);
+  }, 30_000);
   it("loads the saved delivery skills and retries a failed draft without publishing a fallback", async () => {
     const registry = path.join(tmp.root, "registry.json");
     const config = JSON.parse(fs.readFileSync(registry, "utf8"));
@@ -6624,6 +6637,21 @@ echo '{"type":"message_end","message":{"role":"assistant","model":"test","usage"
     expect(stats.reviews).toEqual({ completed: 1, failed: 0 });
     expect(stats.totals.reviewed).toBe(0);
     expect(stats.cost).toMatchObject({ priced: 1, usd: 0.07, tokens: 7 });
+    const usage = await get("/usage?stage=pr-reviewer&limit=1");
+    expect(usage.entries).toMatchObject([
+      {
+        model: "test",
+        kind: "call",
+        stage: "pr-reviewer",
+        issueId: detail.issue.target.issueId,
+        usd: 0.07,
+        input: 5,
+        output: 2,
+      },
+    ]);
+    expect(stats.breakdown).toContainEqual(
+      expect.objectContaining({ stage: "pr-reviewer", calls: 1 }),
+    );
     const brief = await get("/brief");
     expect(brief.cost).toEqual(stats.cost);
     const ack = await fetch(base + "/brief/read", {

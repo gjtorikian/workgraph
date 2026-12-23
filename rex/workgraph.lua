@@ -222,8 +222,8 @@ local function forHost(binary, profile, host, rehearsal)
       if kind=="brief" and result.cursor then
         table.insert(choices,{id="read",title="Mark this brief read",subtitle="On this host, across devices"})
       end
-      local sections={brief="Brief",prs="Linked PRs",stats="Quality and cost"}
-      for _,next_kind in ipairs({"brief","prs","stats"}) do
+      local sections={brief="Brief",prs="Linked PRs",stats="Quality and cost",usage="Model calls"}
+      for _,next_kind in ipairs({"brief","prs","stats","usage"}) do
         if kind~=next_kind then table.insert(choices,{id=next_kind,title=sections[next_kind].."…"}) end
       end
       local choice,why=pick(sections[kind],choices)

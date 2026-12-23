@@ -86,9 +86,10 @@ export function recordMessageUsage(
   journal: Journal,
   key: RecordID,
   message: any,
+  source?: string,
 ) {
-  if (message?.role !== "assistant" || !message.usage) return;
-  const usage = message.usage;
+  if (message?.role !== "assistant") return;
+  const usage = message.usage ?? {};
   const tokens = [
     usage.input,
     usage.output,
@@ -104,14 +105,26 @@ export function recordMessageUsage(
   );
   journal.usage(
     key,
-    { model: message.model, tokens, usd: usage.cost?.total },
-    hash(
-      "turn",
-      message.timestamp,
-      message.responseId,
-      message.usage,
-      message.content,
-    ),
+    {
+      model: message.model,
+      provider: message.provider,
+      tokens: tokens || usage.totalTokens,
+      usd: usage.cost?.total,
+      timestamp: message.timestamp,
+      stopReason: message.stopReason,
+      input: usage.input,
+      output: usage.output,
+      cacheRead: usage.cacheRead,
+      cacheWrite: usage.cacheWrite,
+    },
+    source ??
+      hash(
+        "turn",
+        message.timestamp,
+        message.responseId,
+        message.usage,
+        message.content,
+      ),
   );
 }
 export function eventsOf(v: any): TraceEvent[] {
@@ -185,6 +198,21 @@ export function eventsOf(v: any): TraceEvent[] {
 }
 export class Observer {
   constructor(readonly journal: Journal) {}
+  coordinator(
+    projectId: string,
+    issueId: string,
+    session: string,
+    message: unknown,
+  ) {
+    const runId = "coordinator-" + session;
+    this.journal.observe(() =>
+      recordMessageUsage(
+        this.journal,
+        { projectId, issueId, runId, executionId: runId, role: "coordinator" },
+        message,
+      ),
+    );
+  }
   child(projectId: string, x: any) {
     if (
       ![x?.issueId, x?.workflowRunId, x?.executionId, x?.role].every(
@@ -201,7 +229,27 @@ export class Observer {
       leaseEpoch: Number(x.leaseEpoch) || undefined,
     };
     this.journal.observe(() => {
-      if (x.usage) this.journal.usage(key, x.usage);
+      if (
+        Array.isArray(x.calls) &&
+        Number.isSafeInteger(x.offset) &&
+        x.offset >= 0
+      ) {
+        for (const [i, call] of x.calls.slice(0, 20).entries()) {
+          if (!call || typeof call !== "object") continue;
+          recordMessageUsage(
+            this.journal,
+            key,
+            {
+              ...call,
+              role: "assistant",
+              usage: { ...call, cost: { total: call.usd } },
+            },
+            "call:" + (x.offset + i),
+          );
+        }
+      }
+      if (x.usage)
+        this.journal.usage(key, { ...x.usage, callCount: x.callCount });
       if (x.message)
         eventsOf(x.message).forEach((e, index) =>
           this.journal.append(
@@ -228,10 +276,10 @@ export class Observer {
             id,
           );
         }
-      if (x.source) this.read(key, x.source);
+      if (x.source) this.read(key, x.source, x.callsReported !== true);
     });
   }
-  read(key: RecordID, file: string) {
+  read(key: RecordID, file: string, collectUsage = true) {
     if (
       !path.isAbsolute(file) ||
       !file.endsWith(".jsonl") ||
@@ -268,7 +316,7 @@ export class Observer {
         let events: TraceEvent[] = [];
         try {
           const entry = JSON.parse(line);
-          recordMessageUsage(this.journal, key, entry?.message);
+          if (collectUsage) recordMessageUsage(this.journal, key, entry?.message);
           events = eventsOf(entry);
         } catch {
           events = [

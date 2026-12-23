@@ -604,6 +604,9 @@ async function rehearse() {
           message: {
             role: "assistant",
             model: "sample",
+            provider: "fixture",
+            stopReason: "stop",
+            usage: { input: 8, output: 2, cost: { total: 0.001 } },
             content: [{ type: "text", text: "Sample finding" }],
           },
         },
@@ -647,6 +650,11 @@ async function rehearse() {
   const ref = "demo/" + result.results[0].issueId;
   await waitForReview(ref);
   assert(work(["tools", ref]).events.some((e) => e.kind === "tool-end"));
+  const usage = work(["usage", ref, "--stage", "pr-reviewer"]);
+  assert.equal(usage.summary.calls, 1);
+  assert.equal(usage.summary.usd, 0.001);
+  assert.equal(usage.entries[0].tokens, 10);
+  assert.equal(usage.entries[0].provider, "fixture");
   await bot?.ready(ref);
   if (!device) {
     // The same gestures on a managed PR should keep its project and checks.

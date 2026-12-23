@@ -402,6 +402,9 @@ func (m model) menu(i client.Issue, selected, more bool) []string {
 		}
 		if m.hasReports() {
 			out = append(out, "brief", "prs", "stats")
+			if slices.Contains(cli.Meta.Capabilities, "usage") {
+				out = append(out, "usage")
+			}
 		}
 		out = append(out, "filter", "needs attention", "toggle archive", "supervisor")
 		if selected {
@@ -480,7 +483,7 @@ func (m model) menuName(k string) string {
 		"halt": "Stop work", "delete": "Delete issue and history", "resume": "Resume work", "reopen": "Move back from archive",
 		"new": "New task…", "filter": "Search Inbox…", "toggle archive": "Show archive", "supervisor": "Host and project status",
 		"needs attention": "Only show needs you", "more": "More options…", "retry connection": "Retry connection",
-		"brief": "Catch up", "prs": "Linked PRs", "stats": "Quality and cost",
+		"brief": "Catch up", "prs": "Linked PRs", "stats": "Quality and cost", "usage": "Model calls",
 	}[k]; ok {
 		return name
 	}
@@ -1028,6 +1031,10 @@ func (m *model) reportKey(key string) tea.Cmd {
 		return m.reportCmd("brief")
 	case "s":
 		return m.reportCmd("stats")
+	case "u":
+		if cli != nil && slices.Contains(cli.Meta.Capabilities, "usage") {
+			return m.reportCmd("usage")
+		}
 	case "m":
 		if m.report.Cursor != nil && !m.offline {
 			m.busy = true

@@ -74,7 +74,7 @@ The details render Markdown. Use **G** for the end, **g** for the top and `workg
 
 Press **Ctrl-J** for a new line. The original target stays bound while typing. If the host goes offline, the monitor retries automatically. Press **r** to check now, or **Ctrl-R** while typing. Enter while offline only retries the connection. Review the draft after reconnecting and press Enter again to submit.
 
-Press **b** for the shared brief, **m** to mark it read or **s** for quality and cost. In the shell `workg brief` advances after you finish reading interactively. Use `workg brief --peek` to keep the changes unread. JSON and pipes leave them unread by default. See `workg guide` for the metrics, linked PR tracking and reaction-only Slack setup.
+Press **b** for the shared brief, **m** to mark it read or **s** for quality and cost. From that report, press **u** for model calls. Use `workg usage --since 24h` or `workg usage PROJECT/ISSUE --json` for [recorded spend and token counts](docs/daily-use.md#inspect-model-calls). In the shell `workg brief` advances after you finish reading interactively. Use `workg brief --peek` to keep the changes unread. JSON and pipes leave them unread by default. See `workg guide` for the metrics, linked PR tracking and reaction-only Slack setup.
 
 ```sh
 workg inbox --all

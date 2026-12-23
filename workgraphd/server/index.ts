@@ -177,6 +177,8 @@ const broadcast = {
 const runs = createRunManager({
   onActivity: (id, e) => journal.activity(id, e),
   onChild: (id, e) => observer.child(id, e),
+  onModelMessage: (id, session, msg) =>
+    observer.coordinator(id, "", session, msg),
   registry,
   onChange: (id) => broadcast.runChanged(id),
   // Each coordinator is told its repo's check, so nobody is asked for one at

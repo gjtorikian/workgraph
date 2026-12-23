@@ -6,6 +6,7 @@ import type { Registry } from "../registry.ts";
 import { resolveRepoRoot } from "../store.ts";
 import { PiFailure, readPiFailure, withPiFailure } from "../piFailure.ts";
 import { piEnv } from "../piEnv.ts";
+import { plannerOutput, type Meter } from "./meter.ts";
 import { hash, type Target } from "./journal.ts";
 import { pullLinks } from "./slackReview.ts";
 import { repository } from "./projects.ts";
@@ -121,26 +122,65 @@ export function askPi(
   prompt: string,
   args: string[] = ["--thinking", "minimal"],
   timeout = 25_000,
+  meter?: Meter,
 ) {
   return new Promise<string>((resolve, reject) => {
-    const proc = spawn("pi", [...taskFlags, "--no-tools", ...args], {
-      cwd: process.env.WORKGRAPHD_STATE_DIR,
-      env: piEnv(),
-      stdio: ["pipe", "pipe", "pipe"],
-      timeout,
-      killSignal: "SIGKILL",
-    });
+    const output = plannerOutput(meter, args);
+    const proc = spawn(
+      "pi",
+      [
+        ...taskFlags,
+        "--no-tools",
+        ...(meter?.journal ? ["--mode", "json"] : []),
+        ...args,
+      ],
+      {
+        cwd: process.env.WORKGRAPHD_STATE_DIR,
+        env: piEnv(),
+        stdio: ["pipe", "pipe", "pipe"],
+      },
+    );
     const stderrFailure = readPiFailure(proc.stderr);
-    let out = "";
+    let failure: PiFailure | undefined;
+    let timedOut = false;
+    const stop = (reason: string) => {
+      if (failure) return;
+      failure = new PiFailure(reason);
+      if (proc.exitCode === null && proc.signalCode === null)
+        proc.kill("SIGKILL");
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      stop(
+        `Pi timed out after ${Math.ceil(timeout / 1000)} seconds waiting for a response.`,
+      );
+    }, timeout);
+    timer.unref();
     proc.stdout.setEncoding("utf8").on("data", (s: string) => {
-      out += s;
-      if (out.length > 8192) proc.kill("SIGKILL");
+      if (failure) return;
+      if (!output.push(s)) return stop("Pi exceeded the response size limit.");
     });
-    proc.on("error", reject);
-    proc.on("close", (code) => {
-      if (code === 0) return resolve(out);
-      const cause = stderrFailure();
-      reject(cause ? new PiFailure(cause) : Error());
+    proc.on("error", () => {
+      clearTimeout(timer);
+      reject(new PiFailure("Could not start Pi on the work host."));
+    });
+    proc.on("close", (code, signal) => {
+      clearTimeout(timer);
+      const { out, error } = output.finish(
+        timedOut ? "timeout" : code || signal ? "error" : undefined,
+      );
+      if (failure || error) return reject(failure ?? error);
+      if (code === 0 && out.trim()) return resolve(out);
+      reject(
+        new PiFailure(
+          stderrFailure() ??
+            (signal
+              ? `Pi stopped on ${signal}.`
+              : code
+                ? `Pi exited with code ${code}.`
+                : "Pi returned an empty response."),
+        ),
+      );
     });
     proc.stdin.on("error", () => {});
     proc.stdin.end(prompt);

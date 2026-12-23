@@ -66,6 +66,7 @@ type briefData struct {
 	Cost                                 costSummary
 }
 type statsData struct {
+	Breakdown []usageGroup
 	HostID    string
 	Totals    struct{ Workflows, Reviewed, FirstPass, Revisions, Planned, VerificationFailures, Asked, Intervened, FollowUps, Clean, NeededFixes int }
 	Reviews   struct{ Completed, Failed int }
@@ -198,7 +199,8 @@ func (r *report) stats(s statsData) {
 	r.line(fmt.Sprintf("After delivery · %d clean · %d needed fixes", t.Clean, t.NeededFixes))
 	r.item("Cost per merged change · "+money(s.Merges.MeanUSD), fmt.Sprintf("%d of %d changes priced · %d partial", s.Merges.Priced, s.Merges.Changes, s.Merges.Partial), "")
 	r.line(spendLine(s.Cost))
-	r.line("Includes recorded agent usage only.")
+	r.usageGroups(s.Breakdown)
+	r.line("Pi estimates only. Use workg usage for individual calls.")
 }
 
 // The terminal gives each check, review decision and merge blocker its own
@@ -287,6 +289,9 @@ func (r *report) pulls(s client.Snapshot, all bool) {
 
 func readReport(kind string, hours int, refresh, all bool) (report, error) {
 	r := report{Kind: kind, Host: cli.Meta.HostID}
+	if kind == "usage" {
+		return readUsage(nil)
+	}
 	if kind == "prs" {
 		var s client.Snapshot
 		var err error
@@ -378,7 +383,7 @@ func registerReports(root *cobra.Command) {
 		return listResult(r.data, r.text())
 	}}
 	prs.Flags().BoolVar(&refresh, "refresh", false, "check linked PRs now and show the last successful observations")
-	root.AddCommand(brief, prs, &cobra.Command{Use: "stats", Short: "See workflow quality, model pairs and recorded cost", Args: cobra.NoArgs, RunE: func(_ *cobra.Command, _ []string) error {
+	root.AddCommand(brief, prs, usageCommand(), &cobra.Command{Use: "stats", Short: "See workflow quality, model pairs and recorded cost", Args: cobra.NoArgs, RunE: func(_ *cobra.Command, _ []string) error {
 		r, e := readReport("stats", 0, false, false)
 		if e != nil {
 			return e

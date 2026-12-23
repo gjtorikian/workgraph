@@ -1417,7 +1417,7 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 					m.actions = m.menu(m.bound, true, true)
 				case "new":
 					m.newTask()
-				case "brief", "stats", "prs":
+				case "brief", "stats", "prs", "usage":
 					cmd = m.reportCmd(k)
 				case "retry connection":
 					m.refreshNow()
@@ -1742,7 +1742,7 @@ func (m model) layout(w, h int) screenLayout {
 		}
 	}
 	if m.section == "report" {
-		title = map[string]string{"brief": "Brief", "stats": "Quality and cost", "prs": "Linked PRs"}[m.report.Kind]
+		title = map[string]string{"brief": "Brief", "stats": "Quality and cost", "usage": "Model calls", "prs": "Linked PRs"}[m.report.Kind]
 	}
 	if m.s.Demo {
 		title = "SAMPLE DATA  ·  " + m.section
@@ -1811,6 +1811,9 @@ func (m model) layout(w, h int) screenLayout {
 		}
 		if m.report.Cursor != nil {
 			status = "m mark read   s stats"
+		}
+		if m.report.Kind != "usage" && cli != nil && slices.Contains(cli.Meta.Capabilities, "usage") {
+			status += "  u model calls"
 		}
 		if m.notice != "" {
 			status = m.notice

@@ -388,6 +388,21 @@ The System One section looks at the original decision to skip a written plan. A 
 
 Costs include priced usage reported by observed agents. Missing prices remain unknown. The merged-change average covers priced implementation runs on recorded deliveries, with the number of covered changes and partial records alongside it. Other model activity and provider adjustments may be missing. Keep using the provider's invoice for billing.
 
+## Inspect model calls
+
+Press **s** in the Inbox to see spend by stage and model. Press **u** within that report to see recent calls. **Model calls** is also available in the Rex reports menu. Select an entry with a card reference to open it.
+
+```sh
+workg usage --since 24h
+workg usage tasks/TASK_ID
+workg usage --stage planner --limit 50
+workg usage --run RUN_ID --json
+```
+
+Filter with `--project`, `--stage`, `--model`, or `--run`. The summary covers every matching record, even when the list shows only the newest 30. Use the returned `--before` cursor for older entries. Time windows use the recording time. The displayed time uses the call timestamp when available. Token counts include input, output, cache reads and cache writes.
+
+A **call** is an observed assistant turn. One worker can make many calls and switch models. A **run total** is the best available aggregate when individual turns are missing or incomplete. Workgraph counts the aggregate once. **Unpriced** means Pi did not supply a positive cost. Estimates exclude those amounts. Host-level planners can run before a card exists, so those calls appear under `host`. Calls from `pi-workgraph` workers typically arrive when the stage finishes. Cached answers make no new call. The ledger cannot recover missing historical usage or see provider-internal retries.
+
 ## Start and inspect work
 
 Replace the quoted placeholders with actual URLs. These commands can start work immediately.

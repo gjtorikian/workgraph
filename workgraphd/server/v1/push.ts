@@ -212,6 +212,7 @@ async function reviewedCommit(
   const commitMessage = await draftCommit(
     s.step,
     deliveryEvidence(s, pin.headSha, tree),
+    { journal: s.journal, target: s.target, role: "commit-draft" },
   );
   return prepareCommit(
     s,

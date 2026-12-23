@@ -1,3 +1,4 @@
+import { usageBreakdown } from "./usage.ts";
 import type { Issue } from "../../shared/types.ts";
 import { listComments, type StoreComment } from "../store.ts";
 import { skipsPlan } from "../triage.ts";
@@ -336,6 +337,7 @@ export function quality(v: View) {
     shortcuts,
     reviews,
     cost: spend(v.journal),
+    breakdown: usageBreakdown(v.journal),
     merges: {
       changes: merged.size,
       priced: priced.length,

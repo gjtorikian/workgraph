@@ -132,6 +132,14 @@ export class Journal {
         "CREATE TABLE IF NOT EXISTS checkpoints(id TEXT PRIMARY KEY,offset INTEGER);" +
         "CREATE TABLE IF NOT EXISTS occurrence(id TEXT PRIMARY KEY,reason TEXT,uid TEXT);",
     );
+    // The optional counters are separate from trace text and survive its expiry.
+    if (
+      !db
+        .prepare("PRAGMA table_info(model_usage)")
+        .all()
+        .some((c) => c.name === "details")
+    )
+      db.exec("ALTER TABLE model_usage ADD COLUMN details TEXT");
     db.exec(
       "UPDATE receipts SET body=json_set(body,'$.state','unknown','$.summary','Interrupted. Inspect effect before retrying.'),status=409, code='unknown' WHERE json_extract(body,'$.state')='pending'",
     );
@@ -271,7 +279,19 @@ export class Journal {
   // repeated child completion or replayed JSONL message contributes once.
   usage(
     key: RecordID,
-    value: { model?: unknown; tokens?: unknown; usd?: unknown },
+    value: {
+      model?: unknown;
+      tokens?: unknown;
+      usd?: unknown;
+      provider?: unknown;
+      input?: unknown;
+      output?: unknown;
+      cacheRead?: unknown;
+      cacheWrite?: unknown;
+      timestamp?: unknown;
+      stopReason?: unknown;
+      callCount?: unknown;
+    },
     source = "total",
   ) {
     const { projectId: p, issueId: i, runId, executionId } = key;
@@ -290,7 +310,40 @@ export class Journal {
       value.usd > 0
         ? value.usd
         : null;
-    if (!tokens && !usd) return;
+    if (!tokens && !usd && source === "total") return;
+    const count = (n: unknown) =>
+      typeof n === "number" && Number.isSafeInteger(n) && n >= 0
+        ? n
+        : undefined;
+    const details = JSON.stringify({
+      executionId: clean(executionId, 512),
+      provider:
+        typeof value.provider === "string"
+          ? clean(value.provider, 160)
+          : undefined,
+      input: count(value.input),
+      output: count(value.output),
+      cacheRead: count(value.cacheRead),
+      cacheWrite: count(value.cacheWrite),
+      calledAt:
+        typeof value.timestamp === "number" &&
+        Number.isFinite(new Date(value.timestamp).getTime())
+          ? new Date(value.timestamp).toISOString()
+          : undefined,
+      status:
+        typeof value.stopReason === "string" &&
+        [
+          "stop",
+          "toolUse",
+          "length",
+          "aborted",
+          "error",
+          "timeout",
+          "unavailable",
+        ].includes(value.stopReason)
+          ? value.stopReason
+          : undefined,
+    });
     const db = this.db;
     if (
       db
@@ -300,10 +353,27 @@ export class Journal {
       return;
     db.exec("BEGIN IMMEDIATE");
     try {
-      if (source === "total")
+      if (source === "total") {
+        // An older adapter, a retry with truncated messages, or a lost RPC
+        // packet may only give a trustworthy total. Never add it twice.
+        const seen = db
+          .prepare(
+            "SELECT count(*) n,sum(tokens) tokens,sum(usd) usd FROM model_usage WHERE trace=?",
+          )
+          .get(trace)!;
+        if (
+          seen.n &&
+          seen.n === value.callCount &&
+          seen.tokens === tokens &&
+          Math.abs(Number(seen.usd) - Number(usd)) < 1e-8
+        ) {
+          db.exec("COMMIT");
+          return;
+        }
         db.prepare("DELETE FROM model_usage WHERE trace=?").run(trace);
+      }
       db.prepare(
-        "INSERT OR IGNORE INTO model_usage(trace,source,p,i,run,role,model,tokens,usd,at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+        "INSERT OR IGNORE INTO model_usage(trace,source,p,i,run,role,model,tokens,usd,at,details) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
       ).run(
         trace,
         source,
@@ -315,6 +385,7 @@ export class Journal {
         tokens,
         usd,
         now(),
+        details,
       );
       db.exec("COMMIT");
     } catch (e) {

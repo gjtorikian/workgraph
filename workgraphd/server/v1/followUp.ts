@@ -214,6 +214,7 @@ export class FollowUps {
             JSON.stringify(input),
           [...args, "--system-prompt", system],
           PLANNER_TIMEOUT_MS,
+          { journal: v.journal, role: "follow-up-planner", target },
         ).then(parseIntent);
         const entry = { expires: Infinity, value };
         this.cache.set(key, entry);
