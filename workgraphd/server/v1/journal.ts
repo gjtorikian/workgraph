@@ -1,3 +1,4 @@
+import { selectHistory, terms } from "./history.ts";
 import { DatabaseSync } from "node:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import { stripVTControlCharacters } from "node:util";
@@ -170,15 +171,26 @@ export class Journal {
   }
   // Replies are part of the existing idempotent receipt. They do not
   // replace the saved result, review, draft, or verification on a card.
-  discussion(t: Target): Discussion[] {
+  discussion(t: Target, query?: string, linked: string[] = []): Discussion[] {
     if (this.metadataOnly.has(t.projectId)) return [];
-    return this.db
+    // Only versions explicitly linked by follow-ups on this card belong
+    // to the current conversation. A fresh review starts a new chain.
+    const rows = this.db
       .prepare(
-        "SELECT json_extract(body,'$.discussion') AS turn FROM receipts WHERE scope=? AND status=200 AND json_extract(body,'$.discussion.version')=? ORDER BY rowid DESC LIMIT 6",
+        "SELECT json_extract(body,'$.discussion') AS turn FROM receipts WHERE scope=? AND status=200 AND json_extract(body,'$.discussion.version') IN (SELECT value FROM json_each(?)) ORDER BY rowid DESC",
       )
-      .all(hash(t.projectId, t.issueId), t.version)
-      .map((row) => JSON.parse(String(row.turn)) as Discussion)
-      .reverse();
+      .iterate(
+        hash(t.projectId, t.issueId),
+        JSON.stringify([t.version, ...linked]),
+      );
+    function* exchanges() {
+      for (const row of rows) yield JSON.parse(String(row.turn)) as Discussion;
+    }
+    return selectHistory(
+      exchanges(),
+      32000,
+      query === undefined ? undefined : terms(query),
+    );
   }
   receipt(id: string) {
     const r = this.db.prepare("SELECT * FROM receipts WHERE id=?").get(id);

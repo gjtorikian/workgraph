@@ -5278,6 +5278,65 @@ exit 1
     expect(fs.existsSync(file("unexpected-write"))).toBe(false);
   }, 20000);
 
+  it("remembers older turns and replies across restarts until a fresh review", async () => {
+    const { file } = batchFixture();
+    await up(true);
+    const action = (await preview({ description: reviewUrl })).choices[0]
+      .action;
+    const id = (await submit(action)).body.results[0].issueId;
+    let done = await waitFor(id, "delivered");
+    const follow = async (instructions: string) => {
+      const response = await submit({
+        kind: "follow-up",
+        target: done.issue.target,
+        instructions,
+      });
+      expect(response.status, response.body.message).toBe(200);
+    };
+    for (let i = 0; i < 9; i++) {
+      fs.writeFileSync(
+        file("planner-reply"),
+        JSON.stringify({ intent: "reply", answer: "Saved choice " + i }),
+      );
+      await follow("Explain option " + i);
+    }
+    expect((await waitFor(id, "delivered")).discussion).toHaveLength(9);
+    plannerReply("question");
+    for (let i = 0; i < 6; i++) {
+      await follow("Investigate case " + i);
+      done = await waitFor(id, "delivered");
+    }
+    const lastWorker = fs
+      .readFileSync(file("input17"), "utf8")
+      .trim()
+      .split("\n")
+      .at(-1)!;
+    expect(lastWorker).toContain("Saved choice 0");
+    await stop();
+    await up(true);
+    const ask = async () => {
+      fs.writeFileSync(file("planner-input"), "");
+      fs.writeFileSync(
+        file("planner-reply"),
+        JSON.stringify({ intent: "reply", answer: "Noted." }),
+      );
+      await follow("Which choices and cases did we discuss?");
+      return fs.readFileSync(file("planner-input"), "utf8");
+    };
+    const prior = await ask();
+    expect(prior).toContain("Saved choice 0");
+    expect(prior).toContain("Saved choice 8");
+    expect(prior).toContain("Investigate case 0");
+    expect(prior).toContain("Investigate case 5");
+    plannerReply("review");
+    await follow("Review the latest commit");
+    done = await waitFor(id, "delivered");
+    expect(done.discussion).toEqual([]);
+    const fresh = await ask();
+    expect(fresh).not.toContain("Saved choice");
+    expect(fresh).not.toContain("Investigate case");
+  }, 40000);
+
   it("loads only the selected review skill, host context and pinned GitHub evidence", async () => {
     const { file } = batchFixture();
     const skills = path.join(tmp.piHome, "skills", "team");

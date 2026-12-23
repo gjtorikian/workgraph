@@ -130,9 +130,9 @@ Use **Workgraph · New task** and type **make a PR** to choose among eligible re
 
 Pi drafts the text from the verified change using the work host’s Deliver skills. A preview may use model credits. It never pushes or opens a PR. Workgraph reuses the draft for the same reviewed change while it remains in the host’s preview cache. If drafting fails, the verified work stays local and you can retry.
 
-Use your own words in **Follow up** or `workg follow REF`. Your planner model receives your question, the card, excerpts from saved results, recent discussion and any [personal instructions](setup.md#personalize-the-assistant). This may incur model charges.
+Use your own words in **Follow up** or `workg follow REF`. Your planner model receives your question, the card, excerpts from saved results and discussion, plus any [personal instructions](setup.md#personalize-the-assistant). This may incur model charges.
 
-Try `workg follow REF "Why does the first finding matter?"`. When the saved evidence is enough, the planner can answer directly. This leaves the run, findings and verification intact. The Inbox and `workg show REF` show up to six exchanges for the current card version. A new revision starts a new discussion. A question that needs fresh evidence may start a read-only investigation.
+Try `workg follow REF "Why does the first finding matter?"`. When the saved evidence is enough, the planner can answer directly. This leaves the run, findings and verification intact. The Inbox and `workg show REF` show recent exchanges for the current card version. On a private task, the planner can also recall earlier discussions linked by follow-ups, even after a restart. A fresh review starts a new conversation. If a thread is long, naming the topic in your question helps Workgraph find older passages. A question that needs fresh evidence may start a read-only investigation.
 
 A delivery request on a card without a linked PR opens a preview only, even in the shell. During a run, wait for **verified locally** and press **d**. A delivery request leaves the run alone and queues no push. If the planner cannot interpret the reply, nothing starts. Try a more specific request or choose an action.
 
