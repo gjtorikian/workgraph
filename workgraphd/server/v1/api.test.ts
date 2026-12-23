@@ -41,6 +41,12 @@ let tmp: Scratch,
 let server: ChildProcess | undefined;
 let base: string, headers: Record<string, string>, hostId: string;
 const cli = fileURLToPath(new URL("../../bin/workgraphd", import.meta.url));
+function reviewRoute(intent = "review", all = true) {
+  fs.writeFileSync(
+    path.join(tmp.root, "review-route"),
+    JSON.stringify({ intent, all }),
+  );
+}
 function plannerReply(intent: string) {
   fs.writeFileSync(
     path.join(tmp.root, "planner-reply"),
@@ -55,7 +61,11 @@ function start(active = false, env: NodeJS.ProcessEnv = {}) {
     path.join(bin, "pi"),
     `#!/bin/sh
 case " $* " in
-  *" --system-prompt "*)
+  *"Classify a Workgraph review request."*)
+    cat >> '${tmp.root}/route-input'
+    if test -f '${tmp.root}/review-route'; then cat '${tmp.root}/review-route'; else echo '{"intent":"task"}'; fi
+    exit 0 ;;
+ *" --system-prompt "*)
     printf '%s\\n' "$*" >> '${tmp.root}/planner-flags'
     cat >> '${tmp.root}/planner-input'
     if test -f '${tmp.root}/planner-reply'; then cat '${tmp.root}/planner-reply'; else echo '{"intent":"work"}'; fi
@@ -3222,7 +3232,13 @@ describe("host tasks", { timeout: 15_000 }, () => {
       path.join(tmp.root, "pi"),
       `#!/bin/sh
 case " $* " in
- *" --no-tools "*) echo '{"names":["widget"],"readOnly":false}'; exit 0;;
+ *" --no-tools "*)
+   case "$(cat)" in
+     *"Compare the Example monorepo"*) echo '{"names":["Example monorepo","Demo"],"readOnly":true}';;
+     *"for Example monorepo"*) echo '{"names":["Example monorepo"],"readOnly":false}';;
+     *) echo '{"names":["widget"],"readOnly":false}';;
+   esac
+   exit 0;;
  *" --mode json "*) ;;
  *) exit 1;;
 esac
@@ -4526,6 +4542,7 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
     await waitFor(id, "working");
   }, 10000);
   function batchFixture() {
+    reviewRoute();
     const numbers = [17, 18, 19, 20];
     const urls = numbers.map(
       (n) => "https://github.com/example/platform/pull/" + n,
@@ -4698,7 +4715,7 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
     const local = "review all open PRs in ~/workos/cli as separate cards";
     await up(true, { HOME: tmp.root, WORKGRAPHD_REVIEW_CONCURRENCY: "2" });
 
-    // A request with no selection takes each open PR. No model reads it.
+    // Once classified as all, no second call selects individual PRs.
     const plain = await preview({
       description: "review all the PRs in " + link,
     });
@@ -4749,6 +4766,7 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
       "review all the PRs in " +
       link +
       " (except 18) as separate tasks, for correctness";
+    reviewRoute("review", false);
     select('{"numbers":[19,17]}');
     const plan = await preview({ description });
     const { action } = plan.choices[0];
@@ -4811,6 +4829,7 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
     // The plain request later. PR 17 has a new commit and PR 19 has its
     // review. PR 18 and PR 20 have no review.
     setHead(17, "c");
+    reviewRoute();
     const later = await preview({ description: "review " + link });
     expect(links(later.choices[0])).toEqual([urls[0], urls[1], urls[3]]);
     expect(later.choices[0].location).toContain(
@@ -4881,6 +4900,137 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
       () => false,
     ));
 
+  it("binds a worded review to the named origin and verifies the checkout again at submission", async () => {
+    const { file } = batchFixture();
+    const repo = file("example/platform");
+    const git = committed(repo);
+    git("remote", "add", "origin", "git@github.com:example/platform.git");
+    await up(true);
+    fs.writeFileSync(
+      file("pi"),
+      fs
+        .readFileSync(file("pi"), "utf8")
+        .replace("grep -q -- --no-tools", "grep -q -- --tools"),
+    );
+    const description = "review " + reviewUrl + " for example/platform";
+    const plan = await preview({ description });
+    const action = plan.choices[0].action;
+    expect(plan.reviewRequest).toBe(description);
+    expect(action).toMatchObject({
+      kind: "review",
+      url: reviewUrl,
+      headSha: "b".repeat(40),
+      reviewWorkspace: fs.realpathSync(repo),
+      reviewInstructions: description,
+    });
+    expect(
+      (await preview({ description: reviewUrl })).choices[0].action,
+    ).not.toHaveProperty("reviewWorkspace");
+    expect(
+      (await submit({ ...action, reviewWorkspace: tmp.root })).status,
+    ).toBe(409);
+    git("remote", "set-url", "origin", "git@github.com:example/other.git");
+    expect((await submit(action)).status).toBe(409);
+    git("remote", "set-url", "origin", "git@github.com:example/platform.git");
+    const result = await submit(action);
+    expect(result.status).toBe(200);
+    const done = await waitFor(result.body.results[0].issueId, "delivered");
+    expect(done.issue.pullRequest.headSha).toBe("b".repeat(40));
+    expect(done.issue.actions).toContain("review-edits");
+  }, 25000);
+
+  it("recovers a legacy inspection for confirmed PR edits and pins explicit reference checkouts", async ({
+    skip,
+  }) => {
+    if (!(await canIsolate())) skip(unavailable);
+    const { file, setHead } = batchFixture();
+    const repo = file("example/platform");
+    const git = committed(repo);
+    git("remote", "add", "origin", "git@github.com:example/platform.git");
+    const other = committed(file("example/backend"));
+    const head = git("rev-parse", "HEAD");
+    fs.writeFileSync(file("head17"), head);
+    fs.writeFileSync(
+      file("pi"),
+      `#!/bin/sh
+cat >/dev/null
+echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Reviewed ${head}"}]}}'
+`,
+    );
+    await up(true, { HOME: tmp.root });
+    plannerReply("review");
+    const description = "review " + reviewUrl + " for example/platform";
+    const intake = await preview({
+      paths: [repo],
+      readOnly: true,
+      shell: true,
+      description,
+    });
+    const started = await submit(intake.choices[0].action);
+    const id = started.body.results[0].issueId;
+    const done = await waitFor(id, "delivered");
+    expect(done.issue.pullRequest.headSha).toBe(head);
+    expect(done.issue.actions).toContain("review-edits");
+    await stop();
+    // Simulate the saved card from a host without the structured pin.
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(file("state/state.db"));
+    db.prepare(
+      "UPDATE host_tasks SET body=json_remove(body,'$.inspectedPull') WHERE id=?",
+    ).run(id);
+    db.close();
+    await up(true, { HOME: tmp.root });
+    const saved = await waitFor(id, "delivered");
+    const target = saved.issue.target;
+    expect(saved.issue.actions).toContain("review-edits");
+    const instructions =
+      "Fix all the issues. Check ~/example/backend whixh has the server implementation. You can push to the branch.";
+    plannerReply("edit-push");
+    const plan = await fetch(base + "/follow-up-plans", {
+      headers,
+      method: "POST",
+      body: JSON.stringify({ hostId, target, instructions }),
+    });
+    expect(await plan.json()).toMatchObject({ intent: "edit-push" });
+    const request = { description: instructions, reviewTarget: target };
+    const edit = await preview(request);
+    expect(edit.choices, JSON.stringify(edit)).toHaveLength(1);
+    const a = edit.choices[0].action;
+    expect(a).toMatchObject({
+      kind: "review-edits",
+      headSha: head,
+      url: reviewUrl,
+      references: [
+        { path: "~/example/backend", commit: other("rev-parse", "HEAD") },
+      ],
+    });
+    expect(a).not.toHaveProperty("pushReviewedHead");
+    expect((await submit({ ...a, references: [] })).status).toBe(409);
+    other("commit", "-qm", "move reference", "--allow-empty");
+    expect((await submit(a)).status).toBe(409);
+    setHead(17, "f");
+    expect((await preview(request)).message).toContain("PR changed");
+    fs.writeFileSync(file("head17"), head);
+    const fresh = (await preview(request)).choices[0].action;
+    expect(fresh.references[0].commit).toBe(other("rev-parse", "HEAD"));
+    const confirmed = await submit({ ...fresh, pushReviewedHead: head });
+    expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
+    expect(confirmed.body.pushTarget).toMatchObject({
+      headSha: head,
+      branch: "topic17",
+    });
+    const queuedEdit = await waitFor(
+      confirmed.body.results[0].issueId,
+      "decision",
+    );
+    expect(queuedEdit.issue.task.editSource).toMatchObject({
+      issueId: id,
+      headSha: head,
+    });
+    expect(queuedEdit.issue.pushStatus).toContain("Edits queued");
+    expect(fs.existsSync(file("unexpected-write"))).toBe(false);
+    expect((await waitFor(id, "delivered")).executions).toHaveLength(1);
+  }, 30000);
   it("uses the planner to select review instructions for a custom PR inspection without granting tools", async ({
     skip,
   }) => {
@@ -5147,6 +5297,67 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
       2,
     );
   }, 30000);
+
+  it("selects literal directories outside search roots by meaning and rejects invented paths", async () => {
+    const folder = "~/example/sdks/frontend/widget";
+    const root = path.join(tmp.root, folder.slice(2));
+    committed(root);
+    const reply = path.join(tmp.root, "intent");
+    fs.writeFileSync(
+      path.join(tmp.root, "pi"),
+      `#!/bin/sh
+cat > '${tmp.root}/dir-input'
+cat '${reply}'
+`,
+    );
+    await up(true, { HOME: tmp.root });
+    const description =
+      "can you implement https://github.com/example/widget/issues/88 ? it is at ~/example/sdks/frontend/widget";
+    fs.writeFileSync(
+      reply,
+      JSON.stringify({ names: [folder], readOnly: false }),
+    );
+    const route = path.join(tmp.root, "review-route");
+    fs.writeFileSync(
+      route,
+      JSON.stringify({
+        intent: "task",
+        workspace: { names: [folder], readOnly: false, shell: false },
+      }),
+    );
+    const proposal = await preview({ description });
+    expect(
+      proposal.choices?.[0]?.action,
+      JSON.stringify(proposal),
+    ).toMatchObject({
+      description,
+      paths: [fs.realpathSync(root)],
+      mode: "workflow",
+    });
+    expect(
+      fs.readFileSync(path.join(tmp.root, "route-input"), "utf8"),
+    ).toContain(folder);
+    expect(fs.existsSync(path.join(tmp.root, "dir-input"))).toBe(false);
+    fs.rmSync(route);
+    fs.writeFileSync(
+      reply,
+      JSON.stringify({ names: [tmp.root], readOnly: false }),
+    );
+    expect((await preview({ description })).message).toContain(
+      "outside your request",
+    );
+    fs.writeFileSync(
+      reply,
+      JSON.stringify({ names: [folder], readOnly: true, shell: true }),
+    );
+    expect(
+      (
+        await preview({
+          description: "At " + folder + ", can you run the tests?",
+        })
+      ).choices[0].action,
+    ).toMatchObject({ mode: "inspect", shell: true });
+  });
 
   it("lets the planner choose the shell of a read-only request apart from the read-only choice", async () => {
     const root = tmp.repo("one");
@@ -6154,6 +6365,7 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
   }, 40000);
 
   it("previews local edits and starts a distinct workflow only on the reviewed commit", async () => {
+    reviewRoute();
     const { checkout, git, add } = namedReviewFixture();
     const gh = path.join(tmp.root, "gh");
     const stub = fs.readFileSync(gh, "utf8");
@@ -6391,6 +6603,7 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
   );
 
   it("uses a named checkout for a read-only review without subscribing, polling or starting a coordinator", async () => {
+    reviewRoute();
     const { checkout, git, add } = namedReviewFixture();
     const config = path.join(tmp.root, "workspaces.json");
     fs.writeFileSync(
@@ -6592,6 +6805,7 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
   });
 
   it("pins unsubscribed PRs, checks the head again and gives the patch reviewer no tools", async () => {
+    reviewRoute();
     const url = "https://github.com/example/new/pull/17",
       head = "b".repeat(40);
     const gh = path.join(tmp.root, "gh");
@@ -6666,6 +6880,7 @@ echo '{"type":"message_end","message":{"role":"assistant","model":"test","usage"
     expect((await get("/work")).projects).toHaveLength(1);
   });
   it("reads each PR that a follow-up names and gives its data to a reviewer with no network", async () => {
+    reviewRoute();
     const url = "https://github.com/example/new/pull/17",
       other = "https://github.com/example/new/pull/18",
       head = "b".repeat(40);

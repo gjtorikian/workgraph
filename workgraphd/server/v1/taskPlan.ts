@@ -5,13 +5,16 @@ import { HttpError } from "../httpError.ts";
 import type { Registry } from "../registry.ts";
 import { resolveRepoRoot } from "../store.ts";
 import { PiFailure, readPiFailure, withPiFailure } from "../piFailure.ts";
+import { tierModelArgs } from "../oneShot.ts";
 import { piEnv } from "../piEnv.ts";
 import { plannerOutput, type Meter } from "./meter.ts";
-import { hash, type Target } from "./journal.ts";
+import { hash, type Target, type Journal } from "./journal.ts";
 import { pullLinks } from "./slackReview.ts";
 import { repository } from "./projects.ts";
 import {
+  operatorPaths,
   workspaceConfig,
+  checkout,
   directory,
   words,
   namedReviewWorkspace,
@@ -113,8 +116,8 @@ function catalog(
 }
 
 // The configured planner may use extended thinking and write a full reply.
-// Keep the client timeout for /follow-up-plans above this value.
-export const PLANNER_TIMEOUT_MS = 60_000;
+// Keep CLI and Rex preview deadlines above this value.
+export const PLANNER_TIMEOUT_MS = 180_000;
 
 // Ask the operator's Pi model one question, with no tools. The answer is
 // data: each caller checks it against facts that the host has.
@@ -187,34 +190,52 @@ export function askPi(
   });
 }
 
-// Pi extracts names from the request. It never supplies executable paths,
-// command text, or a selection outside the host's own local inventory.
-async function infer(description: string) {
-  const prompt =
-    'Return JSON only {"names":["literal repository name"],"readOnly":false,"shell":false}. Extract only the local repositories the user wants to work in. Keep each name as written, including organization when given. For comparisons include all repositories. Use [] for general tasks such as writing or research. Set readOnly true when the request changes no file in a repository, false otherwise. Set shell true when the request needs a local command, a test run or Git history, and false when it is sufficient to read files. Do not perform the task. User request follows as JSON.\n' +
-    JSON.stringify(description);
-  const raw = await askPi(prompt);
-  const value = JSON.parse(
-    raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi, ""),
+// Both planning paths use the same rules and validate against the same literals.
+export const workspaceRules =
+  " Extract only the local repositories the user wants to work in. If the user identifies a workspace using a supplied path, use that exact path as its name, once. Prefer it over the repository name in an issue URL. Do not include paths that are examples, files, routes or explicitly excluded. Never invent a path. Otherwise keep each name or alias as written, including organization when given. For comparisons include all repositories. Use [] for general tasks such as writing or research. Set readOnly true when the request changes no file in a repository, false otherwise. Set shell true when the request needs a local command, a test run or Git history, and false when it is sufficient to read files. Do not perform the task.";
+export function workspaceInput(description: string) {
+  const phrase = " " + words(description) + " ";
+  const aliases = Object.keys(workspaceConfig().aliases).filter((name) =>
+    phrase.includes(" " + words(name) + " "),
   );
+  return { request: description, paths: operatorPaths(description), aliases };
+}
+
+async function infer(description: string, journal?: Journal) {
+  const prompt =
+    'Return JSON only {"names":["literal repository name"],"readOnly":false,"shell":false}.' +
+    workspaceRules +
+    " User request follows as JSON.\n" +
+    JSON.stringify(workspaceInput(description));
+  const raw = await askPi(
+    prompt,
+    await tierModelArgs(process.env.WORKGRAPHD_STATE_DIR!, "planner"),
+    PLANNER_TIMEOUT_MS,
+    {
+      journal,
+      role: "workspace-planner",
+    },
+  );
+  return JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi, ""));
+}
+function workspaceIntent(value: any, paths: string[]) {
   if (
-    !Array.isArray(value.names) ||
+    !Array.isArray(value?.names) ||
     value.names.length > 6 ||
     typeof value.readOnly !== "boolean" ||
     (value.shell !== undefined && typeof value.shell !== "boolean") ||
     value.names.some(
-      (x: unknown) => typeof x !== "string" || !words(x) || x.length > 150,
+      (x: unknown) =>
+        typeof x !== "string" ||
+        !words(x) ||
+        x.length > (paths.includes(x) ? 4096 : 150),
     )
   )
-    throw Error();
+    throw new HttpError(
+      503,
+      "The planner returned an invalid workspace selection. Use --cwd PATH.",
+    );
   return value as { names: string[]; readOnly: boolean; shell?: boolean };
-}
-
-// File tools cannot answer a question about commands, history or GitHub.
-function needsShell(description: string) {
-  return /\b(?:run|runs|running|execute|tests?|builds?|ci|checks?|lint|commits?|history|log|blame|branch(?:es)?|tags?|releases?|prs?|pull requests?|issues?|github)\b/i.test(
-    description,
-  );
 }
 
 // Only a writable, unsubscribed Git checkout needs a private coordinator.
@@ -319,6 +340,31 @@ export function bind(registry: Registry, req: PlanRequest): RunAction {
   };
 }
 
+// A PR reference alone grants no access to search-root checkouts. A
+// separately named owner/repo must match both the path and GitHub origin.
+export function explicitReviewRoot(
+  registry: Registry,
+  text: string,
+  url: string,
+) {
+  const name = parsePullRequestUrl(url)!.repository.toLowerCase();
+  const tokens = text.toLowerCase().split(/[\s(),;<>]+/);
+  if (!tokens.some((t) => t.replace(/[.?!]$/, "") === name)) return;
+  const roots = [...catalog(registry, workspaceConfig())].filter(
+    ([root]) =>
+      path.basename(path.dirname(root)).toLowerCase() +
+        "/" +
+        path.basename(root).toLowerCase() ===
+        name && repository(root)?.toLowerCase() === name,
+  );
+  if (roots.length > 1)
+    throw new HttpError(
+      409,
+      "Several checkouts match this repository. Name one review workspace.",
+    );
+  return roots[0]?.[0];
+}
+
 // Project subscriptions take precedence in View.targets. For other reviews,
 // resolve only explicit aliases by exact owner/repo. Never infer from a name,
 // search roots, the contributor's fork or the text of the patch.
@@ -326,14 +372,17 @@ export function reviewPlan(
   registry: Registry,
   url: string,
   subscription?: string,
+  workspace?: string,
 ) {
   const ref = parsePullRequestUrl(url);
   if (!ref) throw new HttpError(400, "Expected a GitHub PR URL.");
-  const match = subscription
-    ? registry.list().find((p) => p.id === subscription)
-    : namedReviewWorkspace(ref.repository);
+  const match = workspace
+    ? { path: checkout(workspace) }
+    : subscription
+      ? registry.list().find((p) => p.id === subscription)
+      : namedReviewWorkspace(ref.repository);
   if (
-    subscription &&
+    (subscription || workspace) &&
     (!match ||
       repository(match.path)?.toLowerCase() !== ref.repository.toLowerCase())
   )
@@ -454,6 +503,8 @@ export async function planTasks(
   registry: Registry,
   req: PlanRequest,
   repos: ReadonlyMap<string, string>,
+  journal?: Journal,
+  planned?: unknown,
 ) {
   let choices: string[][] = [req.paths ?? []];
   const pr = req.scratch ? undefined : directPull(req.description);
@@ -465,7 +516,8 @@ export async function planTasks(
     req.shell ??
     (!req.readOnly && pr?.readOnly && !pr.failure ? true : undefined);
   if (!req.paths?.length && !req.scratch) {
-    if (pr) {
+    const literals = operatorPaths(req.description);
+    if (pr && !literals.length) {
       const roots = knownCheckouts(registry, repos, pr.repository);
       if (roots.length > 30)
         throw new HttpError(
@@ -478,44 +530,9 @@ export async function planTasks(
         );
     }
     const options = workspaceConfig();
-    // Match longer names first so "widget" cannot also match "widget-api".
-    let phrase = " " + words(req.description) + " ";
-    const direct: string[] = [];
-    function collect(names: string[]) {
-      for (const name of names.sort(
-        (a, b) => words(b).length - words(a).length,
-      )) {
-        const key = words(name);
-        if (!key || !phrase.includes(" " + key + " ")) continue;
-        direct.push(name);
-        phrase = phrase.replaceAll(" " + key + " ", " ");
-      }
-    }
-    collect(Object.keys(options.aliases));
-    let inventory: ReturnType<typeof catalog> | undefined;
-    if (
-      direct.length &&
-      /\b(compare|contrast|across|between|versus|vs|both|and|with|differences?)\b/i.test(
-        req.description,
-      )
-    ) {
-      // An alias can share a request with a checkout that has no alias.
-      inventory = catalog(registry, options);
-      collect([
-        ...new Set([...inventory.values()].flatMap((names) => [...names])),
-      ]);
-    }
-    // A literal alias is an explicit host preference and needs no model.
-    const intent = direct.length
-      ? {
-          names: direct,
-          readOnly:
-            /\b(compare|contrast|versus|vs|differences?|inspect|explain|summarize)\b/i.test(
-              req.description,
-            ),
-          shell: needsShell(req.description),
-        }
-      : await infer(req.description).catch((error) => {
+    const intent = workspaceIntent(
+      planned ??
+        (await infer(req.description, journal).catch((error) => {
           throw new HttpError(
             503,
             withPiFailure(
@@ -523,12 +540,25 @@ export async function planTasks(
               error,
             ),
           );
-        });
+        })),
+      literals,
+    );
     if (intent.names.length) {
       readOnly = readOnly || intent.readOnly;
       shell ??= intent.shell || undefined;
-      const entries = inventory ?? catalog(registry, options);
+      let entries: ReturnType<typeof catalog> | undefined;
       for (const name of intent.names) {
+        if (literals.includes(name)) {
+          const root = directory(name);
+          choices = choices.map((c) => [...c, root]);
+          continue;
+        }
+        if (name.startsWith("/") || name.startsWith("~/"))
+          throw new HttpError(
+            409,
+            "The planner selected a path outside your request. Use --cwd PATH.",
+          );
+        entries ??= catalog(registry, options);
         const key = words(name),
           alias = Object.keys(options.aliases).find((a) => words(a) === key);
         let matches = alias
@@ -554,7 +584,7 @@ export async function planTasks(
             409,
             "No local match for " +
               name +
-              '. Add "dir is at ~/path" to the task or use --cwd PATH.',
+              ". Name the checkout path or use --cwd PATH.",
           );
         if (choices.length * matches.length > 30)
           throw new HttpError(

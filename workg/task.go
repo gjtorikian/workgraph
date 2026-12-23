@@ -22,9 +22,10 @@ type taskChoice struct {
 	Action   obj    `json:"action"`
 }
 type taskPlans struct {
-	HostID  string       `json:"hostId"`
-	Via     string       `json:"via,omitempty"`
-	Choices []taskChoice `json:"choices"`
+	ReviewRequest string       `json:"reviewRequest,omitempty"`
+	HostID        string       `json:"hostId"`
+	Via           string       `json:"via,omitempty"`
+	Choices       []taskChoice `json:"choices"`
 }
 
 // Only a pasted Slack permalink can resolve to a different URL. Keep this
@@ -33,22 +34,27 @@ type taskPlans struct {
 var slackReviewText = regexp.MustCompile(`(?i)^(?:review(?:\s+this)?(?:\s+pr)?\s+)?https?://(?:[^\s/]*\.)?slack\.com(?:[/:?#]|$)`)
 var reviewURL = regexp.MustCompile(`^https://github\.com/[\w-]+/[\w.-]+/pull/[1-9]\d*$`)
 
-// A review request copied from a browser can end in the PR's files tab.
-// A request can also name the PR in the short form OWNER/REPO#N.
-// Check the whole request before accepting the host's canonical URL.
-var singleReview = regexp.MustCompile(`(?i)^(?:(?:(?:can|could|would) you )?(?:please )?review\s+)?(?:(https://github\.com/[\w-]+/[\w.-]+/pull/[1-9]\d*)(?:/(?:changes|files))?/?|([\w-]+/[\w.-]*[\w-])\s?#([1-9]\d*))\s*[?!.]?$`)
+// The planner interprets the words. Independently verify the exact set of
+// PR references in the operator's text before accepting a proposed target.
+var reviewReference = regexp.MustCompile(`(?i)(?:^|[\s(<\[,])(?:(https://github\.com/[\w-]+/[\w.-]+/pull/[1-9]\d*)|([\w-]+/[\w.-]*[\w-])\s?#([1-9]\d*))`)
+var refEnd = regexp.MustCompile(`^(?:$|[\s>)\],!?;:]|\.(?:\s|$))`)
 
-// singleReviewURL returns the PR link of a request that is one PR and
-// nothing more. The result is empty for each other request.
-func singleReviewURL(description string) string {
-	m := singleReview.FindStringSubmatch(strings.TrimSpace(description))
-	if m == nil {
-		return ""
+func reviewReferences(text string) map[string]bool {
+	refs := map[string]bool{}
+	for _, m := range reviewReference.FindAllStringSubmatchIndex(text, -1) {
+		rest := text[m[1]:]
+		if !refEnd.MatchString(rest) && !(m[2] >= 0 && (strings.HasPrefix(rest, "/") || strings.HasPrefix(rest, "#"))) {
+			continue
+		}
+		var url string
+		if m[2] >= 0 {
+			url = text[m[2]:m[3]]
+		} else {
+			url = "https://github.com/" + text[m[4]:m[5]] + "/pull/" + text[m[6]:m[7]]
+		}
+		refs[strings.ToLower(url)] = true
 	}
-	if m[1] != "" {
-		return m[1]
-	}
-	return "https://github.com/" + m[2] + "/pull/" + m[3]
+	return refs
 }
 
 var reviewHead = regexp.MustCompile(`^[a-f0-9]{40}([a-f0-9]{24})?$`)
@@ -154,15 +160,12 @@ func resolveTask(req obj) (taskPlans, error) {
 	return resolveTaskContext(ctx, req)
 }
 
-// A directory supplied by the operator is a host path, not a name for Pi
-// to guess. Preserve the original text so Rex can check the returned plan.
-// Only accept a labelled suffix or an explicit --cwd. Never evaluate shell
-// syntax or treat a path mentioned in an issue as a workspace by itself.
+// Only parse the explicit --cwd option. Natural language, including
+// paths and diagnostic questions, goes to the host planner unchanged.
 const workspaceLiteral = `("(?:~/|/)[^"\r\n]*"|'(?:~/|/)[^'\r\n]*'|(?:~/|/)[^\s"']*)`
 
-var workspaceSuffix = regexp.MustCompile(`(?i)(?:^|\s)(?:(?:dir(?:ectory)?|cwd|workspace|checkout|repo(?:sitory)?)(?:\s+is)?(?:\s+at\s+|\s*[:=]\s*|\s+)|--cwd(?:=|\s+))` + workspaceLiteral + `$`)
+var workspaceSuffix = regexp.MustCompile(`(?:^|\s)--cwd(?:=|\s+)` + workspaceLiteral + `$`)
 var workspacePrefix = regexp.MustCompile(`^--cwd(?:=|\s+)` + workspaceLiteral + `\s+`)
-var diagnosticQuestion = regexp.MustCompile(`(?i)^why\s+(?:is|are|did|does|do|has|have|was|were)\b`)
 
 func workspaceHint(description string) (string, string) {
 	for _, re := range []*regexp.Regexp{workspaceSuffix, workspacePrefix} {
@@ -187,9 +190,6 @@ func resolveTaskContext(ctx context.Context, req obj) (taskPlans, error) {
 			}
 			req = maps.Clone(req)
 			req["paths"] = []string{path}
-			if diagnosticQuestion.MatchString(rest) {
-				req["readOnly"] = true
-			}
 		}
 	}
 	if err := cli.Post(ctx, "/task-plans", req, &plans); err != nil {
@@ -224,8 +224,8 @@ func resolveTaskContext(ctx context.Context, req obj) (taskPlans, error) {
 		switch c.Action["kind"] {
 		case "review":
 			url := val(c.Action, "url")
-			want := singleReviewURL(description)
-			if want == "" || !strings.EqualFold(want, url) || val(c.Action, "headSha") == "" {
+			refs := reviewReferences(description)
+			if (plans.ReviewRequest != description && !strings.EqualFold(description, url)) || len(refs) != 1 || !refs[strings.ToLower(url)] || !reviewHead.MatchString(val(c.Action, "headSha")) || (c.Action["reviewInstructions"] != nil && c.Action["reviewInstructions"] != description) {
 				return plans, fail(4, "Review target changed.")
 			}
 		case "run":

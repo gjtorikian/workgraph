@@ -4,14 +4,14 @@ import { timingSafeEqual } from "node:crypto";
 import express, { type Express, type ErrorRequestHandler } from "express";
 import type { IncomingMessage, Server } from "node:http";
 import { WebSocketServer } from "ws";
-import { planTasks, TASKS, type PlanRequest } from "./taskPlan.ts";
 import {
-  batchLinks,
-  batchChoice,
-  listedRequest,
-  singlePull,
-  planBatch,
-} from "./reviewBatch.ts";
+  explicitReviewRoot,
+  reviewPlan,
+  planTasks,
+  TASKS,
+  type PlanRequest,
+} from "./taskPlan.ts";
+import { routeReviews, batchChoice, planBatch } from "./reviewBatch.ts";
 import { resolveSlackReviews, slackReviewRequest } from "./slackReview.ts";
 import { parseSlackUrl } from "../slack.ts";
 import { namedWorkspaces } from "./workspaces.ts";
@@ -305,7 +305,7 @@ export function api(app: Express, v: View, c: Commands) {
         );
       if (request.scratch || request.readOnly || request.paths || request.after)
         throw new HttpError(400, "Local edits use only the reviewed checkout.");
-      const choice = v.tasks.previewEdits(
+      const choice = await v.tasks.previewEdits(
         request.reviewTarget,
         request.description,
       );
@@ -319,17 +319,21 @@ export function api(app: Express, v: View, c: Commands) {
     if (slack && req.get("X-Workgraph-Client") === "slack")
       throw new HttpError(400, "Supply a GitHub PR URL from the Slack bot.");
     const links = slack ? await resolveSlackReviews(slack) : [];
-    if (
-      links.length > 1 ||
-      (!slack &&
-        automatic &&
-        (batchLinks(request.description).length ||
-          (await listedRequest(request.description))))
-    ) {
+    const route =
+      automatic && !slack
+        ? await routeReviews(
+            request.description,
+            v,
+            req.get("X-Workgraph-Client") !== "slack",
+          )
+        : undefined;
+    if (links.length > 1 || route?.kind === "batch") {
       // Slack supplies just the canonical links. No message text goes to Pi.
       const { action, skipped, omitted } = await planBatch(
         v,
         slack ? "review " + links.join("\n") : request.description,
+        undefined,
+        route?.kind === "batch" ? route : undefined,
       );
       return void res.json({
         hostId,
@@ -337,30 +341,64 @@ export function api(app: Express, v: View, c: Commands) {
         choices: [batchChoice(action, skipped, omitted)],
       });
     }
-    const url = slack ? links[0] : automatic && singlePull(request.description);
+    const url = slack
+      ? links[0]
+      : route?.kind === "single"
+        ? route.url
+        : undefined;
     if (url) {
       const matches = await v.targets({ url });
       if (matches.length !== 1)
         throw new HttpError(409, "Choose one open pull request.");
       const row = matches[0]!;
+      const single =
+        route?.kind === "single" && row.projectId === TASKS ? route : undefined;
+      const root =
+        single && !("workspaceVersion" in row)
+          ? explicitReviewRoot(v.registry, request.description, url)
+          : undefined;
+      const override = root
+        ? {
+            reviewWorkspace: root,
+            workspaceVersion: reviewPlan(v.registry, url, undefined, root)
+              .workspaceVersion,
+          }
+        : {};
       return void res.json({
         hostId,
-        ...(slack ? { via: "slack" } : {}),
+        ...(slack
+          ? { via: "slack" }
+          : request.description.trim() === row.url
+            ? {}
+            : { reviewRequest: request.description.trim() }),
         choices: [
           {
             label:
-              row.projectId !== TASKS || "workspaceVersion" in row
+              root || row.projectId !== TASKS || "workspaceVersion" in row
                 ? "Private review · read-only checkout"
                 : "Private review · patch only",
             location: row.url + " · " + row.headSha.slice(0, 8),
-            action: { ...row, kind: "review" },
+            action: {
+              ...row,
+              kind: "review",
+              ...override,
+              ...(single?.instructions || root
+                ? { reviewInstructions: request.description }
+                : {}),
+            },
           },
         ],
       });
     }
     res.json({
       hostId,
-      choices: await planTasks(v.registry, request, v.repos),
+      choices: await planTasks(
+        v.registry,
+        request,
+        v.repos,
+        v.journal,
+        route?.kind === "task" ? route.workspace : undefined,
+      ),
     });
   });
   r.get("/projects/:p/issues/:i", async (req, res) => {

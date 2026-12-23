@@ -652,3 +652,32 @@ func TestSavedDiffKeepsArchivedEditsDistinctFromRequests(t *testing.T) {
 		m.pending.cancel()
 	}
 }
+
+func TestInspectedPullReferencePreview(t *testing.T) {
+	m, _, _ := editableInbox(t, "")
+	i := m.detail.Issue
+	i.Task.ReviewContext = nil
+	i.Task.InspectedPull = true
+	m.bound = i
+	m.draft = "fix these, check ~/other and push"
+	c, err := reviewEditChoice(i, m.draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := obj{"path": "~/other", "commit": strings.Repeat("b", 40)}
+	c.Action["references"] = []any{ref}
+	if !matchesEdit(c, i, m.draft) {
+		t.Fatal(c)
+	}
+	for _, title := range []string{"", "Edit and push after checks and review"} {
+		c.confirm = title
+		m.editChoice = &c
+		if text := strings.Join(m.editPreviewLines(100), "\n"); !strings.Contains(text, "Read-only reference · ~/other · bbbbbbbbbbbb") {
+			t.Fatal(text)
+		}
+	}
+	ref["path"] = "~/extra"
+	if matchesEdit(c, i, m.draft) {
+		t.Fatal("unexpected reference accepted")
+	}
+}

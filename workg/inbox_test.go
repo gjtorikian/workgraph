@@ -445,11 +445,12 @@ func TestInboxNamesPhasesAndKeepsOlderInspectionsReadOnly(t *testing.T) {
 	i.Current = obj{"role": "agent", "state": "working"}
 	i.Title = "can you review " + githubPR + "/changes ?"
 	i.Task.Mode = "inspect"
-	if group(i) != "Reviewing" || humanState(i) != "reading local files" || reviewTask(i) || canEditReview(i) {
+	if group(i) != "Working" || humanState(i) != "reading local files" || reviewTask(i) || canEditReview(i) {
 		t.Fatal(i)
 	}
 	i.Title = "why is " + githubPR + " failing?"
-	if group(i) != "Working" {
+	i.PR = &client.PR{URL: githubPR}
+	if group(i) != "Reviewing" || canEditReview(i) {
 		t.Fatal(i)
 	}
 	r := report{}

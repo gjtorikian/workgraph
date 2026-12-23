@@ -1,15 +1,30 @@
-import { it, expect } from "vitest";
+import { vi, it, expect } from "vitest";
 import {
   batchChoice,
-  batchLinks,
+  reviewLinks,
+  routeReviews,
   chosenNumbers,
   dependencies,
   instructionsFor,
   listRequest,
-  plainList,
-  singlePull,
 } from "./reviewBatch.ts";
 
+import { askPi } from "./taskPlan.ts";
+vi.mock("./taskPlan.ts", () => ({
+  askPi: vi.fn(),
+  PLANNER_TIMEOUT_MS: 180000,
+}));
+vi.mock("../oneShot.ts", () => ({
+  tierModelArgs: async () => ["--model", "team-planner", "--thinking", "max"],
+}));
+const classify = async (
+  request: string,
+  intent = "task",
+  options: object = {},
+) => {
+  vi.mocked(askPi).mockResolvedValue(JSON.stringify({ intent, ...options }));
+  return routeReviews(request);
+};
 const url = (n: number) => "https://github.com/example/demo/pull/" + n;
 const pr = (
   n: number,
@@ -24,15 +39,15 @@ const pr = (
   description: { base, title: "example", baseSha: "b".repeat(40) },
 });
 
-it("deduplicates targets and keeps shared criteria isolated from a sibling entry", () => {
+it("deduplicates targets and keeps shared criteria isolated from a sibling entry", async () => {
   const request =
     "Review two open pull requests\n1. " +
     url(7) +
     " - billing\n2. " +
     url(8) +
     " - logs\nCheck regressions.";
-  expect(batchLinks(request)).toEqual([url(7), url(8)]);
-  expect(batchLinks(url(7) + "\n" + url(8) + "\n" + url(7))).toEqual([
+  expect(reviewLinks(request)).toEqual([url(7), url(8)]);
+  expect(reviewLinks(url(7) + "\n" + url(8) + "\n" + url(7))).toEqual([
     url(7),
     url(8),
   ]);
@@ -47,13 +62,18 @@ it("deduplicates targets and keeps shared criteria isolated from a sibling entry
     "review this PR",
     "Compare",
   ])
-    expect(batchLinks(prefix + " " + url(1) + " and " + url(2))).toEqual([]);
-  expect(batchLinks("review " + url(1) + " against " + url(2))).toEqual([]);
-  expect(() =>
-    batchLinks(
+    expect(await classify(prefix + " " + url(1) + " and " + url(2))).toEqual({
+      kind: "task",
+    });
+  expect(await classify("review " + url(1) + " against " + url(2))).toEqual({
+    kind: "task",
+  });
+  await expect(
+    classify(
       "Review " + Array.from({ length: 21 }, (_, i) => url(i + 1)).join(" "),
+      "review",
     ),
-  ).toThrow("20");
+  ).rejects.toThrow("20");
 });
 it("infers only unambiguous, same-repository dependencies and rejects cycles", () => {
   const parent = pr(1, "topic"),
@@ -81,7 +101,7 @@ it("infers only unambiguous, same-repository dependencies and rejects cycles", (
   );
 });
 
-it("reads a review request for the PR list of one repository", () => {
+it("reads a review request for the PR list of one repository", async () => {
   const list = "https://github.com/example/demo/pulls";
   for (const text of [
     list,
@@ -112,7 +132,7 @@ it("reads a review request for the PR list of one repository", () => {
     "review https://github.com/example/demo/pullsome",
     "review this branch against " + list,
   ])
-    expect(listRequest(text), text).toBeUndefined();
+    expect(await classify(text), text).toEqual({ kind: "task" });
   expect(() =>
     listRequest("review " + list + " and https://github.com/example/api/pulls"),
   ).toThrow("one PR list");
@@ -124,9 +144,9 @@ it("reads a review request for the PR list of one repository", () => {
       "filtered PR list",
     );
   // A PR link in the request keeps the rules for explicit links.
-  expect(batchLinks("review " + list)).toEqual([]);
+  expect(reviewLinks("review " + list)).toEqual([]);
 });
-it("reads one PR as a link or as the short reference", () => {
+it("reads one PR as a link or as the short reference", async () => {
   const link = "https://github.com/example/demo/pull/7";
   for (const text of [
     link,
@@ -137,10 +157,13 @@ it("reads one PR as a link or as the short reference", () => {
     "review example/demo #7.",
     "could you review example/demo#7?",
   ])
-    expect(singlePull(text), text).toBe(link);
-  expect(singlePull("review Example/next.js#12")).toBe(
-    "https://github.com/Example/next.js/pull/12",
-  );
+    expect(await classify(text, "review"), text).toMatchObject({
+      kind: "single",
+      url: link,
+    });
+  expect(await classify("review Example/next.js#12", "review")).toMatchObject({
+    url: "https://github.com/Example/next.js/pull/12",
+  });
   for (const text of [
     "",
     "review #7",
@@ -151,9 +174,9 @@ it("reads one PR as a link or as the short reference", () => {
     "review example/demo#7 and example/demo#8",
     "review " + link + " and " + link + "1",
   ])
-    expect(singlePull(text), text).toBeUndefined();
+    expect(await classify(text), text).toEqual({ kind: "task" });
 });
-it("reads the short name of a repository as its PR list", () => {
+it("reads the short name of a repository as its PR list", async () => {
   for (const text of [
     "review every open PR that is not a release PR in example/demo separately",
     "review every open PR that is not a review PR in example/demo separately",
@@ -190,34 +213,21 @@ it("reads the short name of a repository as its PR list", () => {
     // A PR link keeps the rules for explicit links.
     "review all PRs in example/demo and https://github.com/example/demo/pull/7",
   ])
-    expect(listRequest(text), text).toBeUndefined();
+    expect(await classify(text), text).toEqual({ kind: "task" });
   // The link has priority, and a name in the same request is only text.
   expect(
     listRequest(
       "review the PRs of example/api in https://github.com/example/demo/pulls",
     ),
   ).toBe("example/demo");
-  // With a short name, the model reads the request only for a selection.
-  for (const text of [
-    "review all the PRs in example/demo",
-    "can you review every open pull request of example/demo?",
-    "review all example/demo PRs",
-  ])
-    expect(plainList(text), text).toBe(true);
-  for (const text of [
-    "review every open PR that is not a release PR in example/demo separately",
-    "review all PRs in example/demo except 4",
-  ])
-    expect(plainList(text), text).toBe(false);
   expect(
     instructionsFor("review all open PRs in example/demo for safety", url(4)),
   ).toContain("one private review for each selected open PR in example/demo");
 });
-it("recognizes a single checkout only in a request to review a set of PRs", () => {
+it("recognizes a single checkout only in a request to review a set of PRs", async () => {
   const request = "review all open PRs in ~/workos/cli as separate cards";
   expect(listRequest(request)).toBe("~/workos/cli");
-  expect(plainList(request)).toBe(true);
-  expect(plainList(request + " except 4")).toBe(false);
+
   expect(listRequest("Review every PR in /src/other.name.")).toBe(
     "/src/other.name",
   );
@@ -243,7 +253,7 @@ it("recognizes a single checkout only in a request to review a set of PRs", () =
     "review changes in ~/workos/cli",
     "list the open PRs in ~/workos/cli",
   ])
-    expect(listRequest(text), text).toBeUndefined();
+    expect(await classify(text), text).toEqual({ kind: "task" });
 });
 it("tells each reviewer of a PR list that the host made the reviews", () => {
   const text = instructionsFor(
@@ -278,7 +288,7 @@ it("shows the number of reviews and of PRs left out", () => {
     "1 dependency · 3 already reviewed at this commit · paced by CPU and memory · no GitHub posts",
   );
 });
-it("asks the model only when the words of a PR list request can select PRs", () => {
+it("honors planner list selection and only skips classification on a bare link", async () => {
   const list = "https://github.com/example/demo/pulls";
   for (const text of [
     list,
@@ -288,7 +298,10 @@ it("asks the model only when the words of a PR list request can select PRs", () 
     "please re-review each open pull request at <" + list + ">.",
     "review every PR of " + list,
   ])
-    expect(plainList(text), text).toBe(true);
+    expect(await classify(text, "review", { all: true }), text).toMatchObject({
+      kind: "batch",
+      all: true,
+    });
   for (const text of [
     "review all the PRs in " + list + " (except 189 and 236) as separate tasks",
     "review each PR in " + list + " for correctness",
@@ -296,7 +309,10 @@ it("asks the model only when the words of a PR list request can select PRs", () 
     "review " + list + " but not the release PR",
     "add a task for each PR in " + list + " and review each",
   ])
-    expect(plainList(text), text).toBe(false);
+    expect(await classify(text, "review", { all: false }), text).toMatchObject({
+      kind: "batch",
+      all: false,
+    });
 });
 it("accepts a selection only when each number is an open PR", () => {
   const open = [189, 236, 237];
@@ -328,4 +344,54 @@ it("names the PRs that the request left out", () => {
   expect(batchChoice(action, 0, [1, 2, 3, 4, 5, 6, 7, 8]).location).toContain(
     "without #1, #2, #3, #4, #5, #6 and 2 more ·",
   );
+});
+
+it("uses planner intent with the exact supplied target, never a model-generated URL", async () => {
+  const text = "could you look this over " + url(7) + " for example/demo?";
+  expect(await classify(text, "review", { focus: true })).toEqual({
+    kind: "single",
+    url: url(7),
+    instructions: text,
+  });
+  expect(vi.mocked(askPi).mock.calls.at(-1)?.[1]).toEqual([
+    "--model",
+    "team-planner",
+    "--thinking",
+    "max",
+    "--system-prompt",
+    expect.any(String),
+  ]);
+  expect(await classify(text, "task")).toEqual({ kind: "task" });
+  for (const q of [
+    "fix " + url(7),
+    "review " + url(7) + "/files and push",
+    "review example/demo#7 and push",
+    "fix example/demo#7",
+  ])
+    expect(await classify(q, "task")).toEqual({ kind: "task" });
+  await expect(classify(text, "review", { url: url(8) })).rejects.toThrow(
+    "classify",
+  );
+});
+
+it("uses planner intent independently of language and word order", async () => {
+  const request =
+    "Para ~/src/demo, ¿puedes revisar cada solicitud por separado?";
+  expect(await classify(request, "review", { all: true })).toEqual({
+    kind: "batch",
+    all: true,
+    sequential: false,
+  });
+  expect(await classify(request, "task")).toEqual({ kind: "task" });
+  expect(
+    instructionsFor("example/demo#7 billing\nexample/demo#8 logs", url(7)),
+  ).not.toContain("logs");
+  vi.mocked(askPi).mockClear();
+  expect(await routeReviews(url(7), undefined, false)).toMatchObject({
+    kind: "single",
+  });
+  expect(await routeReviews("review " + url(7), undefined, false)).toEqual({
+    kind: "task",
+  });
+  expect(askPi).not.toHaveBeenCalled();
 });

@@ -20,7 +20,7 @@ func projectQuestion(i client.Issue, text string) obj {
 
 func canEditReview(i client.Issue) bool {
 	return reviewTask(i) && supports(i, "review-edits") && i.Task.State == "delivered" &&
-		i.Task.ReviewContext != nil &&
+		(i.Task.ReviewContext != nil || i.Task.InspectedPull) &&
 		!i.PR.Changed && i.PR.State != "CLOSED" && i.PR.State != "MERGED" &&
 		len(i.Task.Paths) == 1 && reviewURL.MatchString(i.PR.URL) && reviewHead.MatchString(i.PR.Head) &&
 		cli != nil && slices.Contains(cli.Meta.Commands, "review-edits")
@@ -38,7 +38,7 @@ func editUnavailable(i client.Issue) string {
 		return "Local edits need a completed review."
 	case len(i.Task.Paths) != 1:
 		return "Patch only. Use workg workspaces add PATH --name NAME and start a new review."
-	case i.Task.ReviewContext == nil:
+	case i.Task.ReviewContext == nil && !i.Task.InspectedPull:
 		return "This review has no source commit. Start a new review of the PR."
 	default:
 		return "Read-only review. Check the host version and permissions with workg doctor."
@@ -314,9 +314,34 @@ func (m model) validEdit(i client.Issue) bool {
 	return matchesEdit(*m.editChoice, i, request)
 }
 
+// A review can read committed snapshots of checkouts named in the reply.
+func editReferences(a obj) string {
+	refs, _ := a["references"].([]any)
+	var lines []string
+	for _, raw := range refs {
+		ref, _ := raw.(obj)
+		sha := val(ref, "commit")
+		lines = append(lines, "Read-only reference · "+flat(val(ref, "path"))+" · "+sha[:min(12, len(sha))])
+	}
+	return strings.Join(lines, "\n")
+}
+
 func matchesEdit(c taskChoice, i client.Issue, request string) bool {
 	a := c.Action
 	t, _ := a["target"].(obj)
+	if raw, present := a["references"]; present {
+		refs, ok := raw.([]any)
+		if !ok || len(refs) < 1 || len(refs) > 4 {
+			return false
+		}
+		for _, value := range refs {
+			ref, _ := value.(obj)
+			path, _ := ref["path"].(string)
+			if path == "" || !strings.Contains(request, path) || !reviewHead.MatchString(val(ref, "commit")) {
+				return false
+			}
+		}
+	}
 	return canEditReview(i) && a["kind"] == "review-edits" && a["pushReviewedHead"] == nil && a["url"] == i.PR.URL && a["headSha"] == i.PR.Head &&
 		a["instructions"] == request && t["projectId"] == i.Target.ProjectID && t["issueId"] == i.Target.IssueID && t["version"] == i.Target.Version &&
 		c.Location == i.Task.Paths[0] && val(a, "workspaceVersion") != ""
@@ -324,13 +349,20 @@ func matchesEdit(c taskChoice, i client.Issue, request string) bool {
 
 func (m model) editPreviewLines(w int) []string {
 	i := m.bound
+	refs := editReferences(m.editChoice.Action)
 	if title := m.editChoice.confirm; title != "" {
 		lines := wrap(title+"?", w)
 		lines = append(lines, wrap(prLabel(i.PR)+" · "+i.PR.Head[:min(12, len(i.PR.Head))], w)...)
+		if refs != "" {
+			lines = append(lines, wrap(refs, w)...)
+		}
 		return append(lines, wrap(m.draft, w)...)
 	}
 	lines := []string{accent.Render("Start local edits?")}
 	lines = append(lines, wrap(prLabel(i.PR)+" · "+i.PR.Head[:min(8, len(i.PR.Head))], w)...)
+	if refs != "" {
+		lines = append(lines, wrap(refs, w)...)
+	}
 	lines = append(lines, "", accent.Render("Request"))
 	lines = append(lines, wrap(m.draft, w)...)
 	if canSuggest(i) {
@@ -384,6 +416,9 @@ func fixReview(i client.Issue, args []string) error {
 		}
 		action, location = choice.Action, choice.Location
 		preview = prLabel(i.PR) + " · " + i.PR.Head[:8] + "\n" + request + "\nSeparate checkout from " + choice.Location + "\nLocal checks and independent review. No push or PR."
+		if refs := editReferences(action); refs != "" {
+			preview += "\n" + refs
+		}
 	} else {
 		if d.Review == "" || i.PR != nil && i.PR.Changed {
 			return fail(4, "No current review findings")

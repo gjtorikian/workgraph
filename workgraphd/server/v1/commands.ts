@@ -54,6 +54,9 @@ export const validator = (name: string) =>
   });
 const valid = validator("Command");
 interface Action {
+  sequential?: boolean;
+  reviewInstructions?: string;
+  reviewWorkspace?: string;
   kind: string;
   replyOnly?: boolean;
   pushReviewedHead?: string;
@@ -245,6 +248,7 @@ export class Commands {
             this.view,
             a.description!,
             (a as unknown as ReviewBatch).items ?? [],
+            a.sequential,
           );
           if (hash(fresh) !== hash(a))
             conflict(
@@ -344,6 +348,8 @@ export class Commands {
               match.headSha,
               receipt,
               a.workspaceVersion,
+              a.reviewWorkspace,
+              a.reviewInstructions,
             );
           } else if (
             a.kind === "follow-up" &&

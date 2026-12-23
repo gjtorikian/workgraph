@@ -4,8 +4,9 @@ local function forHost(binary, profile, host, rehearsal)
     local argv = {binary, "--profile", profile, "--json"}
     for _, arg in ipairs(args) do table.insert(argv, arg) end
     local planning = args[1]=="rex" and args[2]=="edit-preview"
+    local resolving = args[1]=="run" and args[2]=="--preview"
     local answering = args[1]=="submit" and input and input.action and input.action.replyOnly
-    local opts = {timeout = (planning or answering) and 80 or 40}
+    local opts = {timeout = resolving and 450 or (planning or answering) and 270 or 40}
     if input then opts.stdin = type(input)=="string" and input or assert(rex.json.encode(input)) end
     local result, err = rex.exec(argv, opts)
     if not result then error(err) end
@@ -116,14 +117,19 @@ local function forHost(binary, profile, host, rehearsal)
       return skip("Review changed. Preview again.")
     end
     if a.kind=="review-edits" and (not v.reviewTask or not a.workspaceVersion) then return skip("Review changed. Preview again.") end
+    local scope=request
+    for _,ref in ipairs(a.references or {}) do
+      scope=scope.."\nRead-only reference · "..ref.path.." · "..ref.commit:sub(1,12)
+    end
     if a.pushReviewedHead or a.operation then
       if explicit or not pr or pr.changed or not pr.headSha or plan.headSha~=pr.headSha or plan.url~=pr.url
          or not plan.confirmation or plan.confirmation=="" or (a.pushReviewedHead and
            (not enabled(data.capabilities,"review-edit-push") or a.pushReviewedHead~=pr.headSha)) then
         return skip("Check the PR before confirming.")
       end
-      return preview(data,a,pr.url,plan.confirmation,pr.headSha:sub(1,8).." · "..request)
+      return preview(data,a,pr.url,plan.confirmation,pr.headSha:sub(1,8).." · "..scope)
     end
+    if a.references then return preview(data,a,pr.url,"Start local edits",scope) end
     return send(data,a)
   end
   delivery=function(data,v)

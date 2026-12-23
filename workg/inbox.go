@@ -49,9 +49,7 @@ func group(i client.Issue) string {
 		case "delivered", "verified":
 			return "Ready"
 		case "working":
-			// Older hosts stored a request ending in /changes as a plain
-			// read-only task. Keep its actual tools and permissions intact.
-			if reviewTask(i) || i.Task.Mode == "inspect" && singleReview.MatchString(strings.TrimSpace(i.Title)) {
+			if reviewTask(i) {
 				return "Reviewing"
 			}
 		}
@@ -186,7 +184,7 @@ func humanState(i client.Issue) string {
 				if reviewTask(i) {
 					return "reviewing"
 				}
-				if group(i) == "Reviewing" && i.Task.Mode == "inspect" {
+				if i.Task.Mode == "inspect" {
 					return "reading local files"
 				}
 			}

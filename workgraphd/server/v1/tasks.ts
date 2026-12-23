@@ -72,6 +72,7 @@ import {
   eventsOf,
   recordMessageUsage,
 } from "./observer.ts";
+import { referenceCheckouts, type Reference } from "./references.ts";
 import { excerpt, selectHistory, terms } from "./history.ts";
 import { linkedPull, pullSummary } from "./pulls.ts";
 import type { PullRequestCache } from "../pullRequests.ts";
@@ -88,6 +89,7 @@ import {
   PLANNER_TIMEOUT_MS,
   bind,
   failureQuestion,
+  explicitReviewRoot,
   reviewPlan,
   TASKS,
   taskFlags,
@@ -139,6 +141,8 @@ type EditSource = {
   headSha: string;
   changedPaths?: string[];
   subscription?: string;
+  workspace?: string;
+  references?: Reference[];
   findings?: string;
 };
 type Task = {
@@ -163,6 +167,9 @@ type Task = {
   // operator asked for a push. No work starts until the operator sends the
   // instructions in a pull-edits command.
   editDraft?: { url: string; instructions: string; push: boolean; run: string };
+  // An inspection with custom shell instructions stays an inspection.
+  // Keep its PR pin separately from the immutable-source review tools.
+  inspectedPull?: { url: string; headSha: string } | null;
   review?: {
     url: string;
     headSha: string;
@@ -173,6 +180,7 @@ type Task = {
     batchId?: string;
     title?: string;
     subscription?: string;
+    workspace?: string;
     instructions?: string;
   };
   state: State;
@@ -199,6 +207,26 @@ function commentTarget(t: Task) {
   if (t.edits) return t.edits.url;
   const links = pullLinks(t.plan.description);
   return links.length === 1 ? links[0] : undefined;
+}
+// Older shell reviews predate inspectedPull. A single full SHA in the
+// original report is only a candidate. The operator's original request
+// supplies the URL, the checkout must match, and GitHub must confirm the
+// SHA before previewing or starting edits. Never run Git in the shell copy.
+function inspectedPull(t: Task) {
+  if (
+    t.review ||
+    t.plan.mode !== "inspect" ||
+    !t.plan.shell ||
+    t.plan.paths.length !== 1
+  )
+    return;
+  if (t.inspectedPull !== undefined) return t.inspectedPull ?? undefined;
+  if (t.state !== "delivered") return;
+  const url = commentTarget(t);
+  const commits = new Set(
+    t.turns[0]?.output?.match(/\b(?:[a-f0-9]{40}|[a-f0-9]{64})\b/g),
+  );
+  if (url && commits.size === 1) return { url, headSha: [...commits][0]! };
 }
 // A private draft rewrites an existing result. It must never restart a
 // workflow, check out a repository, or count as another review.
@@ -690,11 +718,16 @@ export class Tasks {
     const push = this.editReceipt(t);
     const pushFailed = push?.state === "rejected" || push?.state === "unknown";
     const delivery = t.local?.published;
-    const url = delivery?.url ?? t.review?.url ?? t.edits?.url;
+    const inspected = inspectedPull(t);
+    const url =
+      delivery?.url ?? t.review?.url ?? t.edits?.url ?? inspected?.url;
     const pullRequest = url
       ? linkedPull(
           url,
-          delivery?.commit ?? t.review?.headSha ?? t.edits?.headSha,
+          delivery?.commit ??
+            t.review?.headSha ??
+            t.edits?.headSha ??
+            inspected?.headSha,
           this.cache?.get(url),
         )
       : undefined;
@@ -739,10 +772,10 @@ export class Tasks {
     // commit, because the checkout did not have the head. The host then
     // fetches the head into the private copy of the edit.
     if (
-      actions.includes("review-again") &&
+      ((actions.includes("review-again") && t.review?.context) ||
+        (inspected && !done && pullRequest?.state !== "CLOSED")) &&
       t.state === "delivered" &&
       !pullRequest?.changed &&
-      t.review?.context &&
       t.plan.paths.length === 1
     )
       actions.push("review-edits");
@@ -841,6 +874,7 @@ export class Tasks {
         mode: t.plan.mode,
         paths: t.plan.paths,
         reviewContext: t.review?.context,
+        inspectedPull: inspected ? true : undefined,
         editSource: t.edits && {
           ...(t.edits.issueId ? { issueId: t.edits.issueId } : {}),
           headSha: t.edits.headSha,
@@ -934,7 +968,7 @@ export class Tasks {
         task.plan.paths.length === 1
           ? task.plan.paths[0]!
           : process.env.WORKGRAPHD_STATE_DIR!,
-      review: !!task.review,
+      review: !!task.review || !!inspectedPull(task),
       discussionVersions:
         query === undefined ? undefined : discussionVersions(task),
       previous:
@@ -1313,7 +1347,7 @@ export class Tasks {
   // Only the host can update the reviewed PR from this detached copy.
   private editPlan(source: EditSource, description: string): RunAction {
     const { url, headSha, subscription } = source;
-    const base = reviewPlan(this.registry, url, subscription);
+    const base = reviewPlan(this.registry, url, subscription, source.workspace);
     // The checkout can be without the reviewed commit. The host fetches it
     // into the private copy, and the checkout does not change.
     if (base.paths.length !== 1)
@@ -1332,6 +1366,7 @@ export class Tasks {
         base.workspaceVersion,
         url,
         headSha,
+        ...(source.references?.length ? [source.references] : []),
       ),
     };
   }
@@ -1415,8 +1450,16 @@ export class Tasks {
     const t = this.get(target.issueId);
     const card = this.card(t);
     const pr = card.pullRequest;
+    const inspected = inspectedPull(t);
+    const review =
+      t.review ??
+      (inspected && {
+        ...inspected,
+        workspace: t.plan.paths[0],
+        subscription: undefined,
+      });
     if (
-      !t.review ||
+      !review ||
       t.closed ||
       t.state !== "delivered" ||
       version(t) !== target.version ||
@@ -1439,7 +1482,7 @@ export class Tasks {
         "This review cannot start edits. Review the current PR again.",
       );
     this.validate(t.plan, t.review);
-    const { url, headSha, subscription } = t.review;
+    const { url, headSha, subscription } = review;
     // Take the initial review on this revision and the latest exchange. This
     // keeps references like "fix that test" meaningful without forwarding
     // earlier revisions, raw tool calls or the PR patch as instructions.
@@ -1455,6 +1498,8 @@ export class Tasks {
       url,
       headSha,
       subscription,
+      workspace: review.workspace,
+      references: referenceCheckouts(instructions, t.plan.paths[0]!),
       findings: JSON.stringify(
         selected.map(({ input, output }) => ({
           input: clean(input, 2000),
@@ -1465,6 +1510,14 @@ export class Tasks {
     const plan = this.editPlan(source, "Edit " + url + " · " + instructions);
     const action = {
       kind: "review-edits",
+      ...(source.references?.length
+        ? {
+            references: source.references.map(({ mention, commit }) => ({
+              path: mention,
+              commit,
+            })),
+          }
+        : {}),
       target,
       instructions,
       url,
@@ -1473,8 +1526,21 @@ export class Tasks {
     };
     return { plan, source, action };
   }
-  previewEdits(target: Target, instructions: string) {
-    const { plan, action } = this.editsFor(target, instructions);
+  async previewEdits(target: Target, instructions: string) {
+    const initial = this.editsFor(target, instructions);
+    if (inspectedPull(this.get(target.issueId))) {
+      await editRevision(
+        process.env.WORKGRAPHD_STATE_DIR!,
+        initial.source.url,
+        initial.source.headSha,
+      );
+      if (
+        hash(this.editsFor(target, instructions).action) !==
+        hash(initial.action)
+      )
+        throw new HttpError(409, "Review or workspace changed. Preview again.");
+    }
+    const { plan, action } = initial;
     return {
       label: "Local edits in a separate checkout",
       location: plan.paths[0]!,
@@ -1566,7 +1632,12 @@ export class Tasks {
         : this.pullPlan(plan.paths[0]!, edits, plan.description)
       : review && plan.paths.length
         ? {
-            ...reviewPlan(this.registry, review.url, review.subscription),
+            ...reviewPlan(
+              this.registry,
+              review.url,
+              review.subscription,
+              review.workspace,
+            ),
             ...(plan.after?.length ? { after: plan.after } : {}),
           }
         : bind(this.registry, {
@@ -1581,14 +1652,27 @@ export class Tasks {
           : "Workspace changed. Preview a new task.",
       );
   }
-  review(url: string, headSha: string, r: Receipt, workspaceVersion?: string) {
-    const plan = reviewPlan(this.registry, url);
+  review(
+    url: string,
+    headSha: string,
+    r: Receipt,
+    workspaceVersion?: string,
+    workspace?: string,
+    instructions?: string,
+  ) {
+    if (
+      workspace &&
+      (!instructions ||
+        explicitReviewRoot(this.registry, instructions, url) !== workspace)
+    )
+      throw new HttpError(409, "Review workspace changed. Preview again.");
+    const plan = reviewPlan(this.registry, url, undefined, workspace);
     if (
       (plan.paths.length ? plan.workspaceVersion : undefined) !==
       workspaceVersion
     )
       throw new HttpError(409, "Review workspace changed. Preview again.");
-    this.submit(plan, r, { review: { url, headSha } });
+    this.submit(plan, r, { review: { url, headSha, workspace, instructions } });
   }
   // The PR commits that have a review in progress or a review result. An
   // archived card counts, because its result stays in the history. A failed
@@ -2092,6 +2176,7 @@ export class Tasks {
         reviewEdits: t.edits && {
           changedPaths: t.edits.changedPaths,
           direct: !t.edits.issueId,
+          references: t.edits.references,
         },
         fetch: this.pullFetch(t),
         evidence: () => this.draftEvidence(t),
@@ -2268,6 +2353,14 @@ export class Tasks {
           if (copy) {
             if (this.stopped || version(this.get(t.id)) !== version(t)) return;
             this.validate(t.plan, t.review, t.edits);
+          }
+          if (copy && t.turns.length === 1) {
+            const pull = g.customReview
+              ? this.inspectionHead(t.plan.paths[0], mentioned)
+              : undefined;
+            t.inspectedPull = pull
+              ? { url: mentioned![0]!.url, headSha: pull.head }
+              : null;
           }
           this.run(t, deps, g, undefined, checks, copy, mentioned);
         }

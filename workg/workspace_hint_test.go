@@ -15,12 +15,11 @@ import (
 
 func TestWorkspaceHint(t *testing.T) {
 	for _, tc := range []struct{ input, path, rest string }{
-		{"why is " + githubPR + " failing? dir is at ~/sdks/platform", "~/sdks/platform", "why is " + githubPR + " failing?"},
-		{"inspect this\nDirectory: /src/platform", "/src/platform", "inspect this"},
+		{"can you implement https://github.com/example/widget/issues/88 ? it is at ~/example/sdks/frontend/widget", "", "can you implement https://github.com/example/widget/issues/88 ? it is at ~/example/sdks/frontend/widget"},
 		{"fix it --cwd ~/src/platform", "~/src/platform", "fix it"},
 		{"--cwd=\"/src/first project\" fix it", "/src/first project", "fix it"},
-		{"fix it cwd='/tmp/my project'", "/tmp/my project", "fix it"},
-		{"dir is at ~/src/project", "~/src/project", ""},
+		{"fix it --cwd='/tmp/my project'", "/tmp/my project", "fix it"},
+		{"dir is at ~/src/project", "", "dir is at ~/src/project"},
 		{"read ~/project", "", "read ~/project"},
 		{"read /tmp/a in this dir", "", "read /tmp/a in this dir"},
 		{"show path to a directory", "", "show path to a directory"},
@@ -56,9 +55,10 @@ func TestTaskPreviewUsesEditedDirectory(t *testing.T) {
 					t.Error("Hint took precedence over scratch")
 				}
 			case req.Description == question+suffix:
-				if !slices.Equal(req.Paths, []string{directory}) || !req.ReadOnly {
+				if len(req.Paths) != 0 || req.ReadOnly {
 					t.Errorf("wrong preview: %+v", req)
 				}
+				req.Paths = []string{directory} // The host planner selects the literal path.
 			case req.Description == "fix it"+suffix:
 				if !slices.Equal(req.Paths, []string{"/explicit"}) || req.ReadOnly {
 					t.Errorf("explicit path lost: %+v", req)

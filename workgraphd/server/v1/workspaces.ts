@@ -175,3 +175,16 @@ export function changeWorkspace(
     throw new HttpError(503, "Could not save workspaces.json.");
   }
 }
+
+// Extract only path syntax. The planner identifies what each mention means.
+// Keep the literal form until a selected directory passes host validation.
+export function operatorPaths(instructions: string) {
+  const paths: string[] = [];
+  for (const m of instructions.matchAll(
+    /(?:^|[\s=(<\[])(?:"(~?\/[^"\n]+)"|'(~?\/[^'\n]+)'|`(~?\/[^`\n]+)`|(~?\/[^\s"'`<>()\[\],;!?]+))/gu,
+  )) {
+    const mention = m[1] ?? m[2] ?? m[3] ?? m[4]!.replace(/\.$/, "");
+    if (mention !== "/") paths.push(mention);
+  }
+  return [...new Set(paths)];
+}

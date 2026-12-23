@@ -1,6 +1,7 @@
 /** A one-off implementation uses the same coordinator as a subscription.
  * A private checkout and store keep it from claiming unrelated ready work.
  * The operator's branch, index, untracked files and subscriptions stay put. */
+import { referenceInput, type Reference } from "./references.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
@@ -216,7 +217,11 @@ interface Job {
   commandId: string;
   checkCommand?: string;
   /** `direct` marks a request to change a PR with no review before it. */
-  reviewEdits?: { changedPaths?: string[]; direct?: boolean };
+  reviewEdits?: {
+    changedPaths?: string[];
+    direct?: boolean;
+    references?: Reference[];
+  };
   /** The PR head, for a base commit that the checkout does not have. */
   fetch?: Fetch;
   /** Read the linked PR for a check draft. Called only when no check applies. */
@@ -281,7 +286,12 @@ export async function runPrivate(job: Job) {
   let local = job.local;
   if (!local) {
     const description = [
-      input,
+      await referenceInput(
+        cwd,
+        input,
+        job.reviewEdits?.references ?? [],
+        signal,
+      ),
       ...(job.reviewEdits?.direct
         ? [
             "This checkout holds the head commit of the pull request in the request. Make the requested change here. Check the changed behavior and report what you tested. Never push or publish. The host handles any requested push after verification.",

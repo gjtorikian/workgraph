@@ -98,6 +98,7 @@ type Task struct {
 	Mode          string         `json:"mode"`
 	Paths         []string       `json:"paths"`
 	After         []string       `json:"after"`
+	InspectedPull bool           `json:"inspectedPull,omitempty"`
 	ReviewContext *ReviewContext `json:"reviewContext,omitempty"`
 	EditSource    *EditSource    `json:"editSource,omitempty"`
 }
@@ -396,9 +397,12 @@ func (c *Client) Post(ctx context.Context, path string, data Object, dest any) e
 }
 func (c *Client) request(ctx context.Context, path string, body []byte, dest any) error {
 	timeout := 35 * time.Second
-	if path == "/follow-up-plans" {
-		// The planner has up to a minute to write an answer.
-		timeout = 70 * time.Second
+	if path == "/task-plans" {
+		// A filtered PR list can require separate routing and selection calls.
+		timeout = 7 * time.Minute
+	} else if path == "/follow-up-plans" {
+		// A planner call may use three minutes of extended thinking.
+		timeout = 4 * time.Minute
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -493,7 +497,7 @@ func (c *Client) Send(ctx context.Context, envelope Object) (Object, error) {
 	// A refreshed card can require a new answer after the preview. A pending
 	// receipt contains no answer. Poll that receipt without sending a second command.
 	if kind == "follow-up" && action["replyOnly"] == true && result["state"] == "pending" {
-		wait, cancel := context.WithTimeout(ctx, 65*time.Second)
+		wait, cancel := context.WithTimeout(ctx, 200*time.Second)
 		defer cancel()
 		for result["state"] == "pending" {
 			select {

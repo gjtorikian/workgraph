@@ -36,7 +36,11 @@ func validateBatch(plans taskPlans, description string, slack bool) error {
 	if list != "" {
 		least = 1
 	}
-	if !ok || len(items) < least || len(items) > 20 || a["kind"] != "review-batch" || len(a) != 3 {
+	fields := 3
+	if a["sequential"] == true && !slack {
+		fields++
+	}
+	if !ok || len(items) < least || len(items) > 20 || a["kind"] != "review-batch" || len(a) != fields {
 		return bad()
 	}
 	seen := map[string]bool{}
@@ -79,8 +83,9 @@ func validateBatch(plans taskPlans, description string, slack bool) error {
 			}
 			return nil
 		}
+		refs := reviewReferences(description)
 		for _, url := range urls {
-			if !regexp.MustCompile(`(?i)(?:^|[\s(<\[])` + regexp.QuoteMeta(url) + `(?:$|[\s/>?#)\],!;:]|\.(?:\s|$))`).MatchString(description) {
+			if !refs[strings.ToLower(url)] {
 				return bad()
 			}
 		}
@@ -91,12 +96,11 @@ func validateBatch(plans taskPlans, description string, slack bool) error {
 // The link of the PR list of a repository, for example
 // https://github.com/example/demo/pulls. The host reads the open PRs.
 var pullList = regexp.MustCompile(`(?i)(?:^|[\s(<\[])https://github\.com/([\w-]+/[\w.-]+)/pulls(?:$|[\s/>?#)\],!;:]|\.(?:\s|$))`)
-var pullLink = regexp.MustCompile(`(?i)https://github\.com/[\w-]+/[\w.-]+/pull/[1-9]`)
 
 // listRepository returns the repository of a request that has one PR list
 // link and no PR link. The result is in lower case.
 func listRepository(description string) string {
-	if pullLink.MatchString(description) {
+	if len(reviewReferences(description)) > 0 {
 		return ""
 	}
 	repo := ""
@@ -117,7 +121,7 @@ var itemRepository = regexp.MustCompile(`(?i)^https://github\.com/([\w-]+/[\w.-]
 // which words make a PR list. This check only makes sure that the operator
 // wrote the name of the repository. The result is in lower case.
 func namedRepository(description string, items []any) string {
-	if pullLink.MatchString(description) || len(items) == 0 {
+	if len(reviewReferences(description)) > 0 || len(items) == 0 {
 		return ""
 	}
 	row, _ := items[0].(obj)
@@ -133,12 +137,11 @@ func namedRepository(description string, items []any) string {
 }
 
 var reviewCheckout = regexp.MustCompile(`(?:^|[\s(<\[,])("~?/[^"\r\n]+"|'~?/[^'\r\n]+'|~?/[^\s"'<>()[\],!?;:]+)`)
-var reviewSet = regexp.MustCompile(`(?i)\b(?:prs|pull requests)\b|\b(?:all|each|every|open)\b[^.]*?\b(?:pr|pull request)\b`)
 
 // The host decides which requests start reviews. Independently check the
 // origin of the operator's checkout before accepting any PRs for that path.
 func checkoutRepository(description string) string {
-	if pullLink.MatchString(description) || pullList.MatchString(description) || !reviewSet.MatchString(description) {
+	if len(reviewReferences(description)) > 0 || pullList.MatchString(description) {
 		return ""
 	}
 	paths := reviewCheckout.FindAllStringSubmatch(description, 2)

@@ -425,14 +425,14 @@ async function exerciseReviewEdits(platform) {
     target: issue.target,
     instructions: "Why did this fail?",
   };
-  assert.equal(work(["rex", "edit-preview"], question).askOnly, true);
+  assert.equal(work(["rex", "edit-preview"], question).intent, "question");
   const instructions = "Handle all the MEDIUM/LOW work";
   const fromRex = work(["rex", "edit-preview"], { ...question, instructions });
-  assert.equal(fromRex.startLocal, true);
-  assert.equal(
+  assert.equal(fromRex.intent, "work");
+  assert.deepEqual(
     work(["rex", "edit-preview"], { ...question, instructions, explicit: true })
-      .startLocal,
-    false,
+      .action,
+    fromRex.action,
   );
   const fromCLI = work(["fix", ref, instructions, "--preview"]);
   assert.deepEqual(fromRex.action, fromCLI.action);
@@ -576,6 +576,20 @@ async function rehearse() {
     [
       "#!/bin/sh",
       'case " $* " in *" --no-session "*) ;; *) exit 1;; esac',
+      'case " $* " in',
+      '  *"Classify a Workgraph review request."*)',
+      `    cat >/dev/null; echo '{"intent":"task"}'; exit 0;;`,
+      '  *"Identify the follow-up intent."*)',
+      '    case "$(cat)" in',
+      `      *'"instructions":"Handle all the MEDIUM/LOW work"'*) echo '{"intent":"work"}';;`,
+      `      *) echo '{"intent":"question"}';;`,
+      "    esac; exit 0;;",
+      "esac",
+      'if [ "$PWD" = "$HOME/state" ]; then',
+      '  case "$(cat)" in',
+      `    *'"paths":["~/edits"]'*) echo '{"names":["~/edits"],"readOnly":true}'; exit 0;;`,
+      "  esac",
+      "fi",
       'if [ "$WORKGRAPHD_REVIEW_REPO" = "$HOME/platform" ]; then',
       '  test "$PWD" != "$HOME/platform" || exit 1',
       '  test -n "$WORKGRAPHD_REVIEW_COMMIT" || exit 1',
@@ -660,7 +674,7 @@ async function rehearse() {
     // The same gestures on a managed PR should keep its project and checks.
     const { target } = work(["show", ref]).issue;
     const request = { hostId: meta.hostId, target, instructions: "Why?" };
-    assert.equal(work(["rex", "edit-preview"], request).askOnly, true);
+    assert.equal(work(["rex", "edit-preview"], request).intent, "question");
     const question = work([
       "follow",
       ref,
@@ -672,7 +686,7 @@ async function rehearse() {
     const instructions = "Handle all the MEDIUM/LOW work";
     const rex = work(["rex", "edit-preview"], { ...request, instructions });
     const shell = work(["fix", ref, instructions, "--preview"]);
-    assert.equal(rex.startLocal, true);
+    assert.equal(rex.intent, "work");
     assert.deepEqual(
       work(["follow", ref, instructions, "--preview"]).action,
       shell.action,

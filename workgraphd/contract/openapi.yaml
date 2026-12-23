@@ -792,6 +792,7 @@ components:
               properties:
                 issueId: { $ref: '#/components/schemas/Id' }
                 headSha: { $ref: '#/components/schemas/Sha' }
+            inspectedPull: { type: boolean, description: A checkout inspection with a PR candidate that requires live verification before edits. }
             reviewContext:
               type: object
               description: Local commit available to the named checkout review tools, independent of the pinned PR diff.
@@ -1011,6 +1012,7 @@ components:
       required: [hostId, choices]
       properties:
         hostId: { $ref: '#/components/schemas/Id' }
+        reviewRequest: { type: string, description: Original operator text for a single PR review preview. }
         via:
           const: slack
           description: One private review or batch of pinned PRs from one Slack message. Preview metadata only.
@@ -1124,6 +1126,16 @@ components:
       required: [kind, target, instructions, url, headSha, workspaceVersion]
       properties:
         kind: { const: review-edits }
+        references:
+          type: array
+          maxItems: 4
+          items:
+            type: object
+            additionalProperties: false
+            required: [path, commit]
+            properties:
+              path: { type: string, minLength: 1, maxLength: 4096 }
+              commit: { $ref: '#/components/schemas/Sha' }
         pushReviewedHead: { $ref: '#/components/schemas/Sha', description: "With review-edit-push, authorize one verified update to this PR at the exact reviewed head." }
         target: { $ref: '#/components/schemas/Target' }
         instructions: { $ref: '#/components/schemas/Text' }
@@ -1137,6 +1149,7 @@ components:
       description: A single private review batch. Each PR has its own task, head, dependency and timeout. Revalidated together before dispatch. The description gives PR links or identifies one PR list by URL, OWNER/REPO or the path of a checkout with a GitHub origin. A PR list gives one item for each selected open PR without a review of its current commit and may have just one item. At submission the host resolves the repository again and checks that each previewed PR still belongs to that list with the same head.
       properties:
         kind: { const: review-batch }
+        sequential: { const: true }
         description: { $ref: '#/components/schemas/Text' }
         items:
           type: array
@@ -1162,6 +1175,8 @@ components:
       required: [kind, projectId, url, headSha]
       properties:
         kind: { enum: [review, review-again] }
+        reviewInstructions: { $ref: '#/components/schemas/Text' }
+        reviewWorkspace: { type: string, minLength: 1, maxLength: 4096 }
         instructions: { type: string, minLength: 1, maxLength: 4000, pattern: '\S' }
         projectId: { $ref: '#/components/schemas/Id' }
         url: { $ref: '#/components/schemas/PullUrl' }
@@ -1169,6 +1184,13 @@ components:
         workspaceVersion: { $ref: '#/components/schemas/Id' }
         target: { $ref: '#/components/schemas/Target' }
       dependentSchemas:
+        reviewWorkspace:
+          required: [reviewInstructions, workspaceVersion]
+        reviewInstructions:
+          properties:
+            projectId: { const: tasks }
+            kind: { const: review }
+          not: { required: [target] }
         workspaceVersion:
           properties:
             projectId: { const: tasks }

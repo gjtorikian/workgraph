@@ -750,7 +750,7 @@ func write(name string, args []string) error {
 			}
 			a = choice.Action
 			if opt.preview {
-				return listResult(obj{"hostId": cli.Meta.HostID, "action": a, "location": choice.Location, "confirmation": choice.confirm}, "Follow-up for "+ref+"\n"+request+"\n"+choice.confirm)
+				return listResult(obj{"hostId": cli.Meta.HostID, "action": a, "location": choice.Location, "confirmation": choice.confirm}, "Follow-up for "+ref+"\n"+request+"\n"+strings.TrimSpace(editReferences(a)+"\n"+choice.confirm))
 			}
 			if choice.confirm != "" {
 				if intent == "push" {
