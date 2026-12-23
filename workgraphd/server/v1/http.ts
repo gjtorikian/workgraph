@@ -375,7 +375,7 @@ export function api(app: Express, v: View, c: Commands) {
           {
             label:
               root || row.projectId !== TASKS || "workspaceVersion" in row
-                ? "Private review · read-only checkout"
+                ? "Private review · isolated checks when available"
                 : "Private review · patch only",
             location: row.url + " · " + row.headSha.slice(0, 8),
             action: {

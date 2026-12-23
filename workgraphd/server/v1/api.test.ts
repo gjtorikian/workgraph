@@ -1228,7 +1228,7 @@ echo '{"type":"message_end","message":{"role":"assistant","model":"fake","conten
     const args = fs.readFileSync(path.join(tmp.root, "pi.log"), "utf8");
     expect(args.match(/--no-session/g)).toHaveLength(1);
     expect(args).toContain(
-      "--no-extensions --no-mcp --no-skills --no-context-files --tools read,grep,find,ls",
+      "--no-extensions --no-mcp --no-skills --no-context-files --no-tools",
     );
     if (!isolated) {
       const input = fs.readFileSync(path.join(tmp.root, "pi-input"), "utf8");
@@ -5919,7 +5919,7 @@ case " $* " in
    if echo "$input" | grep -q 'WORKGRAPH_NOTICE_'; then exit 1; fi
    test -z "$WORKGRAPHD_REVIEW_NOTICE"
    text="Patch only" ;;
- *" --tools repo_read,repo_list,repo_search "*)
+ *" --tools repo_read,repo_list,repo_search"*)
    test "$(pwd)" != '${checkout}'
    test "$WORKGRAPHD_REVIEW_REPO" = '${checkout}'
    test "$WORKGRAPHD_REVIEW_COMMIT" = '${git("rev-parse", "HEAD")}'
@@ -6250,7 +6250,7 @@ esac
       path.join(tmp.root, "pi"),
       `#!/bin/sh
 set -e
-case " $* " in *" --tools repo_read,repo_list,repo_search "*) ;; *) exit 1 ;; esac
+case " $* " in *" --tools repo_read,repo_list,repo_search"*) ;; *) exit 1 ;; esac
 size=$(wc -c | tr -d ' ')
 notes=$('${binary}' -C "$WORKGRAPHD_REVIEW_REPO" cat-file blob "$WORKGRAPHD_REVIEW_COMMIT:notes.txt")
 echo "$WORKGRAPHD_REVIEW_COMMIT $WORKGRAPHD_REVIEW_REPO $size $notes" >> '${seen}'
@@ -6370,7 +6370,21 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
     const gh = path.join(tmp.root, "gh");
     const stub = fs.readFileSync(gh, "utf8");
     const head = git("rev-parse", "HEAD");
-    fs.writeFileSync(gh, stub.replaceAll("b".repeat(40), head));
+    // Only the edit revalidation should see the transient head change. The
+    // background status poll shares this stub and caches any head it reads.
+    const moved = path.join(tmp.root, "edit-head-moved");
+    fs.writeFileSync(
+      gh,
+      stub.replaceAll("b".repeat(40), head).replace(
+        "#!/bin/sh",
+        `#!/bin/sh
+if test -f '${moved}'; then
+  case "$*" in
+    *headRepositoryOwner,changedFiles,files) echo '{"url":"${reviewUrl}","state":"OPEN","headRefOid":"${"b".repeat(40)}"}'; exit 0;;
+  esac
+fi`,
+      ),
+    );
     await up(true);
     const single = await preview({
       description: "can you review " + reviewUrl + "/changes ?",
@@ -6438,10 +6452,12 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
     ])
       expect((await submit({ ...action, ...change })).status).toBe(409);
     expect((await submit({ ...action, operation: "push" })).status).toBe(400);
-    fs.writeFileSync(gh, stub);
-    expect((await submit(action)).status).toBe(409);
+    fs.writeFileSync(moved, "");
+    const stale = await submit(action);
+    expect(stale.status).toBe(409);
+    expect(stale.body.message).toContain("PR changed");
     expect((await get("/work")).issues).toHaveLength(count);
-    fs.writeFileSync(gh, stub.replaceAll("b".repeat(40), head));
+    fs.unlinkSync(moved);
     fs.writeFileSync(path.join(checkout, "notes.txt"), "later commit");
     git("commit", "-am", "Later change");
     fs.writeFileSync(path.join(checkout, "notes.txt"), "uncommitted");
@@ -6640,7 +6656,9 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
     expect((await submit(patch.action)).status).toBe(409);
     const choice = (await preview({ description: "review " + reviewUrl }))
       .choices[0];
-    expect(choice.label).toBe("Private review · read-only checkout");
+    expect(choice.label).toBe(
+      "Private review · isolated checks when available",
+    );
     // The short reference names the same PR and gives the same review.
     expect(
       (await preview({ description: "Review example/platform#17" })).choices,

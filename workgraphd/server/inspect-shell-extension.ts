@@ -92,11 +92,58 @@ export async function runIsolated(
   return stdout + stderr;
 }
 
+// Only host-selected paths and a full commit ID enter preparation. Never
+// run host Git here again after a sandbox command can write to the tree.
+export async function prepareReviewCopy(
+  root: string,
+  source: string,
+  commit: string,
+  signal?: AbortSignal,
+) {
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) throw Error(unavailable);
+  fs.mkdirSync(root, { mode: 0o700 });
+  const git = async (...args: string[]) =>
+    exec(
+      "git",
+      ["--no-replace-objects", "-c", "core.hooksPath=/dev/null", ...args],
+      {
+        cwd: root,
+        signal,
+        timeout: 120000,
+        env: {
+          PATH: process.env.PATH,
+          HOME: root,
+          GIT_TERMINAL_PROMPT: "0",
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_ALLOW_PROTOCOL: "file",
+          GIT_NO_LAZY_FETCH: "1",
+        },
+      },
+    );
+  await git("init", "--quiet", "--template=");
+  await git(
+    "fetch",
+    "--quiet",
+    "--depth=1",
+    "--no-tags",
+    "--no-recurse-submodules",
+    "--no-write-fetch-head",
+    "--",
+    source,
+    commit,
+  );
+  await git("checkout", "--quiet", "--detach", commit);
+}
+
 export default function inspectionTools(pi: {
   registerTool(tool: object): void;
 }) {
   const root = process.env.WORKGRAPHD_INSPECT_ROOT;
   if (!root) throw Error(unavailable);
+  const source = process.env.WORKGRAPHD_REVIEW_REPO;
+  const commit = process.env.WORKGRAPHD_REVIEW_COMMIT;
+  let prepared: Promise<void> | undefined;
   const notice = wrapUp(
     process.env.WORKGRAPHD_REVIEW_NOTICE,
     Number(process.env.WORKGRAPHD_REVIEW_WRAPUP_MS),
@@ -121,6 +168,26 @@ export default function inspectionTools(pi: {
     ) {
       let text: string;
       try {
+        if (source && commit) {
+          prepared ??= prepareReviewCopy(root, source, commit, signal);
+          try {
+            await prepared;
+          } catch {
+            if (signal?.aborted) signal.throwIfAborted();
+            return {
+              content: [
+                {
+                  type: "text",
+                  text:
+                    "Unable to prepare the pinned PR checkout. No command ran." +
+                    notice(),
+                },
+              ],
+              details: {},
+              isError: true,
+            };
+          }
+        }
         text = await runIsolated(root, input.command, signal);
       } catch (error) {
         if (signal?.aborted) throw error;

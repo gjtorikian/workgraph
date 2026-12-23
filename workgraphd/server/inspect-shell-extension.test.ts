@@ -1,3 +1,9 @@
+import { execFileSync } from "node:child_process";
+import {
+  projectReviewTools,
+  reviewScratch,
+  reviewTools,
+} from "./v1/reviewChecks.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import net from "node:net";
@@ -84,4 +90,74 @@ it("adds a wrap-up notice even when a checkout command fails", async () => {
   expect(await run()).not.toContain("MARK-42");
   clock.mockReturnValue(1500);
   expect(await run()).toContain("MARK-42 Host notice");
+});
+
+it("runs checks only in a disposable copy of the exact PR head", async () => {
+  const git = (...args: string[]) =>
+    execFileSync(
+      "git",
+      [
+        "-C",
+        root,
+        "-c",
+        "user.email=test@example.org",
+        "-c",
+        "user.name=test",
+        ...args,
+      ],
+      { encoding: "utf8" },
+    ).trim();
+  git("init", "--quiet");
+  fs.writeFileSync(
+    path.join(root, "check.sh"),
+    'test "$(cat value)" = pr && test ! -e local && echo passed && echo temporary > value',
+  );
+  fs.writeFileSync(path.join(root, "value"), "pr");
+  git("add", ".");
+  git("commit", "-qm", "PR head");
+  const head = git("rev-parse", "HEAD");
+  fs.writeFileSync(path.join(root, "value"), "newer");
+  git("commit", "-qam", "newer");
+  fs.writeFileSync(path.join(root, "local"), "do not copy");
+  const scratch = reviewScratch();
+  try {
+    const tools = await projectReviewTools(
+      root,
+      "https://github.com/example/demo/pull/5",
+      head,
+      scratch.dir,
+      900000,
+    );
+    expect(tools?.env.WORKGRAPHD_REVIEW_WRAPUP_MS).toBe("720000");
+    expect(tools?.prompt).toContain(tools!.env.WORKGRAPHD_REVIEW_NOTICE);
+    expect(tools?.args).toContain(
+      "repo_read,repo_list,repo_search,inspect_shell",
+    );
+    expect(
+      reviewTools(
+        root,
+        { kind: "base", commit: head },
+        head,
+        scratch.dir,
+      ).args.join(" "),
+    ).not.toContain("inspect_shell");
+    for (const [k, v] of Object.entries(tools!.env)) vi.stubEnv(k, v);
+    const registerTool = vi.fn();
+    inspectionTools({ registerTool });
+    const run = async (command: string) =>
+      (await registerTool.mock.calls[0]![0].execute("call", { command }))
+        .content[0].text;
+    expect(fs.existsSync(tools!.env.WORKGRAPHD_INSPECT_ROOT!)).toBe(false);
+    const output = await run("bash check.sh");
+    if (process.platform === "darwin" || output.includes("passed")) {
+      expect(output).toContain("passed");
+      expect(await run("cat value")).toContain("temporary");
+      expect(await run("git rev-parse HEAD")).toContain(head);
+    } else expect(output).toContain("Command failed");
+    expect(fs.readFileSync(path.join(root, "value"), "utf8")).toBe("newer");
+    expect(git("status", "--porcelain")).toBe("?? local");
+  } finally {
+    await scratch.dispose();
+  }
+  expect(fs.existsSync(scratch.dir)).toBe(false);
 });

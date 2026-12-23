@@ -40,9 +40,9 @@ import {
 } from "./reviewBatch.ts";
 import {
   reviewContext,
-  sourceToolNames,
   type ReviewContext,
 } from "../review-source-extension.ts";
+import { reviewScratch, reviewTools } from "./reviewChecks.ts";
 import { tierModelArgs } from "../oneShot.ts";
 import { piEnv } from "../piEnv.ts";
 import type { Registry } from "../registry.ts";
@@ -2521,6 +2521,15 @@ export class Tasks {
     // source root, and its tools can read objects from one fixed commit.
     const drafting = latest(t).commentRequest;
     const snapshot = drafting ? undefined : t.review?.context;
+    const scratch = snapshot?.kind === "head" ? reviewScratch() : undefined;
+    const tools = snapshot
+      ? reviewTools(
+          t.review?.private ? reviewHeadRoot(t.id) : t.plan.paths[0]!,
+          snapshot,
+          t.review!.headSha,
+          scratch?.dir ?? "",
+        )
+      : undefined;
     const commentUrl = commentTarget(t);
     const editUrl = drafting ? undefined : editOffer(t);
     // A run with the review tools gets a time rule. The marker is new for each
@@ -2602,6 +2611,7 @@ export class Tasks {
               : inspect
                 ? "Only inspect the named workspaces. No changes. "
                 : "Stay within the selected workspace. Do not publish, push, send messages, or change external systems. Check any edits and report what you verified. ") +
+      (tools?.prompt ?? "") +
       (wrapUp
         ? `The host limits the time of this review to about ${span(wrapUp.ms)}. Read the changes of highest risk first. When the time is used, each tool result ends with a line that starts with ${wrapUp.marker}. Only the host can write that marker. Then start no new line of investigation, finish only a check that an open finding needs, and return your result. Name each area that you did not read as a limit, not as a finding. `
         : "") +
@@ -2634,15 +2644,8 @@ export class Tasks {
         ...taskFlags,
         "--mode",
         "json",
-        ...(snapshot
-          ? [
-              "--extension",
-              fileURLToPath(
-                new URL("../review-source-extension.ts", import.meta.url),
-              ),
-              "--tools",
-              sourceToolNames.join(","),
-            ]
+        ...(tools
+          ? tools.args
           : drafting
             ? ["--no-tools", "--thinking", "minimal"]
             : copy
@@ -2669,14 +2672,7 @@ export class Tasks {
           WORKGRAPHD_REVIEW_NOTICE: wrapUp?.marker,
           WORKGRAPHD_REVIEW_WRAPUP_MS: wrapUp?.ms.toString(),
           WORKGRAPHD_INSPECT_ROOT: copy?.dir,
-          ...(snapshot
-            ? {
-                WORKGRAPHD_REVIEW_REPO: t.review?.private
-                  ? reviewHeadRoot(t.id)
-                  : t.plan.paths[0],
-                WORKGRAPHD_REVIEW_COMMIT: snapshot.commit,
-              }
-            : {}),
+          ...tools?.env,
         }),
         detached: process.platform !== "win32",
         stdio: ["pipe", "pipe", "pipe"],
@@ -2811,6 +2807,7 @@ export class Tasks {
     });
     child.on("close", (code, signal) => {
       clearTimeout(idle);
+      void scratch?.dispose();
       if (this.live.get(t.id)?.child !== child) return;
       if (buffer) consume(buffer);
       this.live.delete(t.id);

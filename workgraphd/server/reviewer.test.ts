@@ -10,6 +10,7 @@ import {
   REVIEW_STATE_KEY,
 } from "../shared/review.ts";
 import { HttpError } from "./httpError.ts";
+import { Journal } from "./v1/journal.ts";
 import { createLane } from "./oneShot.ts";
 import type { RegistryEntry } from "./registry.ts";
 import {
@@ -489,6 +490,25 @@ describe("the queue", () => {
 });
 
 describe("reconcile", () => {
+  it("settles the prior attempt before an automatic retry", () => {
+    const id = card();
+    patchIssue(repo, id, {
+      metadata: {
+        [REVIEW_STATE_KEY]: "running",
+        workgraphd_review_attempt: "old",
+      },
+    });
+    const journal = new Journal(":memory:", () => {});
+    try {
+      expect(reviewer({ journal }).reconcile([entry], { retry: true })).toBe(1);
+      expect(journal.executions(entry.id, id)).toMatchObject([
+        { executionId: "old", state: "interrupted" },
+      ]);
+      expect(stateOf(id)).toBeUndefined();
+    } finally {
+      journal.close();
+    }
+  });
   it("un-sticks reviews a previous server left unfinished", () => {
     const set = (id: string, state: string) =>
       patchIssue(repo, id, { metadata: { [REVIEW_STATE_KEY]: state } });
