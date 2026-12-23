@@ -1,3 +1,4 @@
+import { withPiFailure } from "../piFailure.ts";
 import type { StepWithExtra } from "../../shared/steps.ts";
 import { HttpError } from "../httpError.ts";
 import { assistantStep, type Guidance } from "../assistant.ts";
@@ -68,10 +69,13 @@ async function draft(
       : 'This is a new commit on an existing PR. Return only JSON {"commitMessage":"..."}.',
     JSON.stringify(evidence),
   ].join("\n");
-  const raw = await askPi(prompt).catch(() => {
+  const raw = await askPi(prompt).catch((error) => {
     throw new HttpError(
       502,
-      "Pi could not draft the delivery text. Check Pi on the work host and retry. Nothing was pushed.",
+      withPiFailure(
+        "Pi could not draft the delivery text. Check Pi on the work host and retry. Nothing was pushed.",
+        error,
+      ),
     );
   });
   let data;

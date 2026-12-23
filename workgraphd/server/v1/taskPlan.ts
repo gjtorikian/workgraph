@@ -4,6 +4,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { HttpError } from "../httpError.ts";
 import type { Registry } from "../registry.ts";
 import { resolveRepoRoot } from "../store.ts";
+import { PiFailure, readPiFailure, withPiFailure } from "../piFailure.ts";
 import { piEnv } from "../piEnv.ts";
 import { hash, type Target } from "./journal.ts";
 import { pullLinks } from "./slackReview.ts";
@@ -125,17 +126,22 @@ export function askPi(
     const proc = spawn("pi", [...taskFlags, "--no-tools", ...args], {
       cwd: process.env.WORKGRAPHD_STATE_DIR,
       env: piEnv(),
-      stdio: ["pipe", "pipe", "ignore"],
+      stdio: ["pipe", "pipe", "pipe"],
       timeout,
       killSignal: "SIGKILL",
     });
+    const stderrFailure = readPiFailure(proc.stderr);
     let out = "";
     proc.stdout.setEncoding("utf8").on("data", (s: string) => {
       out += s;
       if (out.length > 8192) proc.kill("SIGKILL");
     });
     proc.on("error", reject);
-    proc.on("close", (code) => (code === 0 ? resolve(out) : reject(Error())));
+    proc.on("close", (code) => {
+      if (code === 0) return resolve(out);
+      const cause = stderrFailure();
+      reject(cause ? new PiFailure(cause) : Error());
+    });
     proc.stdin.on("error", () => {});
     proc.stdin.end(prompt);
   });
@@ -469,10 +475,13 @@ export async function planTasks(
             ),
           shell: needsShell(req.description),
         }
-      : await infer(req.description).catch(() => {
+      : await infer(req.description).catch((error) => {
           throw new HttpError(
             503,
-            "Could not infer a workspace. Use --cwd PATH or --scratch.",
+            withPiFailure(
+              "Could not infer a workspace. Use --cwd PATH or --scratch.",
+              error,
+            ),
           );
         });
     if (intent.names.length) {

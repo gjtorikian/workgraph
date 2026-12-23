@@ -65,7 +65,13 @@ import {
 } from "./delivery.ts";
 import { planAt, planningFor } from "./view.ts";
 import { deliveryStep } from "./deliveryDraft.ts";
-import { assistantResponse, eventsOf, recordMessageUsage } from "./observer.ts";
+import { readPiFailure, withPiFailure } from "../piFailure.ts";
+import {
+  assistantResponse,
+  responseFailure,
+  eventsOf,
+  recordMessageUsage,
+} from "./observer.ts";
 import { linkedPull, pullSummary } from "./pulls.ts";
 import type { PullRequestCache } from "../pullRequests.ts";
 import {
@@ -2171,10 +2177,13 @@ export class Tasks {
         )
           throw Error();
         review = response.intent === "review";
-      } catch {
+      } catch (error) {
         throw new HttpError(
           503,
-          "The planner could not select instructions for this inspection. Retry the task.",
+          withPiFailure(
+            "The planner could not select instructions for this inspection. Retry the task.",
+            error,
+          ),
         );
       }
       if (review)
@@ -2543,9 +2552,10 @@ export class Tasks {
             : {}),
         }),
         detached: process.platform !== "win32",
-        stdio: ["pipe", "pipe", "ignore"],
+        stdio: ["pipe", "pipe", "pipe"],
       },
     );
+    const stderrFailure = readPiFailure(child.stderr);
     this.live.set(t.id, {
       child,
       pool: pool(t),
@@ -2634,7 +2644,7 @@ export class Tasks {
           );
         }
         if (e.type === "message_end")
-          response = assistantResponse(e.message.stopReason, entries, 64000);
+          response = assistantResponse(e.message, entries, 64000);
       } catch {
         /* Never store raw streams. */
       }
@@ -2659,19 +2669,26 @@ export class Tasks {
     child.on("error", () => {
       processFailure = "Unable to launch Pi on the work host.";
     });
-    child.on("close", (code) => {
+    child.on("close", (code, signal) => {
       clearTimeout(idle);
       if (this.live.get(t.id)?.child !== child) return;
       if (buffer) consume(buffer);
       this.live.delete(t.id);
-      const failure = processFailure || response.failure;
+      const failure =
+        processFailure || responseFailure(response, stderrFailure);
       let output = response.text;
       if (failure || code !== 0 || !output)
         return this.finish(
           t,
           "failed",
           failure ||
-            "Pi exited without a final result. Check the host's Pi configuration.",
+            stderrFailure() ||
+            (signal
+              ? "Pi stopped on " + signal + "."
+              : code
+                ? "Pi exited with code " + code + "."
+                : "Pi exited without a final result.") +
+              " Check the host's Pi configuration.",
         );
       const question = /^WORKGRAPH_QUESTION:\s*([\s\S]+)/.exec(output)?.[1];
       // The text after the marker line is the comment. Text before it is a

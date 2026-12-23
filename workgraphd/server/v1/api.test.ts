@@ -4325,11 +4325,12 @@ esac
           `#!/bin/sh
 cat >/dev/null
 echo '{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"private provider detail","content":[{"type":"text","text":"Incomplete report"}]}}'
-echo '{"type":"auto_retry_start","attempt":1,"errorMessage":"private provider detail"}'
+echo '{"type":"auto_retry_start","attempt":1,"errorMessage":"HTTP 429 private provider detail"}'
 echo '{"type":"message_end","message":{"role":"assistant","stopReason":"toolUse","content":[{"type":"text","text":"Checking the patch"}]}}'
 echo '{"type":"auto_retry_end","success":true,"attempt":1}'
 echo '{"type":"tool_execution_end","toolCallId":"read","toolName":"read","result":{"content":[]}}'
-echo '{"type":"message_end","message":{"role":"assistant","stopReason":"${stopReason}","content":[{"type":"text","text":"${findings}"}]}}'
+echo '{"type":"message_end","message":{"role":"assistant","stopReason":"${stopReason}","errorMessage":"HTTP 503 private provider detail","content":[{"type":"text","text":"${findings}"}]}}'
+echo 'Error: ECONNRESET private provider detail' >&2
 exit ${exit}
 `,
         );
@@ -4350,17 +4351,37 @@ exit ${exit}
       expect(trace.events.map((event: any) => event.summary)).toContain(
         "Pi retry succeeded.",
       );
+      expect(JSON.stringify(trace)).toContain("HTTP 429");
       expect(JSON.stringify(trace)).not.toContain("private provider detail");
       for (const reason of ["error", "aborted", "length", "toolUse"]) {
         const failed = await run("Interrupted " + reason, reason);
         expect(failed.result).toBeUndefined();
+        if (reason === "error")
+          expect(failed.issue.attention.summary).toContain("HTTP 503");
         expect(failed.issue.attention.summary).not.toContain(
           "private provider detail",
         );
       }
-      expect((await run("Process failure", "stop", 1)).result).toBeUndefined();
+      const exited = await run("Process failure", "stop", 1);
+      expect(exited.result).toBeUndefined();
+      expect(exited.issue.attention.summary).toContain("connection failed");
+      expect(JSON.stringify(exited)).not.toContain("private provider detail");
     },
   );
+  it("reports safe planner diagnostics without copying stderr", async () => {
+    fs.writeFileSync(
+      path.join(tmp.root, "pi"),
+      `#!/bin/sh
+cat >/dev/null
+echo 'HTTP 401 PRIVATE_TOKEN' >&2
+exit 1
+`,
+    );
+    await up(true);
+    const plan = await preview({ description: "Explain the widget code" });
+    expect(plan.message).toContain("HTTP 401");
+    expect(JSON.stringify(plan)).not.toContain("PRIVATE_TOKEN");
+  });
   it("stops a silent worker and keeps a worker that reports activity past the idle limit", async () => {
     // The busy worker runs for more than two times the limit. It writes only
     // events that the journal does not keep.

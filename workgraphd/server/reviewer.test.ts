@@ -314,13 +314,14 @@ describe("a review that does not finish", () => {
     return { id, reason: String(all[0]!.payload.reason) };
   }
 
-  it("records pi's own complaint when it exits non-zero", async () => {
+  it("identifies an authentication failure without saving Pi stderr", async () => {
     const { reason } = await failing((child) => {
       child.say("partial thoughts");
-      child.complain("Error: no credentials for provider\n");
+      child.complain("Error: no credentials for provider PRIVATE_TOKEN\n");
       child.exit(1);
     });
-    expect(reason).toBe("Error: no credentials for provider");
+    expect(reason).toContain("could not authenticate");
+    expect(reason).not.toContain("PRIVATE_TOKEN");
   });
 
   it("names the exit code when pi said nothing", async () => {

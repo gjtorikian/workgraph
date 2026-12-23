@@ -16,10 +16,12 @@
  * Unlike the planner, a review's progress is recorded on the card: someone
  * asked for this run and is waiting on it.
  */
+import { readPiFailure } from "./piFailure.ts";
 import { StringDecoder } from "node:string_decoder";
 import { randomUUID } from "node:crypto";
 import {
   assistantResponse,
+  responseFailure,
   eventsOf,
   recordMessageUsage,
 } from "./v1/observer.ts";
@@ -48,8 +50,6 @@ import { addComment, listIssues, patchIssue } from "./store.ts";
 export const DEFAULT_TIMEOUT_MS = 900_000;
 /** How much of the session's final message is kept as the findings. */
 export const MAX_FINDINGS_CHARS = 60_000;
-/** How much trailing stderr to keep as the failure reason. */
-const STDERR_TAIL_CHARS = 2_048;
 
 /** How the reviewer signs its writes in the work store. */
 export const REVIEW_ACTOR = "pi-workgraph-ui-review";
@@ -309,7 +309,7 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
           }
           if (event.type === "message_end")
             response = assistantResponse(
-              event.message.stopReason,
+              event.message,
               entries,
               MAX_FINDINGS_CHARS,
             );
@@ -317,7 +317,7 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
           /* Never expose raw model or diagnostic streams. */
         }
       };
-      let stderrTail = "";
+      const stderrFailure = readPiFailure(child.stderr);
       let killedByTimeout = false;
 
       const limit = timeoutMs();
@@ -358,11 +358,6 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
         // worth keeping when a session says too much.
         stdout = (stdout + text).slice(-MAX_FINDINGS_CHARS);
       });
-      child.stderr?.on("data", (chunk: Buffer | string) => {
-        const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
-        stderrTail = (stderrTail + text).slice(-STDERR_TAIL_CHARS);
-      });
-
       child.on("error", (err) => {
         finish(() => fail(job, spawnFailure(err)));
       });
@@ -385,15 +380,16 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
             return;
           }
           if (deps.journal && buffer.trim()) consume(buffer + decoder.end());
-          if (response?.failure) {
-            fail(job, response.failure);
+          const failure = response && responseFailure(response, stderrFailure);
+          if (failure) {
+            fail(job, failure);
             return;
           }
           const findings = response?.text ?? stdout.trim();
           if (code !== 0) {
             fail(
               job,
-              stderrTail.trim() || `pi exited with code ${code ?? "unknown"}.`,
+              stderrFailure() || `pi exited with code ${code ?? "unknown"}.`,
             );
             return;
           }

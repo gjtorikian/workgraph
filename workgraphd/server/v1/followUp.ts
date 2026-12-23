@@ -1,3 +1,4 @@
+import { withPiFailure } from "../piFailure.ts";
 import { HttpError } from "../httpError.ts";
 import { tierModelArgs } from "../oneShot.ts";
 import { assistantStep, guidance } from "../assistant.ts";
@@ -187,10 +188,13 @@ export class FollowUps {
           throw error;
         }
       }
-    } catch {
+    } catch (error) {
       throw new HttpError(
         503,
-        "The planner could not interpret the follow-up. Nothing started. Retry or use an explicit action.",
+        withPiFailure(
+          "The planner could not interpret the follow-up. Nothing started. Retry or use an explicit action.",
+          error,
+        ),
       );
     }
     this.context(target);

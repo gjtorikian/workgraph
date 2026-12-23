@@ -1,3 +1,4 @@
+import { withPiFailure } from "../piFailure.ts";
 import { parsePullRequestUrl } from "../../shared/pullRequest.ts";
 import {
   headFor,
@@ -172,6 +173,7 @@ export async function selectPulls(description: string, rows: ListedPull[]) {
       })),
     });
   let numbers: number[] | undefined;
+  let failure: unknown;
   try {
     numbers = chosenNumbers(
       JSON.parse(
@@ -179,13 +181,16 @@ export async function selectPulls(description: string, rows: ListedPull[]) {
       ),
       rows.map((r) => r.number),
     );
-  } catch {
-    // An answer that is not JSON is no selection.
+  } catch (error) {
+    failure = error;
   }
   if (!numbers)
     throw new HttpError(
       503,
-      "Could not read which PRs the request selects. Name PR numbers of the open list or supply the PR links. Nothing queued.",
+      withPiFailure(
+        "Could not read which PRs the request selects. Name PR numbers of the open list or supply the PR links. Nothing queued.",
+        failure,
+      ),
     );
   return numbers;
 }

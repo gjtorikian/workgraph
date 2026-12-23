@@ -1,3 +1,4 @@
+import { providerFailure } from "../piFailure.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { piAgentDir } from "../piSettings.ts";
@@ -29,11 +30,11 @@ function preview(v: any) {
 // Pi can retry inside one process. Replace the result and the error together
 // on each assistant message. A tool call or a partial answer is never final.
 export function assistantResponse(
-  stopReason: unknown,
+  message: Parameters<typeof providerFailure>[0] & { stopReason?: unknown },
   entries: TraceEvent[],
   limit: number,
-): { text: string; failure?: string } {
-  switch (stopReason) {
+): { text: string; failure?: string; providerError?: boolean } {
+  switch (message.stopReason) {
     case "stop":
     case undefined: // Older Pi streams omit the reason.
       return {
@@ -49,7 +50,8 @@ export function assistantResponse(
     case "error":
       return {
         text: "",
-        failure: "Pi reported an error on the final response.",
+        providerError: true,
+        failure: providerFailure(message),
       };
     case "aborted":
       return { text: "", failure: "Pi aborted the final response." };
@@ -64,6 +66,20 @@ export function assistantResponse(
         failure: "Pi stopped before returning a final response.",
       };
   }
+}
+
+// Pi may only explain the last error on stderr. Wait for close before
+// using that fallback, and ignore it completely after a successful retry.
+export function responseFailure(
+  response: ReturnType<typeof assistantResponse>,
+  stderrFailure: () => string | undefined,
+) {
+  return (
+    response.failure ??
+    (response.providerError
+      ? (stderrFailure() ?? "Pi reported an error on the final response.")
+      : undefined)
+  );
 }
 
 export function recordMessageUsage(
@@ -116,7 +132,14 @@ export function eventsOf(v: any): TraceEvent[] {
         : v.success === true
           ? "Pi retry succeeded."
           : "Pi retry failed.";
-    return [{ at, kind: "lifecycle", summary }];
+    const cause = v.success === true ? undefined : providerFailure(v);
+    return [
+      {
+        at,
+        kind: "lifecycle",
+        summary: cause ? summary + " " + cause : summary,
+      },
+    ];
   }
   const call = String(v?.toolCallId || msg?.toolCallId || "").slice(0, 200);
   const tool = clean(String(v?.toolName || msg?.toolName || "tool"), 100);
