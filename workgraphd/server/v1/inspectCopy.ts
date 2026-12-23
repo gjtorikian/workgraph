@@ -1,3 +1,4 @@
+import { fetchReviewHead } from "./reviewHead.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -15,7 +16,11 @@ export function inspectRoot(id: string) {
 // the operator. Files that are not committed are not in the copy. The copy
 // has no remote. A later request on the same task uses the same copy and thus
 // the same commit.
-export async function inspectCopy(source: string, dest: string) {
+export async function inspectCopy(
+  source: string | undefined,
+  dest: string,
+  pull?: { remote: string; ref: string; head: string },
+) {
   const parent = path.dirname(dest);
   fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
   async function git(...args: string[]) {
@@ -34,20 +39,34 @@ export async function inspectCopy(source: string, dest: string) {
     );
     return stdout.trimEnd();
   }
-  // Prepare in a fresh path. Only a complete copy gets the final name.
-  if (!fs.existsSync(dest)) {
-    const commit = await git(
-      "-C",
-      source,
-      "rev-parse",
-      "--verify",
-      "HEAD^{commit}",
-    );
-    const stage = fs.mkdtempSync(path.join(parent, "preparing-"));
-    try {
+  // Never run host Git inside a copy after the shell has had access.
+  // Keep our record of the original revision outside the writable tree.
+  const marker = path.join(parent, "inspection-commit");
+  if (fs.existsSync(dest)) {
+    if (fs.existsSync(marker)) {
+      return {
+        dir: dest,
+        commit: fs.readFileSync(marker, "utf8") || undefined,
+      };
+    }
+    // Older copies could have hard links into the source object store.
+    // Preserve their contents separately and start with independent files.
+    fs.renameSync(dest, path.join(parent, "legacy-copy-" + randomUUID()));
+  }
+  const stage = fs.mkdtempSync(path.join(parent, "preparing-"));
+  try {
+    let commit: string | undefined;
+    if (source) {
+      commit = await git(
+        "-C",
+        source,
+        "rev-parse",
+        "--verify",
+        "HEAD^{commit}",
+      );
       await git(
         "clone",
-        "--local",
+        "--no-local",
         "--quiet",
         "--no-checkout",
         "--no-tags",
@@ -56,16 +75,15 @@ export async function inspectCopy(source: string, dest: string) {
         stage,
       );
       await git("-C", stage, "remote", "remove", "origin");
+      if (pull) await fetchReviewHead(source, stage, pull, pull.head);
       await git("-C", stage, "checkout", "--quiet", "--detach", commit);
-      fs.renameSync(stage, dest);
-    } finally {
-      fs.rmSync(stage, { recursive: true, force: true });
     }
+    fs.writeFileSync(marker, commit ?? "", { mode: 0o600 });
+    fs.renameSync(stage, dest);
+    return { dir: dest, commit };
+  } finally {
+    fs.rmSync(stage, { recursive: true, force: true });
   }
-  return {
-    dir: dest,
-    commit: await git("-C", dest, "rev-parse", "--verify", "HEAD^{commit}"),
-  };
 }
 
 // An archived card keeps its history, not its copy. Give the copy a different

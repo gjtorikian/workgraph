@@ -71,6 +71,7 @@ export async function fetchReviewHead(
           "--quiet",
           "--no-tags",
           "--no-recurse-submodules",
+          "--no-write-fetch-head",
           fetch.remote,
           "+" + fetch.ref + ":refs/workgraph/review-head",
         ],

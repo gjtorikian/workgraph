@@ -86,6 +86,11 @@ import {
   taskFlags,
   type RunAction,
 } from "./taskPlan.ts";
+import {
+  runIsolated,
+  shellName,
+  unavailable,
+} from "../inspect-shell-extension.ts";
 import { inspectCopy, inspectRoot, removeInspectCopy } from "./inspectCopy.ts";
 import { fetchReviewHead, reviewHeadRoot } from "./reviewHead.ts";
 
@@ -218,6 +223,22 @@ function mentionedLinks(t: Task) {
 type Mentioned =
   | Awaited<ReturnType<typeof mentionedPull>>
   | { url: string; unavailable: true };
+async function readMentioned(
+  mentions: string[],
+): Promise<Mentioned[] | undefined> {
+  // A PR that GitHub does not give stays in the list as unavailable, so
+  // that the worker can say which data it does not have.
+  return mentions.length
+    ? await Promise.all(
+        mentions.map((url) =>
+          mentionedPull(process.env.WORKGRAPHD_STATE_DIR!, url).catch(() => ({
+            url,
+            unavailable: true as const,
+          })),
+        ),
+      )
+    : undefined;
+}
 // The name of the change of an edit from a task: the first line of its
 // instructions.
 function changeName(t: Task) {
@@ -1980,27 +2001,17 @@ export class Tasks {
           !t.review && latest(t).input === t.plan.description
             ? failureQuestion(t.plan)
             : undefined;
-        // A worker with no shell cannot read GitHub. The host reads the PRs
-        // that the request names. A worker with a shell reads them itself.
         const mentions =
-          t.review || (t.plan.mode === "inspect" && !t.plan.shell)
-            ? mentionedLinks(t)
-            : [];
-        if (t.review || checks || mentions.length) {
-          this.fetching.set(t.id, latest(t).run);
-          void this.fetchContext(t, deps, checks, mentions);
-        } else if (t.plan.mode === "workflow") {
+          t.review || t.plan.mode === "inspect" ? mentionedLinks(t) : [];
+        if (t.plan.mode === "workflow" && !t.review) {
           const controller = new AbortController();
           this.workflows.set(t.id, {
             controller,
             done: this.runWorkflow(t, deps, controller.signal),
           });
-        } else if (t.plan.mode === "inspect" && t.plan.shell) {
-          this.fetching.set(t.id, latest(t).run);
-          void this.copyThenRun(t, deps);
         } else {
           this.fetching.set(t.id, latest(t).run);
-          void this.fetchContext(t, deps);
+          void this.fetchContext(t, deps, checks, mentions);
         }
       } catch (e) {
         this.finish(
@@ -2186,17 +2197,7 @@ export class Tasks {
         this.run(t, [], g);
         return;
       }
-      // A PR that GitHub does not give stays in the list as unavailable, so
-      // that the worker can say which data it does not have.
-      const mentioned: Mentioned[] | undefined = mentions.length
-        ? await Promise.all(
-            mentions.map((url) =>
-              mentionedPull(process.env.WORKGRAPHD_STATE_DIR!, url).catch(
-                () => ({ url, unavailable: true as const }),
-              ),
-            ),
-          )
-        : undefined;
+      const mentioned = await readMentioned(mentions);
       if (checksUrl || !t.review) {
         const checks = checksUrl
           ? await inspectChecks(
@@ -2206,7 +2207,15 @@ export class Tasks {
           : undefined;
         if (!this.stopped && version(this.get(t.id)) === version(t)) {
           this.validate(t.plan, t.review, t.edits);
-          this.run(t, deps, g, undefined, checks, undefined, mentioned);
+          const copy =
+            t.plan.mode === "inspect" && t.plan.shell
+              ? await this.prepareInspection(t, mentioned)
+              : undefined;
+          if (copy) {
+            if (this.stopped || version(this.get(t.id)) !== version(t)) return;
+            this.validate(t.plan, t.review, t.edits);
+          }
+          this.run(t, deps, g, undefined, checks, copy, mentioned);
         }
         return;
       }
@@ -2268,7 +2277,7 @@ export class Tasks {
             ? e.message === "PR changed before review" && t.review
               ? movedReviewHint(t.review)
               : clean(e.message)
-            : checksUrl
+            : checksUrl || !t.review
               ? "Cannot start the inspection. Check Pi and the selected checkout."
               : "Cannot fetch the pinned PR patch. Check GitHub access and the PR revision.",
         );
@@ -2309,31 +2318,46 @@ export class Tasks {
     )
       review.private = true;
   }
-  // A read-only task with a shell never runs in the checkout of the
-  // operator. The task stays queued until its private copy is complete, so a
-  // restart can make the copy again.
-  private async copyThenRun(t: Task, deps: Task[]) {
+  // Supply objects for an explicitly named PR when it belongs to this
+  // checkout. A missing or unmatched origin still leaves the inline patch.
+  private inspectionHead(
+    root: string | undefined,
+    mentioned: Mentioned[] | undefined,
+  ) {
+    const pull = mentioned?.length === 1 ? mentioned[0] : undefined;
+    if (
+      !root ||
+      !pull ||
+      !("headSha" in pull) ||
+      !/^([a-f0-9]{40}|[a-f0-9]{64})$/.test(pull.headSha)
+    )
+      return;
+    const link = parsePullRequestUrl(pull.url);
+    const repo = repository(root);
+    if (!link || !repo || link.repository.toLowerCase() !== repo.toLowerCase())
+      return;
     try {
-      const g = await this.workerGuidance(t);
-      if (this.stopped || version(this.get(t.id)) !== version(t)) return;
-      const copy = await inspectCopy(t.plan.paths[0]!, inspectRoot(t.id));
-      if (!this.stopped && version(this.get(t.id)) === version(t)) {
-        this.validate(t.plan, t.review, t.edits);
-        this.run(t, deps, g, undefined, undefined, copy);
-      }
-    } catch (e) {
-      if (!this.stopped && version(this.get(t.id)) === version(t))
-        this.finish(
-          t,
-          "failed",
-          e instanceof HttpError
-            ? clean(e.message)
-            : "Cannot copy the workspace for the inspection. Check Git and the selected checkout.",
-        );
-    } finally {
-      if (this.fetching.get(t.id) === latest(t).run) this.fetching.delete(t.id);
-      if (!this.stopped) setImmediate(() => this.pump());
+      const { remote } = destination({ source: root, repo });
+      return {
+        remote,
+        ref: "refs/pull/" + link.url.split("/").at(-1) + "/head",
+        head: pull.headSha,
+      };
+    } catch {
+      return;
     }
+  }
+  private async prepareInspection(t: Task, mentioned?: Mentioned[]) {
+    const root = t.plan.paths[0];
+    const copy = await inspectCopy(
+      root,
+      inspectRoot(t.id),
+      this.inspectionHead(root, mentioned),
+    );
+    await runIsolated(copy.dir, "true", undefined, 5000).catch(() => {
+      throw new HttpError(409, unavailable);
+    });
+    return copy;
   }
   private run(
     t: Task,
@@ -2363,7 +2387,9 @@ export class Tasks {
     const cwd =
       t.review || drafting
         ? path.join(process.env.WORKGRAPHD_STATE_DIR!, "tasks", t.id)
-        : (copy?.dir ?? this.cwd(t));
+        : copy
+          ? path.dirname(copy.dir)
+          : this.cwd(t);
     if (t.review || drafting || !t.plan.paths.length)
       fs.mkdirSync(cwd, { recursive: true, mode: 0o700 });
     const inspect = !!source || t.plan.mode === "inspect";
@@ -2381,7 +2407,9 @@ export class Tasks {
       ...(copy
         ? {
             workspaceCommit: copy.commit,
-            githubRepository: repository(t.plan.paths[0]!),
+            githubRepository: t.plan.paths[0]
+              ? repository(t.plan.paths[0])
+              : undefined,
           }
         : {}),
       ...source,
@@ -2420,10 +2448,13 @@ export class Tasks {
             : "Patch-only review. No local checkout or tools. Keep scope notes brief. ")
         : t.review
           ? "Answer the question using the saved findings for the specified head. No new diff was fetched. Do not claim to have reviewed newer code. "
-          : inspect && !t.plan.paths.length
+          : inspect && !copy && !t.plan.paths.length
             ? "Answer from the supplied request alone. You have no tools or workspaces. Do not claim to have taken external actions. "
             : copy
-              ? "The workspace is a private copy of the checkout at the commit in workspaceCommit. Files that are not committed are absent. You have a shell. Use it to read, build and test in this copy, and to read GitHub. This task changes nothing: do not publish, push, post, comment, merge, send messages, or change external systems. Name the commit when your result depends on it. "
+              ? (copy.commit
+                  ? "The workspace is a private copy of the checkout at workspaceCommit. Uncommitted files are absent. Name the commit when your result depends on it. "
+                  : "The workspace is a private scratch directory. ") +
+                "Use inspect_shell with relative paths to read, build and test offline. You have no network or host credentials. Use supplied GitHub data. A named PR head may be available locally. Verify with git cat-file before using its SHA and explain any missing evidence. Do not publish, push, post, merge or change external systems. "
               : inspect
                 ? "Only inspect the named workspaces. No changes. "
                 : "Stay within the selected workspace. Do not publish, push, send messages, or change external systems. Check any edits and report what you verified. ") +
@@ -2470,16 +2501,23 @@ export class Tasks {
             ]
           : drafting
             ? ["--no-tools", "--thinking", "minimal"]
-            : t.review || (inspect && !t.plan.paths.length)
-              ? ["--no-tools"]
-              : [
+            : copy
+              ? [
+                  "--extension",
+                  fileURLToPath(
+                    new URL("../inspect-shell-extension.ts", import.meta.url),
+                  ),
                   "--tools",
-                  copy
-                    ? "read,grep,find,ls,bash"
-                    : inspect
+                  shellName,
+                ]
+              : t.review || (inspect && !t.plan.paths.length)
+                ? ["--no-tools"]
+                : [
+                    "--tools",
+                    inspect
                       ? "read,grep,find,ls"
                       : "read,grep,find,ls,bash,write,edit",
-                ]),
+                  ]),
       ],
       {
         cwd,
@@ -2493,7 +2531,9 @@ export class Tasks {
                 WORKGRAPHD_REVIEW_NOTICE: wrapUp!.marker,
                 WORKGRAPHD_REVIEW_WRAPUP_MS: String(wrapUp!.ms),
               }
-            : {},
+            : copy
+              ? { WORKGRAPHD_INSPECT_ROOT: copy.dir }
+              : {},
         ),
         detached: process.platform !== "win32",
         stdio: ["pipe", "pipe", "ignore"],

@@ -145,7 +145,7 @@ export function askPi(
 // command text, or a selection outside the host's own local inventory.
 async function infer(description: string) {
   const prompt =
-    'Return JSON only {"names":["literal repository name"],"readOnly":false,"shell":false}. Extract only the local repositories the user wants to work in. Keep each name as written, including organization when given. For comparisons include all repositories. Use [] for general tasks such as writing or research. Set readOnly true when the request changes no file in a repository, false otherwise. Set shell true when the request needs a command, a test run, Git history, GitHub or the network, and false when it is sufficient to read files. Do not perform the task. User request follows as JSON.\n' +
+    'Return JSON only {"names":["literal repository name"],"readOnly":false,"shell":false}. Extract only the local repositories the user wants to work in. Keep each name as written, including organization when given. For comparisons include all repositories. Use [] for general tasks such as writing or research. Set readOnly true when the request changes no file in a repository, false otherwise. Set shell true when the request needs a local command, a test run or Git history, and false when it is sufficient to read files. Do not perform the task. User request follows as JSON.\n' +
     JSON.stringify(description);
   const raw = await askPi(prompt);
   const value = JSON.parse(
@@ -208,8 +208,7 @@ function checkoutSnapshot(root: string) {
   return { baseCommit, baseBranch, githubRepository: repository(root) };
 }
 
-// A read-only task can have a shell only in a private copy, and only a Git
-// checkout root with a commit can supply one.
+// A named workspace needs a committed Git root for an isolated shell.
 function copyable(root: string) {
   try {
     return !!checkoutSnapshot(root);
@@ -222,9 +221,7 @@ export function bind(registry: Registry, req: PlanRequest): RunAction {
   const paths = [...new Set((req.paths ?? []).map(directory))];
   if (req.scratch && paths.length)
     throw new HttpError(400, "Choose a directory or scratch.");
-  // With no workspace there is nothing to keep unchanged. A read-only task
-  // with a shell is then a task in a private directory.
-  const readOnly = !!req.readOnly && !(req.shell && !paths.length);
+  const readOnly = !!req.readOnly;
   const projects = registry.list();
   const identities = paths.map((root) => {
     const st = fs.statSync(root);
@@ -253,7 +250,9 @@ export function bind(registry: Registry, req: PlanRequest): RunAction {
         : "standalone";
   // A comparison of several workspaces reads files only.
   const shell =
-    readOnly && !!req.shell && paths.length === 1 && copyable(paths[0]!);
+    readOnly &&
+    !!req.shell &&
+    (!paths.length || (paths.length === 1 && copyable(paths[0]!)));
   if (projectId && req.after?.length)
     throw new HttpError(
       400,
@@ -345,8 +344,7 @@ function directPull(description: string) {
 // No network access during planning. Only an explicit failure question about
 // a single PR in the selected checkout can request check data when started.
 export function failureQuestion(plan: RunAction) {
-  // A task with a shell reads the checks itself.
-  if (plan.mode !== "inspect" || plan.shell || plan.paths.length !== 1) return;
+  if (plan.mode !== "inspect" || plan.paths.length !== 1) return;
   const ref = directPull(plan.description);
   if (
     ref?.failure &&
@@ -415,8 +413,8 @@ export async function planTasks(
   const pr = req.scratch ? undefined : directPull(req.description);
   let readOnly = req.readOnly || pr?.readOnly;
   // An explicit request decides the tools. If it gives none, a question
-  // about a PR gets a shell, because the PR is on GitHub and not in the
-  // files. For a question about failed checks the host supplies the data.
+  // about a PR gets an offline shell to inspect Git history. For failed
+  // checks the host supplies the data.
   let shell =
     req.shell ??
     (!req.readOnly && pr?.readOnly && !pr.failure ? true : undefined);
@@ -554,10 +552,12 @@ function proposal(registry: Registry, req: PlanRequest) {
               ? " · PR by request"
               : "")
       : action.mode === "inspect"
-        ? failureQuestion(action)
+        ? !action.shell && failureQuestion(action)
           ? "Read-only inspection · GitHub checks and failure excerpts"
           : action.shell
-            ? "Read-only inspection · shell in a private copy"
+            ? paths.length
+              ? "Read-only inspection · shell in a private copy"
+              : "Read-only inspection · isolated shell in a private directory"
             : "Read-only inspection"
         : paths.length
           ? "Pi in checkout · can edit"

@@ -935,7 +935,7 @@ components:
         after: { $ref: '#/components/schemas/Prerequisites' }
         scratch: { type: boolean }
         readOnly: { type: boolean, description: Keep the workspace unchanged. With no shell the task reads files only. }
-        shell: { type: boolean, description: Give a read-only task a shell. The shell runs in a private copy of one Git checkout. With no workspace the task runs in a private directory. }
+        shell: { type: boolean, description: Give a read-only task an isolated offline shell. The shell runs in a private copy of one Git checkout. With no workspace the task runs in a private directory. }
     TaskPlans:
       type: object
       required: [hostId, choices]
@@ -966,7 +966,7 @@ components:
         kind: { const: run }
         description: { $ref: '#/components/schemas/Text' }
         mode: { enum: [workflow, inspect, standalone] }
-        shell: { const: true, description: An inspection with a shell in a private copy of the checkout. The checkout does not change. }
+        shell: { const: true, description: An isolated offline shell in a private checkout copy or scratch directory. }
         paths: { $ref: '#/components/schemas/Paths' }
         projectId: { $ref: '#/components/schemas/Id' }
         workspaceVersion: { $ref: '#/components/schemas/Id' }

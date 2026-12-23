@@ -8,6 +8,7 @@ import {
   type Scratch,
 } from "../testStore.ts";
 import { retained } from "../fixtures/retained.ts";
+import { runIsolated, unavailable } from "../inspect-shell-extension.ts";
 import { Journal, hash } from "./journal.ts";
 import { Observer, eventsOf } from "./observer.ts";
 import { validator } from "./commands.ts";
@@ -4839,7 +4840,17 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
     expect(fs.existsSync(file("unexpected-write"))).toBe(false);
   }, 60000);
 
-  it("uses the planner to select review instructions for a custom PR inspection without granting tools", async () => {
+  const canIsolate = async () =>
+    process.platform === "darwin" ||
+    (await runIsolated(tmp.root, "true").then(
+      () => true,
+      () => false,
+    ));
+
+  it("uses the planner to select review instructions for a custom PR inspection without granting tools", async ({
+    skip,
+  }) => {
+    if (!(await canIsolate())) skip(unavailable);
     const repo = path.join(tmp.repo("custom-review"), "widget");
     committed(repo);
     const file = (name: string) => path.join(tmp.root, name);
@@ -4858,6 +4869,16 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
 echo "$*" > "${file("flags")}"
 cat > "${file("input")}"
 echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}}'
+`,
+    );
+    fs.writeFileSync(
+      file("gh"),
+      `#!/bin/sh
+case "$2" in
+ view) echo '{"url":"${reviewUrl}","title":"Example PR"}';;
+ diff) echo 'example patch';;
+ *) exit 1;;
+esac
 `,
     );
     await up(true);
@@ -4886,6 +4907,7 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
       }
       expect(done.result).toBe("Done.");
       const prompt = fs.readFileSync(file("input"), "utf8");
+      expect(prompt).toContain("example patch");
       expect(prompt.includes("Apply team review criteria.")).toBe(
         intent === "review",
       );
@@ -4893,13 +4915,16 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
         intent === "task",
       );
       expect(fs.readFileSync(file("flags"), "utf8")).toContain(
-        "--tools read,grep,find,ls,bash",
+        "--tools inspect_shell",
       );
       fs.unlinkSync(file("input"));
     }
   }, 15000);
 
-  it("gives a read-only task a shell only in a private copy of the checkout", async () => {
+  it("gives a read-only task a shell only in a private copy of the checkout", async ({
+    skip,
+  }) => {
+    if (!(await canIsolate())) skip(unavailable);
     const repo = path.join(tmp.repo("inspected"), "widget");
     committed(repo);
     fs.writeFileSync(path.join(repo, "draft.txt"), "not committed\n");
@@ -4909,9 +4934,15 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
       `#!/bin/sh
 set -e
 case " $* " in
- *" --tools read,grep,find,ls,bash "*) ;;
+ *" --tools inspect_shell "*) ;;
  *) echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Files only"}]}}'; exit 0;;
 esac
+cd "$WORKGRAPHD_INSPECT_ROOT"
+if ! test -d .git; then
+ cat >/dev/null
+ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Scratch"}]}}'
+ exit 0
+fi
 pwd >> '${capture}.cwd'
 cat > '${capture}.input'
 test -f notes.txt
@@ -5019,15 +5050,22 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
     expect(failing.choices[0].label).toBe("Read-only inspection");
     expect(failing.choices[0].action.shell).toBeUndefined();
 
-    // With no workspace there is nothing to keep unchanged.
+    // A scratch inspection must never become a writable standalone task.
     const scratch = await preview({
       scratch: true,
       description: "List the open PRs of example/demo",
       readOnly: true,
       shell: true,
     });
-    expect(scratch.choices[0].action.mode).toBe("standalone");
-    expect(scratch.choices[0].action.shell).toBeUndefined();
+    expect(scratch.choices[0].action).toMatchObject({
+      mode: "inspect",
+      shell: true,
+    });
+
+    const startScratch = await submit(scratch.choices[0].action);
+    expect(
+      (await waitFor(startScratch.body.results[0].issueId, "delivered")).result,
+    ).toBe("Scratch");
 
     // A folder outside Git has no commit to copy.
     const folder = path.join(tmp.repo("plain"), "notes");
