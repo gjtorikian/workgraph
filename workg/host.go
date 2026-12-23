@@ -251,6 +251,24 @@ func taskCapacityLines(c *client.TaskCapacity, issues []client.Issue) []string {
 	}
 	return lines
 }
+
+// Automatic PR reviews use a separate queue. Neither the project coordinator
+// count nor the host task capacity includes them. A card can stay in Reviewing
+// after the reviewer exits, so count only its current execution.
+func activeProjectReviews(issues []client.Issue) int {
+	count := 0
+	for _, i := range issues {
+		if i.Task != nil || val(i.Current, "role") != "pr-reviewer" {
+			continue
+		}
+		switch val(i.Current, "state") {
+		case "queued", "working", "quiet":
+			count++
+		}
+	}
+	return count
+}
+
 func hostStatus() error {
 	s, e := cli.Work(ctx, false)
 	if e != nil {
@@ -277,6 +295,7 @@ func hostStatus() error {
 		}
 	}
 	items := inboxItems(s.Issues, false)
+	reviews := activeProjectReviews(s.Issues)
 	for _, i := range items {
 		switch group(i) {
 		case "Needs you":
@@ -306,6 +325,7 @@ func hostStatus() error {
 		"workgraphd · " + mode,
 		fmt.Sprintf("%d projects · %d unavailable", len(s.Projects), stale),
 		fmt.Sprintf("Project coordinators · %d running · %d paused", running, paused),
+		fmt.Sprintf("Project PR reviews · %d queued or running", reviews),
 		fmt.Sprintf("Inbox · %d items · %d need you · %d ready", len(items), needs, ready),
 		fmt.Sprintf("%d notices", len(s.Notices)), "Rex · " + rexState, "Slack bot · " + slack,
 	}
@@ -316,7 +336,7 @@ func hostStatus() error {
 	}
 	return listResult(obj{
 		"hostId": s.HostID, "mode": mode, "projects": len(s.Projects),
-		"running": running, "paused": paused, "unavailable": stale,
+		"running": running, "activeReviews": reviews, "paused": paused, "unavailable": stale,
 		"items": len(items), "attention": attention, "needsYou": needs, "ready": ready, "notices": len(s.Notices),
 		"hostNotices": s.Notices, "taskCapacity": s.Capacity,
 		"rex": rexState, "slackLastSeen": cli.Meta.SlackLastSeen, "slackReactions": cli.Meta.SlackReactions, "lines": lines,

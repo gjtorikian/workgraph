@@ -30,8 +30,8 @@ make install
 
 This command does these steps:
 
-1. It stops if work is in progress on the host.
-2. It builds `workg` into `~/.local/bin`.
+1. It builds the client and packs the daemon.
+2. It checks for project coordinators, host tasks and active PR reviews before replacing the installation. It installs `workg` in `~/.local/bin`.
 3. It puts a packed copy of the daemon in `~/.local/lib/workgraphd`.
 4. It starts the service again, if the service runs that copy.
 5. It installs the palette with `workg rex install`.

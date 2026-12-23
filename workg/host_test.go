@@ -11,6 +11,21 @@ import (
 	"github.com/gjtorikian/workgraph/workg/client"
 )
 
+func TestActiveProjectReviews(t *testing.T) {
+	review := func(state string) client.Issue {
+		return client.Issue{State: "reviewing", Current: client.Object{"role": "pr-reviewer", "state": state}}
+	}
+	task := review("working")
+	task.Task = &client.Task{State: "working"}
+	issues := []client.Issue{
+		review("working"), review("queued"), review("quiet"), review("succeeded"), review("failed"), task,
+		{State: "reviewing"}, {Current: client.Object{"role": "reviewer", "state": "working"}},
+	}
+	if got := activeProjectReviews(issues); got != 3 {
+		t.Fatalf("got %d active project reviews, want 3", got)
+	}
+}
+
 func TestPhoneProjects(t *testing.T) {
 	var projects []client.Project
 	for i := range 30 {

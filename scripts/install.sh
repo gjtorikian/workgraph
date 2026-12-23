@@ -35,20 +35,23 @@ if [ "$restart" = 1 ] && command -v launchctl >/dev/null 2>&1 &&
   service=1
 fi
 
-# A restart stops the workers. Do not replace the daemon while a task runs.
-if [ "$service" = 1 ] && [ "$force" = 0 ] && [ -x "$bin/workg" ]; then
-  running=$("$bin/workg" status --json 2>/dev/null |
-    python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["taskCapacity"]["running"]+d["running"])' 2>/dev/null || echo unknown)
+# Use the new client even on upgrades. Older clients omitted project PR
+# reviews. Check after building and again before interrupting any workers.
+check_idle() {
+  if [ "$force" = 1 ]; then return; fi
+  running=$("$1" status --json 2>/dev/null |
+    python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["taskCapacity"]["running"]+d["running"]+d["activeReviews"])' 2>/dev/null || echo unknown)
   if [ "$running" != 0 ]; then
     echo "Work in progress on this host ($running). Wait, or use --force." >&2
     exit 1
   fi
-fi
+}
 
 # Build each part before the installed files change.
 mkdir -p "$cache" "$bin" "$lib"
 go build -trimpath -o "$cache/workg" ./workg
 package=$(cd workgraphd && npm pack --silent --pack-destination "$cache" | tail -n 1)
+if [ "$service" = 1 ]; then check_idle "$cache/workg"; fi
 
 # tar adds and replaces files. A file that left the source stays on disk.
 tar -xzf "$cache/$package" -C "$lib" --strip-components=1
@@ -59,6 +62,7 @@ fi
 mv "$cache/workg" "$bin/workg"
 
 if [ "$service" = 1 ]; then
+  check_idle "$bin/workg"
   launchctl kickstart -k "$job"
   # The next step reads the host. Wait until the new daemon answers.
   tries=0
