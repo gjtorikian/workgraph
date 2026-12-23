@@ -415,6 +415,11 @@ const identity = (t: Task) => ({
   role: "agent",
 });
 const version = (t: Task) => hash(t.id, t.revision);
+// Halt is the only action on a live attempt. Keep its target stable from
+// queueing through context fetch and launch, while a retry gets a new run.
+// Internal async guards still compare the exact persisted revision.
+const targetVersion = (t: Task) =>
+  running(t) ? hash(t.id, "attempt", latest(t).run) : version(t);
 function terminate(child: ChildProcess) {
   if (child.pid && process.platform !== "win32") {
     try {
@@ -814,7 +819,7 @@ export class Tasks {
               : {}),
           };
     return {
-      target: { projectId: TASKS, issueId: t.id, version: version(t) },
+      target: { projectId: TASKS, issueId: t.id, version: targetVersion(t) },
       ...(push
         ? {
             pushStatus:
@@ -1916,7 +1921,7 @@ export class Tasks {
       if (!target) throw new HttpError(400, "Choose a task.");
       t = this.get(target.issueId);
       if (
-        version(t) !== target.version ||
+        targetVersion(t) !== target.version ||
         !this.card(t).actions.includes(action.kind)
       )
         throw new HttpError(409, "Task changed. Refresh before submitting.");

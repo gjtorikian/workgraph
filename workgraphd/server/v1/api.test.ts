@@ -3839,7 +3839,11 @@ esac
     expect(
       (await submit({ kind: "resume", target: halted.issue.target })).status,
     ).toBe(200);
-    await waitFor(id, "working");
+    const resumed = await waitFor(id, "working");
+    expect(resumed.issue.target.version).not.toBe(running.issue.target.version);
+    expect(
+      (await submit({ kind: "halt", target: running.issue.target })).status,
+    ).toBe(409);
     await stop();
     await up(true);
     const recovered = await waitFor(id, "interrupted");
@@ -3960,6 +3964,7 @@ esac
       `#!/bin/sh
 set -e
 echo invoked >> '${launched}'
+if test -f '${launched}.hold'; then exec sleep 60; fi
 echo " $* " | grep -q -- ' --tools read,grep,find,ls '
 input=$(cat)
 echo "$input" | grep -q '"githubChecks":'
@@ -3989,6 +3994,23 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
     );
     expect((await waitFor(id, "halted")).issue.task.state).toBe("halted");
     expect(fs.readFileSync(launched, "utf8").trim()).toBe("invoked");
+    // Stop from the card seen during context fetch, after the worker starts.
+    fs.writeFileSync(paused, "");
+    fs.writeFileSync(launched + ".hold", "");
+    const last = await start();
+    const fetching = await waitFor(last, "working");
+    fs.unlinkSync(paused);
+    await vi.waitFor(
+      () =>
+        expect(
+          fs.readFileSync(launched, "utf8").trim().split("\n"),
+        ).toHaveLength(2),
+      { timeout: 5000 },
+    );
+    expect(
+      (await submit({ kind: "halt", target: fetching.issue.target })).status,
+    ).toBe(200);
+    await waitFor(last, "halted");
   });
   it("runs independent directories and inspections but serializes overlapping writes", async () => {
     mockPi();
