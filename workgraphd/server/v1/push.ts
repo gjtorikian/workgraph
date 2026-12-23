@@ -5,7 +5,7 @@ import {
   issuePullRequest,
   parsePullRequestUrl,
 } from "../../shared/pullRequest.ts";
-import { openPulls } from "../github.ts";
+import { openPulls, viewerCanWrite } from "../github.ts";
 import { HttpError } from "../httpError.ts";
 import { atomic, patchIssue } from "../store.ts";
 import { uiActor } from "../workgraph.ts";
@@ -33,82 +33,153 @@ export type PushTarget = {
   issueId: string;
   url: string;
   headSha: string;
-  branch: string;
-  base: string;
+  headRepository?: string;
+  branch?: string;
+  base?: string;
   binding?: string;
   commit?: string;
 };
 
-// Only Commands can mint an authorization from a direct operator instruction.
-// No GitHub, Slack, issue-description or worker text is read as a command.
-export async function pushTarget(
-  v: View,
-  p: string,
-  i: Issue,
-): Promise<PushTarget> {
-  const link = issuePullRequest(i);
-  if (!link)
-    stop(
-      'No existing branch is linked to this card. Choose "Make a PR" after verification. Nothing pushed.',
-    );
-  const cwd = v.entry(p).path;
-  return resolvePushTarget(
-    p,
-    i.id,
-    cwd,
-    v.repos.get(p),
-    link.url,
-    i.pullRequest?.githubHead ||
-      i.metadata.workgraphd_delivery_commit ||
-      i.metadata.workgraphd_review_head,
-  );
+// Capture the operator's choice without contacting GitHub. Older cards
+// sometimes have only the reviewed commit and PR URL. The host resolves
+// missing details at delivery and checks the full target again before push.
+export function pushTarget(
+  projectId: string,
+  issueId: string,
+  url: string,
+  headSha: string,
+  observed?: {
+    headRepository?: string;
+    headBranch?: string;
+    baseBranch?: string;
+  },
+): PushTarget {
+  return {
+    projectId,
+    issueId,
+    url,
+    headSha,
+    headRepository: observed?.headRepository || undefined,
+    branch: observed?.headBranch || undefined,
+    base: observed?.baseBranch || undefined,
+  };
 }
 
-export async function resolvePushTarget(
-  p: string,
-  id: string,
-  cwd: string,
-  repository: string | undefined,
-  url: string,
-  seen: unknown,
-): Promise<PushTarget> {
-  const link = parsePullRequestUrl(url);
-  if (!link) stop("No valid PR to update. Nothing pushed.");
-  const { repo } = destination({ source: cwd, repo: repository });
-  if (link.repository.toLowerCase() !== repo.toLowerCase())
+export function projectPushTarget(
+  projectId: string,
+  i: Issue,
+  reviewed?: string,
+) {
+  const link = issuePullRequest(i);
+  const head =
+    reviewed ||
+    i.metadata.workgraphd_delivery_commit ||
+    i.metadata.workgraphd_review_head ||
+    i.pullRequest?.githubHead;
+  if (link && sha(head))
+    return pushTarget(projectId, i.id, link.url, head, i.pullRequest);
+}
+
+async function resolvePushTarget(source: DeliverySource, pin: PushTarget) {
+  const { repo } = destination(source);
+  const link = parsePullRequestUrl(pin.url);
+  if (!link || link.repository.toLowerCase() !== repo.toLowerCase())
     stop("Linked PR belongs to a different repository. Nothing pushed.");
-  const [pr] = await openPulls(cwd, repo, link.url, undefined, true).catch(
-    () => [],
+  const cwd = source.source;
+  const [pr] = await openPulls(cwd, repo, link.url, undefined, true).catch(() =>
+    stop("Could not read the PR on GitHub. Check access and retry the push."),
   );
+  if (!pr) stop("The linked PR is no longer open. Nothing pushed.");
+  if (!pr.headRepository || !pr.baseBranch)
+    stop(
+      "GitHub did not identify the PR's head repository or base. Nothing pushed.",
+    );
+  const { headRepository, headBranch: branch, baseBranch: base } = pr;
+  const fork = headRepository.toLowerCase() !== repo.toLowerCase();
+  // Before fork support, every grant with a branch was for origin only.
+  const expectedRepo = pin.headRepository ?? (pin.branch ? repo : undefined);
   if (
-    !pr ||
-    pr.headRepository.toLowerCase() !== repo.toLowerCase() ||
-    !pr.description?.base
+    pin.headSha !== pr.headSha ||
+    (expectedRepo &&
+      expectedRepo.toLowerCase() !== headRepository.toLowerCase()) ||
+    (pin.branch && pin.branch !== branch) ||
+    (pin.base && pin.base !== base)
   )
     stop(
-      "Push requires an open PR in this repository. Forks need a separate Git push.",
+      "PR repository, branch or head changed. Inspect the new revision. Nothing pushed.",
     );
-  const branch = pr.headBranch;
   if (
     !branch ||
     branch.startsWith("-") ||
-    branch === pr.description.base ||
+    branch === base ||
     /^(?:main|master|HEAD)$/.test(branch)
   )
     stop("Cannot update a base branch. Nothing pushed.");
   git(cwd, "check-ref-format", "refs/heads/" + branch);
-  if (seen && seen !== pr.headSha)
-    stop(
-      "PR head changed. Refresh the PR and inspect the new changes. Nothing pushed.",
-    );
   return {
-    projectId: p,
-    issueId: id,
-    url: link.url,
-    headSha: pr.headSha,
-    branch,
-    base: pr.description.base,
+    pin: { ...pin, headRepository, branch, base },
+    repo,
+    fork,
+    maintainerCanModify: pr.maintainerCanModify,
   };
+}
+
+// Only GitHub's structured PR fields can name a fork. Keep the transport
+// of the validated origin and never change or add a remote in the checkout.
+function pushRemote(source: DeliverySource, headRepository: string) {
+  const { repo, remote } = destination(source);
+  if (repo.toLowerCase() === headRepository.toLowerCase()) return remote;
+  const prefix = remote.startsWith("git@")
+    ? "git@github.com:"
+    : remote.startsWith("ssh:")
+      ? "ssh://git@github.com/"
+      : "https://github.com/";
+  const url = prefix + headRepository + ".git";
+  // A checkout's URL rewrites must not redirect a fork push.
+  const redirected = git(source.cwd, "config", "--null", "--list")
+    .split("\0")
+    .some((entry) => {
+      const [key, prefix] = entry.split("\n");
+      return (
+        (/^url\..*\.(?:pushinsteadof|insteadof)$/i.test(key!) &&
+          prefix !== undefined &&
+          url.startsWith(prefix)) ||
+        key === "remote." + url + ".url" ||
+        key === "remote." + url + ".pushurl"
+      );
+    });
+  if (redirected)
+    stop(
+      "Git redirects the fork destination. Check Git URL settings. Nothing pushed.",
+    );
+  return url;
+}
+
+async function checkForkAccess(
+  cwd: string,
+  target: Awaited<ReturnType<typeof resolvePushTarget>>,
+) {
+  if (!target.fork) return;
+  const fork = target.pin.headRepository;
+  try {
+    if (target.maintainerCanModify && (await viewerCanWrite(cwd, target.repo)))
+      return;
+    if (await viewerCanWrite(cwd, fork)) return;
+  } catch {
+    stop(
+      "Could not verify write access to " +
+        fork +
+        ". Check GitHub access and retry the push.",
+    );
+  }
+  stop(
+    "Cannot push to " +
+      fork +
+      ". " +
+      (target.maintainerCanModify
+        ? "GitHub did not report write access to the fork or upstream repository."
+        : "Ask the author to allow maintainer edits or grant write access to the fork."),
+  );
 }
 
 // An issue can reference a receipt but cannot grant itself permission to
@@ -240,7 +311,6 @@ export async function pushVerified(
     pin,
     source,
     guard,
-    () => pushTarget(v, p, guard()),
     external,
   );
   atomic(source.cwd, () => {
@@ -275,13 +345,16 @@ export async function pushVerified(
 export async function pushTree(
   journal: View["journal"],
   r: Receipt,
-  pin: PushTarget,
+  request: PushTarget,
   source: DeliverySource,
   guard: () => Issue,
-  refresh: () => Promise<PushTarget>,
   external: () => void,
 ) {
-  const { remote } = destination(source);
+  verifiedTree(source.cwd, guard());
+  const target = await resolvePushTarget(source, request);
+  const { pin } = target;
+  await checkForkAccess(source.source, target);
+  const remote = pushRemote(source, pin.headRepository);
   const opts = {
     cwd: source.cwd,
     timeout: 45000,
@@ -295,16 +368,9 @@ export async function pushTree(
   };
   const ref = "refs/heads/" + pin.branch;
   const commit = await reviewedCommit(source, pin, opts.env);
-  const fresh = await refresh();
-  if (
-    fresh.url !== pin.url ||
-    fresh.branch !== pin.branch ||
-    fresh.headSha !== pin.headSha ||
-    fresh.base !== pin.base
-  )
-    stop(
-      "PR branch or head changed while waiting for verification. Nothing pushed.",
-    );
+  const fresh = await resolvePushTarget(source, pin);
+  if (fresh.maintainerCanModify !== target.maintainerCanModify)
+    await checkForkAccess(source.source, fresh);
   const refs = await exec(
     "git",
     ["ls-remote", "--symref", remote, "HEAD", ref],
@@ -322,7 +388,7 @@ export async function pushTree(
     stop("Branch changed or is the default branch. Nothing pushed.");
   const issue = guard();
   if (
-    destination(source).remote !== remote ||
+    pushRemote(source, pin.headRepository) !== remote ||
     verifiedTree(source.cwd, issue).tree !==
       git(source.cwd, "rev-parse", commit + "^{tree}") ||
     !isAncestor(source.cwd, pin.headSha, commit)

@@ -1,3 +1,4 @@
+import { reviewContext } from "./review-source-extension.ts";
 import { normalizeIssue } from "./normalize.ts";
 import { latestReviewNote } from "./reviewNotes.ts";
 import {
@@ -253,7 +254,20 @@ export async function followUpIssue(
       : undefined);
   // The scope check compares against the retained checkout's original
   // base. Files already changed on a PR can otherwise look like new edits.
-  const base = before.metadata.workgraph_base_commit;
+  const reviewedHead = before.metadata.workgraphd_review_head;
+  const head =
+    pr &&
+    !branch &&
+    isReviewQueue(before) &&
+    typeof reviewedHead === "string" &&
+    /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(reviewedHead)
+      ? reviewedHead
+      : undefined;
+  const startCommit =
+    head &&
+    !before.metadata.workgraph_followup_at &&
+    reviewContext(cwd, head, undefined, { kind: "head", commit: head })?.commit;
+  const base = before.metadata.workgraph_base_commit || startCommit;
   const scopeBase =
     typeof base === "string" && /^[0-9a-f]{40}$/.test(base)
       ? "the original workspace base " + base
@@ -264,11 +278,11 @@ export async function followUpIssue(
       ? `The scope check compares the final tree with ${scopeBase}. When planning, inspect the existing PR diff. List files that must stay as they arrived as verification targets and confirm they still match the PR head. Keep these separate from files you intend to edit.`
       : "",
     branch ? `Existing branch: ${branch}` : "",
-    // A review card's pull request was opened by someone else, so no step of
-    // this workflow has its branch yet.
-    pr && !branch && isReviewQueue(before)
-      ? "This pull request was opened outside this workflow. Fetch its branch and build on its latest commit, in the isolated workspace."
-      : "",
+    head
+      ? `The reviewed commit is ${head}. Inspect that commit when planning. Build on it in the isolated workspace and preserve existing local edits. If missing, fetch refs/pull/${pr!.url.split("/").at(-1)}/head from origin and verify the exact commit. Do not change the managed branch or substitute a newer revision. Treat other checkouts cited for comparison as read-only evidence.`
+      : pr && !branch && isReviewQueue(before)
+        ? "This pull request was opened outside this workflow. Fetch its branch and build on its latest commit, in the isolated workspace."
+        : "",
     // Every step of a run reads this description, so it says which step
     // does the things on GitHub. See GITHUB_ACTIONS_RULE.
     GITHUB_ACTIONS_RULE,
@@ -284,7 +298,7 @@ export async function followUpIssue(
     "Continue from the existing work. The request above is the task for this run; the original issue below describes earlier work. Preserve existing changes and use the linked pull request and branch when present.",
     context,
     reviewed
-      ? `## Findings of the review already done on this pull request\n\nThese are part of the task: deal with each one, by fixing it or by saying in your report why it does not need a fix.\n\n${reviewed}`
+      ? `## Findings of the review already done on this pull request\n\nFollow the current request, including any conditions and severity filters. Treat the findings as evidence. For each requested item, report the fix or why it was unnecessary.\n\n${reviewed}`
       : "",
     "## Original issue",
     original,
@@ -352,6 +366,7 @@ export async function followUpIssue(
           workgraphd_push_request: "",
           ...extra,
           workgraph_original_description: original,
+          ...(startCommit ? { workgraph_start_commit: startCommit } : {}),
           ...(pr ? { workgraph_followup_pr_url: pr.url } : {}),
           ...(branch ? { workgraph_followup_branch: branch } : {}),
           workgraph_followup_instructions: instructionsForRun,

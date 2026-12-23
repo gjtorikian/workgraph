@@ -73,6 +73,9 @@ export interface PullRequestStatus {
   mergedAt: string | null;
   checkedAt: string;
   githubHead?: string;
+  headRepository?: string;
+  headBranch?: string;
+  baseBranch?: string;
   checks?: "passing" | "failing" | "pending" | "none" | "unknown";
   checksFailed?: number;
   checksTotal?: number;

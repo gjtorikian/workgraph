@@ -75,6 +75,9 @@ type PR struct {
 	Head           string `json:"headSha,omitempty"`
 	State          string `json:"state"`
 	GitHubHead     string `json:"githubHead,omitempty"`
+	HeadRepository string `json:"headRepository,omitempty"`
+	HeadBranch     string `json:"headBranch,omitempty"`
+	BaseBranch     string `json:"baseBranch,omitempty"`
 	Changed        bool   `json:"changed,omitempty"`
 	CheckedAt      string `json:"checkedAt,omitempty"`
 	MergedAt       string `json:"mergedAt,omitempty"`

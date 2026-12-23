@@ -54,11 +54,22 @@ async function cacheFile() {
 
 describe("GitHub PR status lookup", () => {
   it("queries the exact URL, including PRs no longer in the open list", async () => {
-    const runner = vi.fn(async () => JSON.stringify(status("MERGED")));
+    const runner = vi.fn(async () =>
+      JSON.stringify({
+        ...status("MERGED"),
+        headRepositoryOwner: { login: "someone" },
+        headRepository: { name: "renamed" },
+        headRefName: "fix/list-filters",
+        baseRefName: "main",
+      }),
+    );
     restoreGh = setGhRunner(runner);
     expect(await fetchGithubPullRequest("/repo", `${URL}/files`)).toMatchObject(
       {
         ...status("MERGED"),
+        headRepository: "someone/renamed",
+        headBranch: "fix/list-filters",
+        baseBranch: "main",
         checkedAt: expect.any(String),
       },
     );
@@ -67,7 +78,7 @@ describe("GitHub PR status lookup", () => {
       "view",
       URL,
       "--json",
-      "url,state,mergedAt,headRefOid,statusCheckRollup,reviewDecision,mergeStateStatus,isDraft,comments,reviews",
+      "url,state,mergedAt,headRefOid,headRefName,headRepository,headRepositoryOwner,baseRefName,statusCheckRollup,reviewDecision,mergeStateStatus,isDraft,comments,reviews",
       "--jq",
       ".comments |= length | .reviews |= length",
     ]);

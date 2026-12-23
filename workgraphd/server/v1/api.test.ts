@@ -1839,7 +1839,14 @@ describe("manual delivery", { timeout: 15_000 }, () => {
 esac`;
   // Real Git objects and a bare, file-only remote. The two network commands
   // are redirected only in this test host. GitHub never receives a request.
-  async function result(fail = false, linked = false) {
+  async function result(
+    fail = false,
+    linked = false,
+    fork?: {
+      maintainerCanModify: boolean;
+      permissions?: Record<string, string>;
+    },
+  ) {
     fs.writeFileSync(
       path.join(tmp.root, "pi"),
       "#!/bin/sh\n" + draftPi + "\nexit 1\n",
@@ -1923,16 +1930,23 @@ esac`;
     const binary = execFileSync("sh", ["-c", "command -v git"], {
       encoding: "utf8",
     }).trim();
+    // Only the network operations need routing. Starting Node for every
+    // local Git read can exhaust the queued delivery timeout under load.
     fs.writeFileSync(
       path.join(tmp.root, "git"),
-      `#!/usr/bin/env node
+      `#!/bin/sh
+case "$1" in
+  ls-remote|push) ;;
+  *) exec ${JSON.stringify(binary)} "$@" ;;
+esac
+exec node - "$@" <<'ROUTE'
 const fs=require('fs'), cp=require('child_process');
-let args=process.argv.slice(2);
-if(["ls-remote","push"].includes(args[0])){
-  fs.appendFileSync(${JSON.stringify(log)},args[0]+"\\n");
-  args=args.map(x=>x==="https://github.com/example/demo.git"?${JSON.stringify(bare)}:x);
-}
+const upstream = ["https://github.com/example/demo.git", "git@github.com:example/demo.git"];
+const fork = ["https://github.com/contributor/renamed.git", "git@github.com:contributor/renamed.git"];
+const args=process.argv.slice(2).map(x=>upstream.includes(x)?${JSON.stringify(bare)}:fork.includes(x)?${JSON.stringify(bare + "-fork")}:x);
+fs.appendFileSync(${JSON.stringify(log)},args[0]+"\\n");
 process.exit(cp.spawnSync(${JSON.stringify(binary)},args,{stdio:"inherit"}).status??1);
+ROUTE
 `,
       { mode: 0o700 },
     );
@@ -1940,7 +1954,13 @@ process.exit(cp.spawnSync(${JSON.stringify(binary)},args,{stdio:"inherit"}).stat
       path.join(tmp.root, "gh"),
       `#!/usr/bin/env node
 const fs=require('fs'), cp=require('child_process');
+if(process.argv[2]==="repo"&&process.argv[3]==="view"&&${linked}){
+  const permissions=JSON.parse(fs.readFileSync(${JSON.stringify(path.join(tmp.root, "permissions.json"))}));
+  console.log(JSON.stringify({viewerPermission:permissions[process.argv[4]]||"READ"}));process.exit(0);
+}
 if(process.argv[2]==="pr"&&process.argv[3]==="view"&&${linked}){
+  if(process.argv.includes("--json")&&process.argv[6].includes("maintainerCanModify"))fs.appendFileSync(${JSON.stringify(path.join(tmp.root, "delivery-lookup"))},"read");
+
   const pr={url:"https://github.com/example/demo/pull/7",state:"OPEN",headRepositoryOwner:{login:"example"},headRepository:{name:"demo"},headRefName:"pr-7",headRefOid:${JSON.stringify(baseCommit)},baseRefName:"main",baseRefOid:${JSON.stringify(baseCommit)}};
   const overrides=${JSON.stringify(path.join(tmp.root, "head.json"))};
   console.log(JSON.stringify({...pr,...(fs.existsSync(overrides)?JSON.parse(fs.readFileSync(overrides)):{} )}));process.exit(0);
@@ -1955,6 +1975,22 @@ console.log(JSON.stringify({html_url:"https://github.com/example/demo/pull/7",he
 `,
       { mode: 0o700 },
     );
+    const forkRemote = bare + "-fork";
+    if (fork) {
+      fs.cpSync(bare, forkRemote, { recursive: true });
+      fs.writeFileSync(
+        path.join(tmp.root, "head.json"),
+        JSON.stringify({
+          headRepositoryOwner: { login: "contributor" },
+          headRepository: { name: "renamed" },
+          maintainerCanModify: fork.maintainerCanModify,
+        }),
+      );
+      fs.writeFileSync(
+        path.join(tmp.root, "permissions.json"),
+        JSON.stringify(fork.permissions ?? {}),
+      );
+    }
     await up(true, {
       PWUI_TRIAGE: "0",
       GIT_ALLOW_PROTOCOL: "file",
@@ -1964,11 +2000,24 @@ console.log(JSON.stringify({html_url:"https://github.com/example/demo/pull/7",he
     const pathFor = "/projects/demo/issues/" + change;
     const calls = () =>
       fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n") : [];
-    return { git, bare, change, legacy, pathFor, stamp, proof, calls };
+    const lookedUp = () =>
+      fs.existsSync(path.join(tmp.root, "delivery-lookup"));
+    return {
+      git,
+      bare,
+      change,
+      legacy,
+      pathFor,
+      stamp,
+      proof,
+      calls,
+      forkRemote,
+      lookedUp,
+    };
   }
   const submit = (action: object, commandId = randomUUID()) =>
     post({ hostId, commandId, action });
-  it.each(["manual", "queued", "moved"])(
+  it.each(["manual", "queued", "moved", "retargeted", "offline"])(
     "publishes a private review edit only from its verified tree (%s)",
     { timeout: 30_000 },
     async (mode) => {
@@ -2041,6 +2090,15 @@ console.log(JSON.stringify({html_url:"https://github.com/example/demo/pull/7",he
       expect(
         (await submit({ ...action, pushReviewedHead: "f".repeat(40) })).status,
       ).toBe(409);
+      if (mode === "offline") {
+        fs.renameSync(
+          path.join(tmp.root, "gh"),
+          path.join(tmp.root, "gh.saved"),
+        );
+        fs.writeFileSync(path.join(tmp.root, "gh"), "#!/bin/sh\nexit 1\n", {
+          mode: 0o700,
+        });
+      }
       const commandId = randomUUID();
       const start = await submit(
         mode === "manual" ? action : { ...action, pushReviewedHead: head },
@@ -2074,6 +2132,19 @@ console.log(JSON.stringify({html_url:"https://github.com/example/demo/pull/7",he
         )
         .run(change, id);
       journal.close();
+      if (mode === "offline")
+        fs.renameSync(
+          path.join(tmp.root, "gh.saved"),
+          path.join(tmp.root, "gh"),
+        );
+      if (mode === "retargeted")
+        fs.writeFileSync(
+          path.join(tmp.root, "head.json"),
+          JSON.stringify({
+            headRepositoryOwner: { login: "contributor" },
+            maintainerCanModify: true,
+          }),
+        );
       if (mode === "moved")
         fs.writeFileSync(
           path.join(tmp.root, "head.json"),
@@ -2108,7 +2179,7 @@ console.log(JSON.stringify({html_url:"https://github.com/example/demo/pull/7",he
         );
       }
       const { issue } = await get(route + id);
-      if (mode === "moved") {
+      if (mode === "moved" || mode === "retargeted") {
         expect(issue.task.state).toBe("verified");
         expect(issue.pushStatus).toContain("changed");
         expect(issue.attention.kind).toBe("escalated");
@@ -2132,7 +2203,14 @@ console.log(JSON.stringify({html_url:"https://github.com/example/demo/pull/7",he
       timeout: 30_000,
     },
     async () => {
-      const { git, bare, change, calls } = await result(false, true);
+      const { git, bare, change, calls, forkRemote, lookedUp } = await result(
+        false,
+        true,
+        {
+          maintainerCanModify: false,
+          permissions: { "contributor/renamed": "WRITE" },
+        },
+      );
       const url = "https://github.com/example/demo/pull/7";
       const head = git("rev-parse", "HEAD");
       const state = path.join(tmp.root, "state");
@@ -2156,6 +2234,14 @@ console.log(JSON.stringify({html_url:"https://github.com/example/demo/pull/7",he
         "set-url",
         "origin",
         "https://github.com/example/demo.git",
+      );
+      // A push-only override must not prevent the local work.
+      local(
+        "remote",
+        "set-url",
+        "--push",
+        "origin",
+        "https://github.com/other/elsewhere.git",
       );
       local("config", "user.name", "Example");
       local("config", "user.email", "dev@example.com");
@@ -2195,17 +2281,6 @@ console.log(JSON.stringify({html_url:"https://github.com/example/demo/pull/7",he
       const { action } = await preview(description);
       expect(action.baseCommit).toBe(feature);
 
-      // The host cannot push to a fork, and a fork can hold code from any person.
-      const overrides = path.join(tmp.root, "head.json");
-      fs.writeFileSync(
-        overrides,
-        JSON.stringify({ headRepositoryOwner: { login: "stranger" } }),
-      );
-      const fork = await submit(action);
-      expect(fork.status).toBe(409);
-      expect(fork.body.summary ?? JSON.stringify(fork.body)).toContain("fork");
-      fs.rmSync(overrides);
-
       const start = await submit(action);
       expect(start.status, JSON.stringify(start.body)).toBe(200);
       expect(start.body.summary).toContain(
@@ -2221,6 +2296,7 @@ console.log(JSON.stringify({html_url:"https://github.com/example/demo/pull/7",he
       expect(waiting.issue.task.editSource).toEqual({ headSha: head });
       expect(waiting.issue.pullRequest.url).toBe(url);
       expect(waiting.issue.actions).not.toContain("deliver");
+      local("config", "--unset", "remote.origin.pushurl");
       // The private checkout is at the PR head. The operator's checkout did
       // not move.
       expect(
@@ -2242,6 +2318,7 @@ console.log(JSON.stringify({html_url:"https://github.com/example/demo/pull/7",he
         ).status,
       ).toBe(400);
       expect(calls()).toEqual([]);
+      expect(lookedUp()).toBe(false);
 
       await stop();
       // Stand in for the offline worker with a saved, passing proof.
@@ -2266,13 +2343,14 @@ console.log(JSON.stringify({html_url:"https://github.com/example/demo/pull/7",he
       const pushed = await submit(push);
       expect(pushed.status, JSON.stringify(pushed.body)).toBe(200);
       expect((await get(route + id)).issue.task.state).toBe("delivered");
-      expect(git("--git-dir=" + bare, "show", "pr-7:notes.txt")).toBe(
+      expect(git("--git-dir=" + forkRemote, "show", "pr-7:notes.txt")).toBe(
         "reviewed",
       );
-      expect(git("--git-dir=" + bare, "rev-parse", "pr-7^")).toBe(head);
-      expect(git("--git-dir=" + bare, "log", "-1", "--format=%s", "pr-7")).toBe(
-        "fix(notes): Keep reviewed wording",
-      );
+      expect(git("--git-dir=" + forkRemote, "rev-parse", "pr-7^")).toBe(head);
+      expect(
+        git("--git-dir=" + forkRemote, "log", "-1", "--format=%s", "pr-7"),
+      ).toBe("fix(notes): Keep reviewed wording");
+      expect(git("--git-dir=" + bare, "rev-parse", "pr-7")).toBe(head);
       expect(calls()).toEqual(["ls-remote", "push"]);
       expect(local("rev-parse", "HEAD")).toBe(feature);
     },
@@ -2282,7 +2360,11 @@ console.log(JSON.stringify({html_url:"https://github.com/example/demo/pull/7",he
     "starts edits from the instructions of a read-only task and pushes to its PR after the checks",
     { timeout: 40_000 },
     async () => {
-      const { git, bare, change, calls } = await result(false, true);
+      const { git, bare, change, calls, forkRemote, lookedUp } = await result(
+        false,
+        true,
+        { maintainerCanModify: true, permissions: { "example/demo": "ADMIN" } },
+      );
       const url = "https://github.com/example/demo/pull/7";
       const head = git("rev-parse", "HEAD");
       const state = path.join(tmp.root, "state");
@@ -2319,7 +2401,7 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
         vi.waitFor(
           async () => {
             const item = await get(route + id);
-            expect(item.issue.task.state).toBe(want);
+            expect(item.issue.task.state, item.issue.pushStatus).toBe(want);
             return item;
           },
           { timeout: 8000 },
@@ -2400,16 +2482,6 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
         [{ ...edits, target: first.issue.target }, 409],
       ] as const)
         expect((await submit(bad)).status, JSON.stringify(bad)).toBe(status);
-      // The host cannot push to a fork.
-      const overrides = path.join(tmp.root, "head.json");
-      fs.writeFileSync(
-        overrides,
-        JSON.stringify({ headRepositoryOwner: { login: "stranger" } }),
-      );
-      const fork = await submit(edits);
-      expect(fork.status).toBe(409);
-      expect(fork.body.summary ?? JSON.stringify(fork.body)).toContain("fork");
-      fs.rmSync(overrides);
       expect((await get(route + source)).issue.editDraft.push).toBe(true);
 
       // The start makes a second card: a workflow at the head of the PR, in a
@@ -2462,6 +2534,7 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
       expect(edit.description).toBe("Edit " + url + " · " + edits.instructions);
       expect(git("status", "--porcelain")).toBe(before);
       expect(calls()).toEqual([]);
+      expect(lookedUp()).toBe(false);
 
       await stop();
       // Stand in for the offline worker with a saved, passing proof. The
@@ -2495,13 +2568,14 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
       // The host pushes the verified tree with no second request.
       await up(true, env);
       await settled(id, "delivered");
-      expect(git("--git-dir=" + bare, "show", "pr-7:notes.txt")).toBe(
+      expect(git("--git-dir=" + forkRemote, "show", "pr-7:notes.txt")).toBe(
         "reviewed",
       );
-      expect(git("--git-dir=" + bare, "rev-parse", "pr-7^")).toBe(head);
-      expect(git("--git-dir=" + bare, "log", "-1", "--format=%s", "pr-7")).toBe(
-        "fix(notes): Keep reviewed wording",
-      );
+      expect(git("--git-dir=" + forkRemote, "rev-parse", "pr-7^")).toBe(head);
+      expect(
+        git("--git-dir=" + forkRemote, "log", "-1", "--format=%s", "pr-7"),
+      ).toBe("fix(notes): Keep reviewed wording");
+      expect(git("--git-dir=" + bare, "rev-parse", "pr-7")).toBe(head);
       expect(calls()).toEqual(["ls-remote", "push"]);
     },
   );
@@ -2683,12 +2757,81 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
       expect(calls()).toEqual(["ls-remote", "push"]);
     },
   );
-  it("does not push to a moved PR, fork, default branch or failed review", async () => {
+  it.each([true, false])(
+    "queues the whole project request before checking fork access (maintainer edits %s)",
+    async (maintainerCanModify) => {
+      const { git, bare, forkRemote, change, pathFor, lookedUp, calls } =
+        await result(false, true, {
+          maintainerCanModify,
+          permissions: { "example/demo": "ADMIN" },
+        });
+      git("remote", "set-url", "origin", "git@github.com:example/demo.git");
+      const head = git("rev-parse", "HEAD");
+      sql(
+        dir,
+        `UPDATE issues SET status='open',metadata=json_set(metadata,'$.pwui_review_queue','1','$.pwui_review_state','done','$.workgraph_phase','draft') WHERE id='${change}'`,
+      );
+      const instructions =
+        "Verify production (the medium task) at ~/other/repo. Create a fix if necessary. Also fix all LOW findings. Push to this PR branch.";
+      const key = randomUUID();
+      const { target } = (await get(pathFor)).issue;
+      const queued = await submit(
+        { kind: "follow-up", target, instructions, pushReviewedHead: head },
+        key,
+      );
+      expect(queued.status, JSON.stringify(queued.body)).toBe(200);
+      expect(queued.body.pushTarget.headSha).toBe(head);
+      const started = stored(dir, change);
+      expect(started.metadata.workgraph_phase).toBe("ready");
+      expect(started.description).toContain(instructions);
+      expect(started.metadata.workgraph_start_commit).toBe(head);
+      expect(started.description).toContain("The reviewed commit is " + head);
+      expect(lookedUp()).toBe(false);
+      expect(calls()).toEqual([]);
+      sql(
+        dir,
+        `UPDATE issues SET status='closed',metadata=json_set(metadata,'$.workgraph_phase','accepted') WHERE id='${change}'`,
+      );
+      await vi.waitFor(
+        async () => {
+          await get("/work");
+          const receipt = await get("/commands/" + key);
+          if (maintainerCanModify) {
+            expect(receipt.summary).toMatch(/^Pushed /);
+            expect(receipt.pushTarget.headRepository).toBe(
+              "contributor/renamed",
+            );
+          } else expect(receipt.state).toBe("rejected");
+        },
+        { timeout: 6500, interval: 150 },
+      );
+      expect(lookedUp()).toBe(true);
+      expect(git("--git-dir=" + bare, "rev-parse", "pr-7")).toBe(head);
+      if (maintainerCanModify) {
+        expect(git("--git-dir=" + forkRemote, "show", "pr-7:notes.txt")).toBe(
+          "reviewed",
+        );
+        expect(calls()).toEqual(["ls-remote", "push"]);
+        return;
+      }
+      const issue = (await get(pathFor)).issue;
+      expect(issue.pushStatus).toContain("allow maintainer edits");
+      expect(issue.pushStatus).toContain("saved locally");
+      expect((await get(pathFor + "/diff")).diff).toContain("+reviewed");
+      expect(calls()).toEqual([]);
+    },
+  );
+  it("does not push to a moved PR, inaccessible fork, default branch or failed review", async () => {
     const { calls, pathFor, stamp, proof } = await result(false, true);
     const overrides = path.join(tmp.root, "head.json");
     for (const update of [
       { headRefOid: "c".repeat(40) },
       { headRepositoryOwner: { login: "someone" } },
+      {
+        headRepositoryOwner: { login: "../invalid" },
+        maintainerCanModify: true,
+      },
+      { headRepository: null },
       { headRefName: "main" },
       { state: "CLOSED" },
     ]) {
@@ -3139,7 +3282,7 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
     expect(
       ((await (await plan("Fix push notifications")).json()) as any).intent,
     ).toBe("work");
-    for (const intent of ["merge", "deliver", "push", "edit-push", "unclear"]) {
+    for (const intent of ["merge", "deliver", "push", "unclear"]) {
       plannerReply(intent);
       const rejected = await submit({
         kind: "follow-up",
@@ -3166,6 +3309,20 @@ printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{
     const after = (await get(pathFor)).issue;
     expect(after.target).toEqual(target);
     expect(after.actions).toContain("deliver");
+    const request = "Verify, fix if needed and then push.";
+    fs.writeFileSync(
+      path.join(tmp.root, "planner-reply"),
+      JSON.stringify({ intent: "work", delivery: "push" }),
+    );
+    const local = await submit({
+      kind: "follow-up",
+      target,
+      instructions: request,
+    });
+    expect(local.status, JSON.stringify(local.body)).toBe(200);
+    expect(local.body.pushTarget).toBeUndefined();
+    expect(local.body.warnings.join(" ")).toContain("No push authorized");
+    expect((await get(pathFor)).description).toContain(request);
     expect(calls()).toEqual([]);
   }, 15000);
 
@@ -6402,7 +6559,7 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
         `#!/bin/sh
 if test -f '${moved}'; then
   case "$*" in
-    *headRepositoryOwner,changedFiles,files) echo '{"url":"${reviewUrl}","state":"OPEN","headRefOid":"${"b".repeat(40)}"}'; exit 0;;
+    *changedFiles,files*) echo '{"url":"${reviewUrl}","state":"OPEN","headRefOid":"${"b".repeat(40)}"}'; exit 0;;
   esac
 fi`,
       ),

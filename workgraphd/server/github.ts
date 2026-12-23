@@ -341,7 +341,7 @@ export async function fetchGithubPullRequest(
       "view",
       ref.url,
       "--json",
-      "url,state,mergedAt,headRefOid,statusCheckRollup,reviewDecision,mergeStateStatus,isDraft,comments,reviews",
+      "url,state,mergedAt,headRefOid,headRefName,headRepository,headRepositoryOwner,baseRefName,statusCheckRollup,reviewDecision,mergeStateStatus,isDraft,comments,reviews",
       "--jq",
       ".comments |= length | .reviews |= length",
     ]),
@@ -350,6 +350,9 @@ export async function fetchGithubPullRequest(
     ...raw,
     ...checkSummary(raw?.statusCheckRollup),
     githubHead: raw?.headRefOid,
+    headRepository: headRepository(raw),
+    headBranch: raw?.headRefName,
+    baseBranch: raw?.baseRefName,
     mergeState: raw?.mergeStateStatus,
     draft: raw?.isDraft,
     checkedAt: new Date().toISOString(),
@@ -1259,6 +1262,33 @@ export function createPullRequestPoller(
   };
 }
 
+function headRepository(row: Record<string, unknown>) {
+  const owner = row?.headRepositoryOwner;
+  const repo = row?.headRepository;
+  if (!isRecord(owner) || !isRecord(repo)) return "";
+  const login = text(owner.login),
+    name = text(repo.name);
+  return /^[\w-]+$/.test(login) &&
+    /^[\w.-]+$/.test(name) &&
+    name !== "." &&
+    name !== ".."
+    ? login + "/" + name
+    : "";
+}
+
+export async function viewerCanWrite(cwd: string, repo: string) {
+  const raw = await ghRunner(cwd, [
+    "repo",
+    "view",
+    repo,
+    "--json",
+    "viewerPermission",
+  ]);
+  return ["ADMIN", "MAINTAIN", "WRITE"].includes(
+    JSON.parse(raw)?.viewerPermission,
+  );
+}
+
 export async function openPulls(
   cwd: string,
   repo: string,
@@ -1269,9 +1299,9 @@ export async function openPulls(
   const fields =
     "url,state,headRefOid,headRefName,headRepository,headRepositoryOwner" +
     (url && details === "files"
-      ? ",changedFiles,files"
+      ? ",changedFiles,files,baseRefName"
       : url && details
-        ? ",title,body,baseRefName,baseRefOid" +
+        ? ",title,body,baseRefName,baseRefOid,maintainerCanModify" +
           (details === "review"
             ? ",author,labels,changedFiles,files,commits"
             : "")
@@ -1307,14 +1337,14 @@ export async function openPulls(
       !/^([\da-f]{40}|[\da-f]{64})$/.test(text(row.headRefOid))
     )
       return [];
-    const owner = (row.headRepositoryOwner as { login?: string })?.login;
-    const name = (row.headRepository as { name?: string })?.name;
     return [
       {
         url: ref.url,
         headSha: text(row.headRefOid),
-        headRepository: owner + "/" + name,
+        headRepository: headRepository(row),
         headBranch: text(row.headRefName),
+        baseBranch: text(row.baseRefName),
+        maintainerCanModify: row.maintainerCanModify === true,
         ...(url && details === "files"
           ? { changedPaths: changedPaths(row) }
           : {}),
@@ -1462,7 +1492,7 @@ export async function editRevision(cwd: string, url: string, reviewed: string) {
       409,
       "PR changed. Review the new commit before editing.",
     );
-  return pr.changedPaths;
+  return pr;
 }
 // Read what a check draft needs from one PR: the changed files and the names
 // of the failed checks. The names are untrusted text. Use them as keywords

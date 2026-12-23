@@ -1,6 +1,11 @@
 import { FollowUps, type Intent } from "./followUp.ts";
 import { publish, waitingForDelivery, type Deliver } from "./delivery.ts";
-import { pushTarget, pushReceipt, pushVerified, queuePush } from "./push.ts";
+import {
+  projectPushTarget,
+  pushReceipt,
+  pushVerified,
+  queuePush,
+} from "./push.ts";
 import { reviewPlan } from "../../shared/plan-review.ts";
 import fs from "node:fs";
 import { parse } from "yaml";
@@ -168,7 +173,7 @@ export class Commands {
           conflict("A discussion cannot authorize another action.");
         if (a.operation && a.pushReviewedHead)
           conflict("Choose one push action.");
-        if (p === TASKS && a.operation && a.operation !== "push")
+        if (p === TASKS && a.operation === "cancel-push")
           conflict("Choose the reviewed PR or its verified edits first.");
         let intent: Intent | undefined;
         if (
@@ -211,8 +216,18 @@ export class Commands {
               conflict(
                 "Choose Make a PR after verification. Nothing started or pushed.",
               );
-            case "push":
             case "edit-push":
+              if (a.kind !== "follow-up" || fromSlack)
+                conflict(
+                  "Confirm the push action in the Inbox. Nothing changed.",
+                );
+              // A plain follow-up can request the local work, never a write.
+              intent = "work";
+              receipt.warnings.push(
+                "No push authorized. Choose delivery after verification.",
+              );
+              break;
+            case "push":
             case "cancel-push":
               conflict(
                 "Confirm the push action in the Inbox. Nothing changed.",
@@ -359,6 +374,8 @@ export class Commands {
             await this.view.tasks.pushEdit(a.target!, receipt, () => {
               external = true;
             });
+          } else if (a.kind === "follow-up" && a.operation === "edit-push") {
+            this.view.tasks.continueEdits(a, receipt);
           } else if (a.pushReviewedHead) {
             conflict("Start edits from the reviewed PR first.");
           } else if (a.kind === "deliver") {
@@ -495,6 +512,7 @@ export class Commands {
           e instanceof HttpError
             ? clean(e.message)
             : "Cannot confirm delivery. Inspect the PR and receipt.";
+        r.summary += " The verified edits are saved locally.";
         j.finish(r, 409, external ? "unknown" : "push_failed");
       }
       j.change({ topic: "work", projectId: TASKS });
@@ -555,6 +573,7 @@ export class Commands {
               e instanceof HttpError
                 ? clean(e.message)
                 : "Cannot confirm delivery. Check the PR and command receipt.";
+            r.summary += " The verified edits are saved locally.";
             j.finish(r, 409, r.state === "unknown" ? "unknown" : "push_failed");
           } finally {
             v.store.refresh(p);
@@ -795,11 +814,14 @@ export class Commands {
           r.summary = "Push canceled. Work stays local.";
           return;
         }
-        const pin = instruction ? await pushTarget(v, p, issue) : undefined;
+        const pin = instruction
+          ? projectPushTarget(p, issue, a.pushReviewedHead)
+          : undefined;
+        if (!pin && instruction === "push")
+          conflict(
+            "No linked PR commit to update. Refresh the PR or choose Make a PR after verification. Nothing pushed.",
+          );
         if (pin) {
-          if (a.pushReviewedHead && pin.headSha !== a.pushReviewedHead)
-            conflict("The reviewed PR changed. Nothing started.");
-          guard();
           if (instruction === "push" && waitingForDelivery(issue)) {
             await pushVerified(v, r, pin, guard, external);
             return;
@@ -848,6 +870,9 @@ export class Commands {
           guard,
         );
         if (pin) queuePush(follow.issue, r, pin);
+        else if (instruction === "edit-push")
+          r.summary =
+            "Local work queued. No linked PR commit to update. Choose delivery after verification.";
         result("ready", id);
         return;
       }

@@ -15,6 +15,7 @@ import {
 } from "../assistant.ts";
 import {
   editRevision,
+  GhError,
   fetchGithubPullRequest,
   reviewSource,
   headFor,
@@ -26,12 +27,7 @@ import {
 } from "../github.ts";
 import { pullLinks } from "./slackReview.ts";
 import { parsePullRequestUrl } from "../../shared/pullRequest.ts";
-import {
-  pushTree,
-  recordPush,
-  resolvePushTarget,
-  type PushTarget,
-} from "./push.ts";
+import { pushTree, recordPush, pushTarget, type PushTarget } from "./push.ts";
 import { repository } from "./projects.ts";
 import {
   instructionsFor,
@@ -57,7 +53,7 @@ import {
   type LocalResult,
 } from "./privateWorkflow.ts";
 import {
-  destination,
+  fetchRemote,
   publish,
   resultDiff,
   type Deliver,
@@ -1023,18 +1019,6 @@ export class Tasks {
     )
       return receipt;
   }
-  private editTarget(plan: RunAction, edits: EditSource, id = "") {
-    const cwd = plan.paths[0]!;
-    const repo = repository(cwd);
-    if (
-      !repo ||
-      parsePullRequestUrl(edits.url)?.repository.toLowerCase() !==
-        repo.toLowerCase() ||
-      plan.baseCommit !== edits.headSha
-    )
-      throw new HttpError(409, "Review source changed. Nothing pushed.");
-    return resolvePushTarget(TASKS, id, cwd, repo, edits.url, edits.headSha);
-  }
   pendingEditPush(id: string) {
     const t = this.get(id);
     if (t.closed || t.state !== "verified" || this.stopped) return;
@@ -1074,10 +1058,19 @@ export class Tasks {
         )
     )
       throw new HttpError(409, "Reconcile an earlier uncertain effect first.");
-    const refresh = () => this.editTarget(t.plan, t.edits!, id);
-    const pin = r.pushTarget ?? (await refresh());
+    const pin =
+      r.pushTarget ??
+      pushTarget(
+        TASKS,
+        id,
+        t.edits!.url,
+        t.edits!.headSha,
+        this.cache?.get(t.edits!.url),
+      );
     if (
+      pin.projectId !== TASKS ||
       pin.issueId !== id ||
+      pin.headSha !== t.plan.baseCommit ||
       pin.headSha !== t.edits!.headSha ||
       pin.url !== t.edits!.url ||
       (pin.binding && this.editReceipt(t)?.commandId !== r.commandId)
@@ -1091,7 +1084,6 @@ export class Tasks {
       pin,
       source,
       () => this.reviewedSource(guard()).issue,
-      refresh,
       external,
     );
     recordPush(r, pin, commit);
@@ -1240,13 +1232,6 @@ export class Tasks {
       process.env.WORKGRAPHD_STATE_DIR!,
       draft.url,
     );
-    // The task runs the PR's code on this host. A fork can hold code from
-    // any person, and the host cannot push to a fork.
-    if (pr.headRepository.toLowerCase() !== repository(root)?.toLowerCase())
-      throw new HttpError(
-        409,
-        "This PR comes from a fork. Check out its branch and start a task there. Nothing started.",
-      );
     // The first request and the latest exchange tell the engineer what the
     // operator and the worker found. They are data, not instructions.
     const turns = t.turns.length > 2 ? [t.turns[0]!, t.turns.at(-1)!] : t.turns;
@@ -1268,7 +1253,9 @@ export class Tasks {
       source,
       "Edit " + pr.url + " · " + instructions,
     );
-    const pin = a.push ? await this.editTarget(plan, source) : undefined;
+    const pin = a.push
+      ? pushTarget(TASKS, "", source.url, source.headSha, pr)
+      : undefined;
     const before = r.results.length;
     this.submit(plan, r, { edits: source, pin });
     // The checkout of a subscribed project has a saved check. Use it, so
@@ -1424,13 +1411,6 @@ export class Tasks {
     this.validate(run);
     const root = run.paths[0]!;
     const pr = await openPullFiles(process.env.WORKGRAPHD_STATE_DIR!, url);
-    // The task runs the PR's code on this host. A fork can hold code from
-    // any person, and the host cannot push to a fork.
-    if (pr.headRepository.toLowerCase() !== repository(root)?.toLowerCase())
-      throw new HttpError(
-        409,
-        "This PR comes from a fork. Review it first, or check out its branch and start the task there. Nothing queued.",
-      );
     this.validate(run);
     const source: EditSource = {
       url: pr.url,
@@ -1565,15 +1545,30 @@ export class Tasks {
     };
     const initial = preview();
     const { url, headSha } = initial.action;
-    const pin = pushReviewedHead
-      ? await this.editTarget(initial.plan, initial.source)
-      : undefined;
-    const changedPaths = await editRevision(
+    const revision = await editRevision(
       process.env.WORKGRAPHD_STATE_DIR!,
       url,
       headSha,
-    );
+    ).catch((error) => {
+      // The changed-file list helps choose checks. A network outage need
+      // not prevent work on a locally available, host-reviewed commit.
+      // Legacy inspection reports still require GitHub to confirm the SHA.
+      if (
+        !(error instanceof GhError) ||
+        !this.get(action.target!.issueId).review ||
+        !reviewContext(initial.plan.paths[0]!, headSha, undefined, {
+          kind: "head",
+          commit: headSha,
+        })
+      )
+        throw error;
+      return undefined;
+    });
     const { plan, source } = preview();
+    const pin = pushReviewedHead
+      ? pushTarget(TASKS, "", url, headSha, revision ?? this.cache?.get(url))
+      : undefined;
+    const changedPaths = revision?.changedPaths;
     source.changedPaths = changedPaths;
     // A second Enter can arrive with a new command ID. Reuse the first
     // checkout even if it already reached a decision while the UI refreshed.
@@ -1772,6 +1767,20 @@ export class Tasks {
     setImmediate(() => this.pump());
   }
 
+  continueEdits(action: Control, r: Receipt) {
+    const t = this.get(action.target!.issueId);
+    const edits = t.edits;
+    if (!edits || t.local?.published || t.closed)
+      throw new HttpError(409, "Choose the current PR review to start edits.");
+    const pin = pushTarget(
+      TASKS,
+      t.id,
+      edits.url,
+      edits.headSha,
+      this.cache?.get(edits.url),
+    );
+    this.submit(action, r, { pin });
+  }
   async control(
     action: Control,
     r: Receipt,
@@ -1792,7 +1801,7 @@ export class Tasks {
         action.decisionId !== latest(t).run
       )
         throw new HttpError(409, "Question changed.");
-      const changedPaths = await editRevision(
+      const { changedPaths } = await editRevision(
         process.env.WORKGRAPHD_STATE_DIR!,
         t.edits.url,
         t.edits.headSha,
@@ -1912,10 +1921,6 @@ export class Tasks {
           },
         ],
       };
-      if (pin && edits) {
-        t.pushRequest = r.commandId;
-        r.pushTarget = { ...pin, issueId: t.id, binding: this.editBinding(t) };
-      }
     } else {
       const target = action.target;
       if (!target) throw new HttpError(400, "Choose a task.");
@@ -2012,6 +2017,10 @@ export class Tasks {
         t.reason = undefined;
       }
     }
+    if (pin && t.edits) {
+      t.pushRequest = r.commandId;
+      r.pushTarget = { ...pin, issueId: t.id, binding: this.editBinding(t) };
+    }
     if (t.state === "queued" && !t.closed) this.enqueue(t);
     r.results.push({
       projectId: TASKS,
@@ -2031,7 +2040,7 @@ export class Tasks {
           : "Task stopped";
     if (pin)
       r.summary =
-        "Edits queued. After checks and independent review, push to " +
+        "Edits queued. After checks and independent review, the host will check access and try to push to " +
         pin.url +
         " at " +
         pin.headSha.slice(0, 8) +
@@ -2250,16 +2259,15 @@ export class Tasks {
     if (!t.edits) return;
     const root = t.plan.paths[0]!;
     try {
-      const { remote } = destination({ source: root, repo: repository(root) });
+      const remote = fetchRemote(root);
       return {
         remote,
         ref: "refs/pull/" + t.edits.url.split("/").at(-1) + "/head",
       };
-    } catch (e) {
-      // An edit from a review can have its commit in the checkout already.
-      // Then the task needs no remote.
-      if (t.edits.issueId) return;
-      throw e;
+    } catch {
+      // A locally available pinned commit needs no remote. If the object is
+      // missing the private checkout will report that it could not fetch it.
+      return;
     }
   }
   // An operator can ask for a PR review in a general inspection, for
@@ -2455,7 +2463,7 @@ export class Tasks {
       return;
     let remote: string;
     try {
-      remote = destination({ source: root, repo: repository(root) }).remote;
+      remote = fetchRemote(root);
     } catch {
       return;
     }
@@ -2489,7 +2497,7 @@ export class Tasks {
     if (!link || !repo || link.repository.toLowerCase() !== repo.toLowerCase())
       return;
     try {
-      const { remote } = destination({ source: root, repo });
+      const remote = fetchRemote(root);
       return {
         remote,
         ref: "refs/pull/" + link.url.split("/").at(-1) + "/head",

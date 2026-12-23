@@ -67,7 +67,7 @@ func followChoice(i client.Issue, text, intent string) (taskChoice, error) {
 				return taskChoice{}, err
 			}
 		}
-		if intent == "edit-push" {
+		if intent == "edit-push" && i.PR != nil && i.PR.Head != "" && !i.PR.Changed {
 			c.confirm = "Edit and push after checks and review"
 		}
 	case "push":
@@ -80,6 +80,14 @@ func followChoice(i client.Issue, text, intent string) (taskChoice, error) {
 	if c.confirm != "" {
 		if i.PR == nil || i.PR.Changed || i.PR.Head == "" {
 			return taskChoice{}, fail(4, "Check the current PR first. Nothing pushed.")
+		}
+		if i.PR.HeadRepository != "" && i.PR.HeadBranch != "" && intent != "cancel-push" {
+			destination := flat(i.PR.HeadRepository + ":" + i.PR.HeadBranch)
+			if intent == "edit-push" {
+				c.confirm = "Edit and push to " + destination + " after checks and review"
+			} else {
+				c.confirm = "Push the verified change to " + destination
+			}
 		}
 		if intent == "edit-push" && (reviewTask(i) || canSuggest(i)) {
 			if !canPushEdits() {

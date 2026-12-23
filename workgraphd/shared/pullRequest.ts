@@ -78,6 +78,11 @@ export function parsePullRequestStatus(
     /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(row.githubHead)
   )
     result.githubHead = row.githubHead;
+  for (const key of ["headRepository", "headBranch", "baseBranch"] as const) {
+    const value = row[key];
+    if (typeof value === "string" && value && value.length <= 512)
+      result[key] = value;
+  }
   if (
     row.checks === "passing" ||
     row.checks === "failing" ||

@@ -56,7 +56,7 @@ func editableInbox(t *testing.T, last string) (*model, *atomic.Int32, *atomic.In
 		case "/api/v1/follow-up-plans":
 			intent := "work"
 			switch req["instructions"] {
-			case "can you push the suggested changes":
+			case "can you push the suggested changes", "verify it, fix if needed and push":
 				intent = "edit-push"
 			case "how do I fix this?", "why did the check fail?":
 				intent = "question"
@@ -91,8 +91,8 @@ func editableInbox(t *testing.T, last string) (*model, *atomic.Int32, *atomic.In
 					if a["pushReviewedHead"] != head {
 						t.Errorf("missing push target %v", a)
 					}
-				case "fix that e2e test", "Handle all the MEDIUM/LOW work", "make the edits locally", "ok make the edits":
-					if a["pushReviewedHead"] != nil {
+				case "fix that e2e test", "Handle all the MEDIUM/LOW work", "make the edits locally", "ok make the edits", "verify it, fix if needed and push":
+					if a["pushReviewedHead"] != nil || a["operation"] != nil {
 						t.Errorf("unexpected push target %v", a)
 					}
 				default:
@@ -119,6 +119,8 @@ func TestPushFromReviewReply(t *testing.T) {
 		t.Run(request, func(t *testing.T) {
 			m, previews, sends := editableInbox(t, "")
 			cli.Meta.Capabilities = []string{"review-edit-push"}
+			m.s.Issues[0].PR.HeadRepository = "author/fork"
+			m.s.Issues[0].PR.HeadBranch = "fix/lists"
 			press(m, "enter")
 			press(m, "tab")
 			press(m, request)
@@ -131,7 +133,7 @@ func TestPushFromReviewReply(t *testing.T) {
 			}
 			send := updateInbox(m, cmd())
 			if request == "can you push the suggested changes" {
-				if send != nil || m.busy || sends.Load() != 0 || m.editChoice == nil || !strings.Contains(m.View(), "Edit and push") {
+				if send != nil || m.busy || sends.Load() != 0 || m.editChoice == nil || !strings.Contains(m.View(), "Edit and push to author/fork:fix/lists") {
 					t.Fatal(m.View())
 				}
 				send = press(m, "enter")
@@ -395,6 +397,9 @@ func TestFixUsesSameReviewPreviewInShell(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := write("fix", []string{ref}); err != nil || sends.Load() != 2 || previews.Load() != 5 {
+		t.Fatal(err)
+	}
+	if err := write("follow", []string{ref, "verify it, fix if needed and push"}); err != nil || sends.Load() != 3 || previews.Load() != 6 {
 		t.Fatal(err)
 	}
 }

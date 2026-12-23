@@ -760,6 +760,9 @@ components:
             state: { type: string, enum: [OPEN, CLOSED, MERGED, UNKNOWN] }
             headSha: { $ref: '#/components/schemas/Sha' }
             githubHead: { $ref: '#/components/schemas/Sha' }
+            headRepository: { type: string }
+            headBranch: { type: string }
+            baseBranch: { type: string }
             changed: { type: boolean }
             checkedAt: { $ref: '#/components/schemas/Time' }
             mergedAt: { type: [string, 'null'], format: date-time }
@@ -1367,12 +1370,13 @@ components:
         resolution: { type: string, description: Verified evidence recorded separately from the immutable original response. }
         pushTarget:
           type: object
-          required: [projectId, issueId, url, headSha, branch, base]
+          required: [projectId, issueId, url, headSha]
           properties:
             projectId: { $ref: '#/components/schemas/Id' }
             issueId: { $ref: '#/components/schemas/Id' }
             url: { $ref: '#/components/schemas/PullUrl' }
             headSha: { $ref: '#/components/schemas/Sha' }
+            headRepository: { type: string, description: "PR head owner/repository. The host resolves any missing branch details at delivery." }
             branch: { type: string }
             base: { type: string }
             binding: { type: string }

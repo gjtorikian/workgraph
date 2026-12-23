@@ -744,6 +744,12 @@ func write(name string, args []string) error {
 			if intent == "deliver" {
 				return deliver(i, true)
 			}
+			// The non-interactive client cannot grant delivery from text.
+			// Send the complete request through the ordinary local edit path.
+			if intent == "edit-push" && !opt.preview {
+				intent = "work"
+				show("Starting local work. Use workg push on the verified result to publish it.")
+			}
 			choice, err := followChoice(i, request, intent)
 			if err != nil {
 				return err

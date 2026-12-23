@@ -116,7 +116,7 @@ For a one-off checkout without a detected check, the Inbox asks for one before s
 
 The host can draft the command for you. Put one PR link from the same repository in the request, for example `fix the lint errors on PR_URL`. The host reads your words to select the kinds of check: format, lint, types, build and test. If you refer to CI, it also reads the names of the failed checks on the PR. The PR file list selects the packages. The card then shows **Draft answer**. Press **a** to put the draft in the answer field, then **Enter** to accept it. Edit the text first to change it, or press **Ctrl+U** to clear it. In a shell, `workg answer REF` shows the draft, and **Enter** accepts it. The host runs a draft only after you accept it.
 
-To change an existing PR, name the PR as the place of the work: `fix the lint errors on PR_URL`, `address the review comments on PR_URL` or `get PR_URL green`. The preview then shows **head of PR #N**. The task starts from the PR head, not from the branch that your checkout has. You do not have to fetch the PR. The host fetches the head into its private copy, and your checkout does not change. After **verified locally**, type **push** or run `workg push REF` to update the PR branch. The host refuses a PR from a fork. A link in any other position, for example `see PR_URL`, is a reference only. That task starts from the commit of your checkout.
+To change an existing PR, name the PR as the place of the work: `fix the lint errors on PR_URL`, `address the review comments on PR_URL` or `get PR_URL green`. The preview then shows **head of PR #N**. The task starts from the PR head, not from the branch that your checkout has. You do not have to fetch the PR. The host fetches the head into its private copy, and your checkout does not change. After **verified locally**, type **push** or run `workg push REF` to update the PR branch. This works for forks too. Only start edits on code you trust to run on your host. A link in any other position, for example `see PR_URL`, is a reference only. That task starts from the commit of your checkout.
 
 **Verified** means the change is local. Substitute the reference from the Inbox for `REF`.
 
@@ -142,7 +142,7 @@ Delivery creates a new branch with the exact reviewed tree. Later edits in the w
 
 **If delivery needs your signature**, unlock the signer on the work host. Workgraph follows `commit.gpgSign` in the original checkout. If it reports that signing failed and nothing was pushed, the verified result is still available. Retry delivery after unlocking. Previewing the change requires no signature.
 
-**To update an existing PR**, use `workg push REF` or **Push verified change** in Rex. You can also ask for a push in a follow-up and confirm the proposed action. If work is still running, the host waits for checks and independent review. Ask to cancel a pending push to withdraw it. A changed PR head, a fork, the default branch or missing verification stops the push. Signing can still require you at the host. Pushing may trigger a repository’s auto-merge rules.
+**To update an existing PR**, use `workg push REF` or **Push verified change** in Rex. You can also ask for a push in a follow-up and confirm the proposed action. If work is still running, the host waits for checks and independent review. Ask to cancel a pending push to withdraw it. A changed PR head, the default branch or missing verification stops the push. For a fork, you need write access to the fork or upstream write access with maintainer edits enabled. Workgraph targets the PR author's branch. If access is missing, the card explains why and keeps your verified edits. You can retry with `workg push REF` once you have access. Signing can still require you at the host. Pushing may trigger a repository’s auto-merge rules.
 
 A push authorizes the update to that branch only. For a new PR, use **Make a PR**. For approval or merge, use the separate review actions.
 
@@ -253,7 +253,7 @@ workg fix tasks/t-123
 
 - The push request comes from your follow-up. To change it, send a new follow-up, for example `fix it, but do not push`.
 - The checkout can be a subscribed project. The edit then uses the saved check of that project. A check with a setup step stays a question on the card.
-- The host cannot push to a fork.
+- The host checks fork access after verification. A blocked push leaves the edit on the card.
 - A private review has its own action for this: **Ask or request edits**.
 
 ### Make changes after a review
@@ -271,7 +271,7 @@ Open a completed review, press **Tab** and type what you want. Press **Enter** t
 
 In the Rex palette, choose **Workgraph · Inspect run → Ask or request edits**. To preview local work first, choose **Start local edits** or press **e** on a review with no existing edits. A saved request never grants a push. Press **Esc** to revise it, **Enter** to start, or **a** to ask the reviewer instead.
 
-In a shell, `workg follow REF "make the edits locally"` starts local work. Add `--preview` to inspect the action first. Use the Inbox to confirm a combined edit and push. If you already have a verified edit, use `workg push tasks/EDIT_ID`. Workgraph checks the repository, branch and PR head again before pushing the verified tree. If the PR has moved, review the latest commit first. Forks and default branches cannot receive these pushes. Approval and merge are separate actions.
+In a shell, `workg follow REF "make the edits locally"` starts local work. Add `--preview` to inspect the action first. You can combine investigation, conditional fixes and a push request in one reply. Confirm the proposed push in the Inbox. A shell follow-up starts the local work and leaves the push for you to authorize with `workg push REF`. If you already have a verified edit, use `workg push tasks/EDIT_ID`. Workgraph checks the repository, branch and PR head again before pushing the verified tree. If the PR has moved, review the latest commit first. Workgraph never pushes to the default branch. Approval and merge are separate actions.
 
 To check a fix against another repository, name its checkout root in the reply. For example, `Fix the findings, check behavior against ~/src/backend and push to this branch` shows a confirmation with the PR commit and the reference commit. A one-off review edit can consult up to four committed snapshots. Use absolute paths or `~/` and quote paths with spaces. Local edits and untracked files in those repositories stay out of the snapshots.
 

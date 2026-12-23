@@ -176,13 +176,18 @@ export function resultDiff(s: DeliverySource) {
   return diffExcerpt(s.cwd, baseCommit, tree, 1_048_576);
 }
 
-export function destination(s: Pick<DeliverySource, "source" | "repo">) {
+// Reading a PR must work even when origin has a separate push URL.
+// Only a delivery checks the configured push destination.
+function originRemote(
+  s: Pick<DeliverySource, "source" | "repo">,
+  push: boolean,
+) {
   const remote = git(
     s.source,
     "remote",
     "get-url",
     "--all",
-    "--push",
+    ...(push ? ["--push"] : []),
     "origin",
   );
   const repo =
@@ -200,6 +205,14 @@ export function destination(s: Pick<DeliverySource, "source" | "repo">) {
       "The GitHub fetch and push destinations must match the original repository.",
     );
   return { repo, remote };
+}
+
+export function fetchRemote(source: string) {
+  return originRemote({ source, repo: repository(source) }, false).remote;
+}
+
+export function destination(s: Pick<DeliverySource, "source" | "repo">) {
+  return originRemote(s, true);
 }
 
 function deliveryTarget(s: DeliverySource): DeliveryTarget {

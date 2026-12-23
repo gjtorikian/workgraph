@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { FollowUps } from "./followUp.ts";
+import { FollowUps, parseIntent } from "./followUp.ts";
 import { linkedPull, pullSummary } from "./pulls.ts";
 import { askPi } from "./taskPlan.ts";
 import type { View } from "./view.ts";
@@ -130,4 +130,26 @@ it("rejects a changed head while the planner is answering", async () => {
     return answer;
   });
   await expect(plan()).rejects.toMatchObject({ status: 409 });
+});
+
+it("separates work from a proposed push and rejects model-supplied targets", async () => {
+  const { planner } = fixture();
+  const text =
+    "Check the medium finding against ~/other, fix if needed, fix the low issues and push to this branch.";
+  vi.mocked(askPi).mockResolvedValueOnce(
+    JSON.stringify({ intent: "work", delivery: "push" }),
+  );
+  expect((await planner.plan(target, text)).intent).toBe("edit-push");
+  expect(vi.mocked(askPi).mock.calls[0]![0]).toContain(text);
+  for (const extra of [
+    { branch: "wrong" },
+    { url },
+    { headSha: "a".repeat(40) },
+    { answer: "yes" },
+  ])
+    expect(() =>
+      parseIntent(
+        JSON.stringify({ intent: "work", delivery: "push", ...extra }),
+      ),
+    ).toThrow();
 });
