@@ -4,6 +4,7 @@ import { tierModelArgs } from "../oneShot.ts";
 import { assistantStep, guidance } from "../assistant.ts";
 import { clean, hash, type Target } from "./journal.ts";
 import { askPi, PLANNER_TIMEOUT_MS, TASKS } from "./taskPlan.ts";
+import type { linkedPull } from "./pulls.ts";
 import type { View } from "./view.ts";
 
 const intents = [
@@ -35,6 +36,19 @@ const vocabulary = [
   "edit-push: make additional changes and push them to the linked PR. cancel-push: withdraw a previously requested push. merge: merge or approve a PR.",
   "unclear: conflicting, conditional, unrelated or ambiguous requests, another target, unsupported actions, or multiple actions that cannot be represented by a single intent. Never default to work.",
 ].join("\n");
+
+// The first successful poll often just confirms the pinned head. A
+// different GitHub head or a closed PR changes what the user can do.
+function pullRevision(pr?: ReturnType<typeof linkedPull>) {
+  if (!pr) return;
+  return hash(
+    pr.url,
+    pr.headSha,
+    pr.githubHead ?? pr.headSha,
+    !!pr.changed,
+    pr.state === "CLOSED" || pr.state === "MERGED" ? pr.state : undefined,
+  );
+}
 
 type Decision = { intent: Intent; answer?: string };
 export function parseIntent(raw: string): Decision {
@@ -126,7 +140,8 @@ export class FollowUps {
       target.projectId !== TASKS && !restricted
         ? await v.detail(target.projectId, target.issueId)
         : undefined;
-    const input = JSON.stringify({
+    const revision = pullRevision(card.pullRequest);
+    const input = {
       card: {
         ref: target.projectId + "/" + target.issueId,
         title: card.title.slice(0, 500),
@@ -140,7 +155,7 @@ export class FollowUps {
         canDeliver: card.actions.includes("deliver"),
         phase: card.phase,
         head: card.pullRequest?.headSha,
-        changed: card.pullRequest?.changed,
+        changed: !!card.pullRequest?.changed,
         status: restricted
           ? undefined
           : clean(card.attention?.summary ?? "", 700),
@@ -158,13 +173,29 @@ export class FollowUps {
         answer,
       })),
       instructions,
-    });
+    };
     let decision: Decision;
     try {
       const args = await tierModelArgs(repo, "planner");
       // A preview and its submission use the same interpretation, even if
       // simultaneous. A changed card, request, or model is a new decision.
-      const key = hash(target, input, args, g);
+      // GitHub polling can replace the saved result in the Inbox summary
+      // with check status. Show it to the planner, but let a submission
+      // reuse its preview while the underlying evidence is unchanged.
+      const { status, ...facts } = input.card;
+      const polled =
+        card.pullRequest &&
+        (card.attention?.kind === "delivered" ||
+          card.attention?.kind === "review-ready");
+      const key = hash(
+        target,
+        { ...input, card: facts },
+        revision,
+        card.attention?.kind,
+        polled ? undefined : status,
+        args,
+        g,
+      );
       const cached = this.cache.get(key);
       if (cached && cached.expires > Date.now()) decision = await cached.value;
       else {
@@ -176,15 +207,17 @@ export class FollowUps {
             : "Only action labels are available here. Use question for questions. Do not reply.\n") +
             vocabulary +
             "\nRequest as JSON:\n" +
-            input,
+            JSON.stringify(input),
           [...args, "--system-prompt", system],
           PLANNER_TIMEOUT_MS,
         ).then(parseIntent);
-        this.cache.set(key, { expires: Date.now() + 90_000, value });
+        const entry = { expires: Infinity, value };
+        this.cache.set(key, entry);
         try {
           decision = await value;
+          entry.expires = Date.now() + 90_000;
         } catch (error) {
-          this.cache.delete(key);
+          if (this.cache.get(key) === entry) this.cache.delete(key);
           throw error;
         }
       }
@@ -197,7 +230,12 @@ export class FollowUps {
         ),
       );
     }
-    this.context(target);
+    const current = this.context(target);
+    if (pullRevision(current.card.pullRequest) !== revision)
+      throw new HttpError(
+        409,
+        "The PR changed. Refresh before sending the follow-up.",
+      );
     let { intent } = decision;
     if (intent === "reply") {
       if (restricted)
