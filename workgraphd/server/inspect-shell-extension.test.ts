@@ -4,7 +4,10 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { once } from "node:events";
-import { runIsolated, unavailable } from "./inspect-shell-extension.ts";
+import inspectionTools, {
+  runIsolated,
+  unavailable,
+} from "./inspect-shell-extension.ts";
 
 let dir: string, root: string;
 beforeEach(() => {
@@ -13,6 +16,7 @@ beforeEach(() => {
   fs.mkdirSync(root);
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -65,4 +69,19 @@ it("isolates commands from host files, credentials and sockets, or refuses to st
   } finally {
     server.close();
   }
+});
+
+it("adds a wrap-up notice even when a checkout command fails", async () => {
+  vi.stubEnv("WORKGRAPHD_INSPECT_ROOT", root);
+  vi.stubEnv("WORKGRAPHD_REVIEW_NOTICE", "MARK-42");
+  vi.stubEnv("WORKGRAPHD_REVIEW_WRAPUP_MS", "500");
+  const clock = vi.spyOn(Date, "now").mockReturnValue(1000);
+  const registerTool = vi.fn();
+  inspectionTools({ registerTool });
+  const run = async () =>
+    (await registerTool.mock.calls[0]![0].execute("1", { command: "exit 1" }))
+      .content[0].text;
+  expect(await run()).not.toContain("MARK-42");
+  clock.mockReturnValue(1500);
+  expect(await run()).toContain("MARK-42 Host notice");
 });

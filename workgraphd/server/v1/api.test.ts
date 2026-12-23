@@ -4868,6 +4868,12 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
       `#!/bin/sh
 echo "$*" > "${file("flags")}"
 cat > "${file("input")}"
+if test -n "$WORKGRAPHD_REVIEW_NOTICE"; then
+ test "$WORKGRAPHD_REVIEW_WRAPUP_MS" = 720000 || exit 1
+ for id in 1 2; do
+  echo '{"type":"tool_execution_end","toolCallId":"'$id'","toolName":"inspect_shell","result":{"content":[{"type":"text","text":"ok '"$WORKGRAPHD_REVIEW_NOTICE"' Host notice"}]}}'
+ done
+fi
 echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}}'
 `,
     );
@@ -4908,6 +4914,18 @@ esac
       expect(done.result).toBe("Done.");
       const prompt = fs.readFileSync(file("input"), "utf8");
       expect(prompt).toContain("example patch");
+      expect(prompt.includes("WORKGRAPH_NOTICE_")).toBe(intent === "review");
+      const page = await get(
+        "/traces/" + done.executions[0].traceId + "/events",
+      );
+      expect(
+        page.events.filter((e: any) =>
+          e.summary.includes(
+            "asked the reviewer for its result after 12 minutes",
+          ),
+        ),
+      ).toHaveLength(intent === "review" ? 1 : 0);
+      expect(JSON.stringify(page)).not.toContain("WORKGRAPH_NOTICE_");
       expect(prompt.includes("Apply team review criteria.")).toBe(
         intent === "review",
       );

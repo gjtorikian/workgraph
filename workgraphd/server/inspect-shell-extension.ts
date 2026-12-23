@@ -4,6 +4,8 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import { promisify } from "node:util";
+import { wrapUp } from "./review-source-extension.ts";
+
 const exec = promisify(execFile);
 
 const macPolicy = `(version 1)
@@ -95,6 +97,10 @@ export default function inspectionTools(pi: {
 }) {
   const root = process.env.WORKGRAPHD_INSPECT_ROOT;
   if (!root) throw Error(unavailable);
+  const notice = wrapUp(
+    process.env.WORKGRAPHD_REVIEW_NOTICE,
+    Number(process.env.WORKGRAPHD_REVIEW_WRAPUP_MS),
+  );
   pi.registerTool({
     name: shellName,
     label: "Inspect private copy",
@@ -137,9 +143,9 @@ export default function inspectionTools(pi: {
           {
             type: "text",
             text:
-              text.length > 32000
+              (text.length > 32000
                 ? "Output truncated.\n" + text.slice(-32000)
-                : text || "(empty)",
+                : text || "(empty)") + notice(),
           },
         ],
         details: {},
