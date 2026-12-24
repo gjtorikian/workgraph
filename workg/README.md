@@ -45,6 +45,14 @@ In a single-PR Rex session, type directly below the findings.
 
 Use **↑↓** to scroll. **Tab** shows reviewer runs and takes you back to the findings without losing your draft. From a run, press **Enter** to inspect tool calls.
 
+## Follow up on a reviewed or delivered PR
+
+Press **f** on the card and ask for the whole sequence. For example, try `If Greptile is 5/5 and CI is green, merge this and comment "thanks!"`. The Inbox shows the commit, the results of the requested checks, any required approval, the merge method and the exact comment. Press **Enter** once to confirm the sequence or **Esc** to edit the request. You can also use `workg follow REF --preview '…'` or run it interactively without `--preview`.
+
+To turn saved findings into a GitHub review, try `Comment on every medium and low finding and request changes`. Workgraph uses the saved report and the current GitHub diff, including on patch-only reviews. Scroll through the verdict, summary and individual comments with their file and line numbers. **Enter** submits them together as one review. **Esc** returns to the request without submitting. You can also ask to leave a review with comments only or approve with feedback.
+
+The host checks the current commit and your conditions again before approval and merge. It stops on failure and reports completed steps. A comment after a merge is sent only when GitHub confirms the merge. If checks are pending, submit the request again when they finish. There is no background merge.
+
 ## Review locally and choose delivery
 
 System One can skip the written plan for low-priority work. A missing score keeps planning on. Checks and independent review still apply. If a one-off repo has no default check, the Inbox asks for one. When the request links one PR in that repo, the host drafts the command. Press **a**, then **Enter** to accept the draft, or edit it first. With no draft, answer with `/check` and a single verification command for that task.

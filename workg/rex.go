@@ -583,9 +583,11 @@ func rexCommands(root *cobra.Command) {
 					if req.Explicit {
 						c, err = reviewEditChoice(i, request)
 					} else {
-						intent, err = planFollowUp(i, request)
+						var plan followPlan
+						plan, err = planFollowUp(i, request)
+						intent = plan.Intent
 						if err == nil && intent != "deliver" {
-							c, err = followChoice(i, request, intent)
+							c, err = plan.choice(i, request)
 						}
 					}
 					if err != nil {

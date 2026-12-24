@@ -316,6 +316,13 @@ func inboxTitle(title string) string {
 }
 
 func supports(i client.Issue, action string) bool { return slices.Contains(i.Actions, action) }
+func reviewReplyLabel() string {
+	if cli != nil && slices.Contains(cli.Meta.Commands, "pr-actions") {
+		return "Ask or preview GitHub feedback…"
+	}
+	return "Ask about this review (read-only)…"
+}
+
 func canSuggest(i client.Issue) bool {
 	return i.Task == nil && supports(i, "review-again") && i.PR != nil && i.PR.Head != "" && !i.PR.Changed
 }
@@ -356,7 +363,7 @@ func (m model) prompt() (kind, placeholder string) {
 			if canEditReview(i) {
 				return "follow-up", "Ask or request edits…"
 			}
-			return "follow-up", "Ask about this review (read-only)…"
+			return "follow-up", reviewReplyLabel()
 		case i.Task != nil && supports(i, "review-again") && supports(i, "follow-up"):
 			return "follow-up", "Ask about this review or type re-review now…"
 		case canSuggest(i):
@@ -465,7 +472,7 @@ func (m model) menuName(k string) string {
 		if canEditReview(m.bound) {
 			return "Ask or request edits…"
 		}
-		return "Ask about this review…"
+		return reviewReplyLabel()
 	}
 	if k == "follow-up" && (supports(m.bound, "review") || supports(m.bound, "review-again")) {
 		return "Start local edits…"

@@ -735,6 +735,7 @@ export class Tasks {
     // Fetching a pinned PR already occupies a worker. Keep the durable
     // state queued until Pi starts so a restart can safely repeat the read.
     const fetching = this.fetching.get(t.id) === latest(t).run;
+    const visibleState = fetching ? "working" : t.state;
     const active = running(t),
       done =
         t.closed ||
@@ -863,7 +864,7 @@ export class Tasks {
       attention,
       pullRequest,
       operation:
-        t.state === "working" && run.commentRequest
+        visibleState === "working" && run.commentRequest
           ? {
               name: "drafting comment",
               startedAt: this.live.get(t.id)?.startedAt ?? run.at,
@@ -871,7 +872,7 @@ export class Tasks {
           : workflow?.operation,
       current: active ? this.j.executions(TASKS, t.id)[0] : undefined,
       task: {
-        state: fetching ? "working" : t.state,
+        state: visibleState,
         mode: t.plan.mode,
         paths: t.plan.paths,
         reviewContext: t.review?.context,
@@ -961,6 +962,19 @@ export class Tasks {
       if (!running(t)) closeLocalWorkspace(privateRoot(id));
     }
   }
+  // Use the full review for this revision, never a later question, draft,
+  // or the shorter excerpt that the follow-up planner receives.
+  reviewFindings(id: string, head: string) {
+    const task = this.get(id);
+    if (task.review?.headSha !== head) return;
+    return [...reviewTurns(task), latest(task)].find(
+      (turn) =>
+        turn.reviewResult === "completed" &&
+        !turn.commentRequest &&
+        (!turn.headSha || turn.headSha === head) &&
+        turn.output,
+    )?.output;
+  }
   followUpContext(id: string, query?: string) {
     const task = this.get(id);
     return {
@@ -980,6 +994,10 @@ export class Tasks {
               query,
               "planner",
             ).map(({ input, output }) => ({ request: input, result: output })),
+      canActOnPull:
+        !task.closed &&
+        task.state === "delivered" &&
+        !!(task.review || task.local?.published || inspectedPull(task)),
       canDraftComment: canDraftComment(task),
       hasCommentDraft: !!task.comment,
       mode: task.plan.mode,

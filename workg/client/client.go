@@ -404,8 +404,8 @@ func (c *Client) request(ctx context.Context, path string, body []byte, dest any
 		// A filtered PR list can require separate routing and selection calls.
 		timeout = 7 * time.Minute
 	} else if path == "/follow-up-plans" {
-		// A planner call may use three minutes of extended thinking.
-		timeout = 4 * time.Minute
+		// Routing and composing a GitHub review can each take three minutes.
+		timeout = 8 * time.Minute
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -418,6 +418,10 @@ func (c *Client) request(ctx context.Context, path string, body []byte, dest any
 		return Fail(2, "Invalid path")
 	}
 	req.Header = c.headers()
+	if path == "/follow-up-plans" {
+		// A running Inbox may outlive an upgrade of the daemon.
+		req.Header.Set("X-Workgraph-Features", "pr-actions")
+	}
 	res, err := c.http.Do(req)
 	if err != nil {
 		return readFailure(err, "Cannot reach workgraphd at "+c.Profile.Endpoint)

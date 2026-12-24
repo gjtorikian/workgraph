@@ -238,6 +238,10 @@ func (m *model) previewEdits(i client.Issue, request string) tea.Cmd {
 
 func (m *model) startEdits(c taskChoice) tea.Cmd {
 	m.editing = val(c.Action, "kind")
+	if m.editing == "pr-actions" {
+		c.Action = maps.Clone(c.Action)
+		c.Action["confirmed"] = true
+	}
 	m.busy = true
 	m.notice = "Starting local edits…"
 	if c.confirm != "" {
@@ -293,6 +297,10 @@ func (m model) validEdit(i client.Issue) bool {
 		a := m.editChoice.Action
 		if i.PR.Changed || i.PR.Head == "" || a["instructions"] != request {
 			return false
+		}
+		if a["kind"] == "pr-actions" {
+			proposal, _ := a["proposal"].(*pullProposal)
+			return a["target"] == i.Target && proposal.matches(i) && proposal.Confirmation == m.editChoice.confirm
 		}
 		if head := a["pushReviewedHead"]; head != nil {
 			if head != i.PR.Head || !canPushEdits() {
@@ -351,6 +359,13 @@ func (m model) editPreviewLines(w int) []string {
 	i := m.bound
 	refs := editReferences(m.editChoice.Action)
 	if title := m.editChoice.confirm; title != "" {
+		if m.editChoice.Action["kind"] == "pr-actions" {
+			lines := wrap("Confirm GitHub actions?", w)
+			lines = append(lines, wrap(prLabel(i.PR)+" · "+i.PR.Head[:min(12, len(i.PR.Head))], w)...)
+			lines = append(lines, wrap(title, w)...)
+			lines = append(lines, "", accent.Render("Request"))
+			return append(lines, wrap(m.draft, w)...)
+		}
 		lines := wrap(title+"?", w)
 		lines = append(lines, wrap(prLabel(i.PR)+" · "+i.PR.Head[:min(12, len(i.PR.Head))], w)...)
 		if refs != "" {

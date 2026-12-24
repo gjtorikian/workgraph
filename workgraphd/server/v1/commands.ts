@@ -1,3 +1,4 @@
+import type { Proposal } from "./prActions.ts";
 import { FollowUps, type Intent } from "./followUp.ts";
 import { publish, waitingForDelivery, type Deliver } from "./delivery.ts";
 import {
@@ -59,6 +60,7 @@ export const validator = (name: string) =>
   });
 const valid = validator("Command");
 interface Action {
+  proposal?: Proposal;
   sequential?: boolean;
   reviewInstructions?: string;
   reviewWorkspace?: string;
@@ -125,6 +127,8 @@ export class Commands {
       throw new HttpError(400, "Invalid command. Check the v1 schema.");
     const { hostId, commandId, action: a } = input as Command;
     if (hostId !== this.view.hostId) conflict("Wrong host");
+    if (fromSlack && a.kind === "pr-actions")
+      throw new HttpError(403, "Confirm GitHub actions in the operator Inbox.");
     const pin = this.view.reviewSession;
     if (
       pin &&
@@ -232,9 +236,9 @@ export class Commands {
               conflict(
                 "Confirm the push action in the Inbox. Nothing changed.",
               );
-            case "merge":
+            case "pr-actions":
               conflict(
-                "Open the PR review and confirm the merge there. Nothing changed.",
+                "Preview and confirm these GitHub actions. Nothing changed.",
               );
             case "question":
               if (p !== TASKS && a.kind !== "review-again")
@@ -250,7 +254,17 @@ export class Commands {
               break;
           }
         }
-        if (a.kind === "review-edits") {
+        if (a.kind === "pr-actions") {
+          await this.followUps.pullActions.execute(
+            a.target!,
+            a.instructions!,
+            a.proposal!,
+            receipt,
+            (pending) => {
+              external = pending;
+            },
+          );
+        } else if (a.kind === "review-edits") {
           if (!this.view.tasks || p !== TASKS)
             throw new HttpError(400, "Choose a private review task.");
           await this.view.tasks.startEdits(a, receipt);
@@ -443,9 +457,15 @@ export class Commands {
           : receipt.results.length || message.includes("saved in Activity")
             ? "partial"
             : "rejected";
-        receipt.summary = receipt.results.some((r) => r.outcome === "approved")
-          ? "Approved on GitHub. " + message
-          : message;
+        receipt.summary =
+          a.kind === "pr-actions" && receipt.results.length
+            ? "Completed on GitHub (" +
+              receipt.results.map((r) => r.outcome).join(", ") +
+              "). " +
+              message
+            : receipt.results.some((r) => r.outcome === "approved")
+              ? "Approved on GitHub. " + message
+              : message;
         j.finish(
           receipt,
           status,

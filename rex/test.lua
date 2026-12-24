@@ -77,7 +77,7 @@ rex={
     local kind=view.issues[1].canSuggest and "review-again" or "follow-up"
     local action=edit_action or {target=opts.stdin.target,kind=kind,instructions=opts.stdin.instructions,headSha=pr.headSha,url=pr.url}
     data={hostId="h",target=opts.stdin.target,intent=reply_intent,action=action,location="/repos/docs",
-      headSha=pr.headSha,url=pr.url,confirmation=action.pushReviewedHead and "Edit and push after checks and review" or ""}
+      headSha=pr.headSha,url=pr.url,confirmation=action.proposal and action.proposal.confirmation or action.pushReviewedHead and "Edit and push after checks and review" or ""}
   elseif argv[6]=="details" then
     data={hostId="h",editRequest=previous_request,links=task_links,plan=example_plan,runs={{traceId="t",role="tester",state="failed"}},events={{kind="tool-end",tool="read",summary="Missing file"}}}
   elseif argv[6]=="resolve" then data={hostId="h",action=latest_action or {kind="review",projectId="demo",url="https://github.com/example/demo/pull/1",headSha="abc"}}
@@ -353,6 +353,18 @@ picks={"1"};prompts={approve}
 assert(actions.workgraph_follow_up(ctx).skipped and #sent==25 and last_picker.items[1].title=="Edit and push after checks and review")
 picks={"1","send"};prompts={approve}
 assert(actions.workgraph_follow_up(ctx).state=="applied" and sent[26].action.pushReviewedHead==private.pullRequest.headSha)
+table.insert(view.commands,"pr-actions")
+reply_intent="pr-actions"
+local request='Merge if CI passes and comment "thanks!"'
+local proposal={id="preview",headSha=private.pullRequest.headSha,url=private.pullRequest.url,
+  confirmation='All checks passing\n1. Merge using squash\n2. Post comment "thanks!"'}
+edit_action={kind="pr-actions",target=private.target,instructions=request,proposal=proposal}
+picks={"1"};prompts={request}
+assert(actions.workgraph_follow_up(ctx).skipped and #sent==26 and not edit_action.confirmed)
+assert(last_picker.items[4].title=='2. Post comment "thanks!"')
+picks={"1","confirm"};prompts={request}
+assert(actions.workgraph_follow_up(ctx).state=="applied" and sent[27].action.confirmed and sent[27].action.proposal==proposal)
+reply_intent=nil
 edit_action=nil
 view.issues[1]=prev
 latest_action=nil

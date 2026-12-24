@@ -971,7 +971,7 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 				// An action with no text field failed. A write to GitHub can be
 				// partial. Read the host again.
 				m.refreshNow()
-			} else if m.editing == "deliver" || (errors.As(v.err, &failure) && failure.Exit == 6) {
+			} else if m.editing == "deliver" || m.editing == "pr-actions" || (errors.As(v.err, &failure) && failure.Exit == 6) {
 				// Never leave a preview open after a partial or uncertain write.
 				m.editing, m.draft, m.section = "", "", "issue"
 				m.feedback = false

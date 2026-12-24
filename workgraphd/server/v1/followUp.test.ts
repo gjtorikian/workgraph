@@ -153,3 +153,35 @@ it("separates work from a proposed push and rejects model-supplied targets", asy
       ),
     ).toThrow();
 });
+
+it("preserves an ordered PR plan and rejects invented actions, conditions and permissions", () => {
+  const plan = {
+    when: { checks: true, greptile: 5 },
+    steps: ["merge", { comment: "thanks!" }],
+  };
+  const parse = (plan: unknown) =>
+    parseIntent(JSON.stringify({ intent: "pr-actions", plan }));
+  expect(parse(plan).plan).toEqual(plan);
+  expect(
+    parse({ when: { minimumGreptile: 4 }, steps: ["approve"] }).plan?.steps,
+  ).toEqual(["approve"]);
+  for (const invalid of [
+    { ...plan, url },
+    { ...plan, confirmed: true },
+    { ...plan, headSha: "a".repeat(40) },
+    { ...plan, when: { checks: false } },
+    { ...plan, when: { greptile: 6 } },
+    { ...plan, when: { ci: "green" } },
+    { ...plan, when: { greptile: 4, minimumGreptile: 4 } },
+    ...[
+      [],
+      ["merge", "approve"],
+      ["merge", "merge"],
+      ["push"],
+      [{ comment: "" }],
+      [{ comment: "ok", url }],
+      [{ comment: "\u001b[2Jhidden" }],
+    ].map((steps) => ({ ...plan, steps })),
+  ])
+    expect(() => parse(invalid)).toThrow();
+});

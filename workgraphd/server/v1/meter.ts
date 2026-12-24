@@ -14,6 +14,7 @@ export type Meter = {
 // repeated transcript in agent_end. Keep plain-text launchers compatible.
 export function plannerOutput(meter: Meter | undefined, args: string[]) {
   const runId = randomUUID();
+  const outputLimit = meter?.role === "pr-review-draft" ? 64_000 : 8192;
   const key = {
     projectId: meter?.target?.projectId ?? "host",
     issueId: meter?.target?.issueId ?? "",
@@ -76,15 +77,15 @@ export function plannerOutput(meter: Meter | undefined, args: string[]) {
       while ((end = buffer.indexOf("\n")) >= 0) {
         consume(buffer.slice(0, end + 1));
         buffer = buffer.slice(end + 1);
-        if (out.length > 8192) return false;
+        if (out.length > outputLimit) return false;
       }
-      return buffer.length <= (meter?.journal ? 4 * 1024 * 1024 : 8192);
+      return buffer.length <= (meter?.journal ? 4 * 1024 * 1024 : outputLimit);
     },
     finish(reason?: string) {
       if (buffer) consume(buffer);
       if (!turns && meter?.journal)
         record({ role: "assistant", stopReason: reason ?? "unavailable" });
-      if (out.length > 8192)
+      if (out.length > outputLimit)
         error = new PiFailure("Pi exceeded the response size limit.");
       return { out, error };
     },

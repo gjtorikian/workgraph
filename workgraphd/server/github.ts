@@ -9,8 +9,7 @@
  *     the background poller that asks it for the PRs the board's cards point
  *     at, so a merged PR stops looking open.
  *  3. The approval and the merge of one linked pull request
- *     (`mergeGithubPullRequest`). This is the only write, and it runs only
- *     when a person presses Merge on a review card.
+ *     (`mergeGithubPullRequest`) and confirmed PR actions, including comments.
  *  4. The commits of one linked pull request that merged
  *     (`fetchPullRequestCommits`), read one time to grade the work that
  *     opened it (server/outcomes.ts).
@@ -71,7 +70,11 @@ export class GhError extends Error {
 }
 
 /** Test seam: run a `gh` invocation without the child process. */
-export type GhRunner = (cwd: string, args: string[]) => Promise<string>;
+export type GhRunner = (
+  cwd: string,
+  args: string[],
+  input?: string,
+) => Promise<string>;
 
 /**
  * Every gh child this process started. execFile's timeout is enforced by the
@@ -79,7 +82,7 @@ export type GhRunner = (cwd: string, args: string[]) => Promise<string>;
  */
 const liveChildren = new Set<import("node:child_process").ChildProcess>();
 
-const defaultGhRunner: GhRunner = async (cwd, args) => {
+const defaultGhRunner: GhRunner = async (cwd, args, input) => {
   let child: import("node:child_process").ChildProcess | undefined;
   try {
     const pending = execFileAsync("gh", args, {
@@ -90,6 +93,12 @@ const defaultGhRunner: GhRunner = async (cwd, args) => {
     });
     child = pending.child;
     if (child) liveChildren.add(child);
+    if (input !== undefined) {
+      // Keep private review text out of the process list. A failed upload
+      // is reported by gh or by the missing confirmation in its response.
+      child.stdin?.on("error", () => {});
+      child.stdin?.end(input);
+    }
     const { stdout } = await pending;
     return stdout;
   } catch (e) {
@@ -847,11 +856,11 @@ function mergeMethodOf(row: Record<string, unknown> | undefined) {
 
 // Read the head and its checks together. The isolated review session never
 // queues a future merge or changes merge method to get past a repository rule.
-async function checkedHead(
+export async function readPullHead(
   cwd: string,
   url: string,
   sha: string,
-  beforeApproval: boolean,
+  allowDraft = false,
 ) {
   let pr;
   try {
@@ -870,12 +879,16 @@ async function checkedHead(
     pr?.url !== url ||
     pr.headRefOid !== sha ||
     pr.state !== "OPEN" ||
-    pr.isDraft !== false
+    (!allowDraft && pr.isDraft !== false)
   )
     throw new HttpError(
       409,
       "The reviewed commit must still be on an open, ready PR. Review it again.",
     );
+  return pr;
+}
+
+export function passingChecks(pr: Record<string, unknown>) {
   const checks = pr.statusCheckRollup;
   if (!Array.isArray(checks) || !checks.length)
     throw new HttpError(
@@ -906,6 +919,13 @@ async function checkedHead(
     }
     throw new HttpError(409, "Could not verify all GitHub checks.");
   }
+  return checks.length;
+}
+
+export function requireMergeable(
+  pr: Record<string, unknown>,
+  beforeApproval: boolean,
+) {
   const needsApproval = pr.reviewDecision === "REVIEW_REQUIRED";
   if (
     pr.reviewDecision === "CHANGES_REQUESTED" ||
@@ -917,7 +937,238 @@ async function checkedHead(
       409,
       "GitHub is blocking this merge. Check reviews and branch rules on the PR.",
     );
+}
+
+async function checkedHead(
+  cwd: string,
+  url: string,
+  sha: string,
+  beforeApproval: boolean,
+) {
+  const pr = await readPullHead(cwd, url, sha);
+  passingChecks(pr);
+  requireMergeable(pr, beforeApproval);
   return pr;
+}
+
+// Read the app's machine-readable score and its reviewed commit together.
+// A successful check run alone says nothing about the confidence score.
+export async function greptileScore(cwd: string, url: string, sha: string) {
+  const ref = parsePullRequestUrl(url)!;
+  let rows: unknown;
+  try {
+    rows = JSON.parse(
+      await ghRunner(cwd, [
+        "api",
+        "--hostname",
+        "github.com",
+        "--paginate",
+        "--slurp",
+        "repos/" +
+          ref.repository +
+          "/issues/" +
+          url.split("/").at(-1) +
+          "/comments?per_page=100",
+      ]),
+    );
+  } catch {
+    throw new HttpError(502, "Could not read Greptile's review on GitHub.");
+  }
+  const reports = (Array.isArray(rows) ? rows.flat() : [])
+    .filter(
+      (row) =>
+        isRecord(row) &&
+        isRecord(row.user) &&
+        row.user.login === "greptile-apps[bot]" &&
+        row.user.type === "Bot" &&
+        isRecord(row.performed_via_github_app) &&
+        row.performed_via_github_app.slug === "greptile-apps" &&
+        (text(row.body).includes("greptile_confidence_score:") ||
+          text(row.body).includes("Last reviewed commit:")),
+    )
+    .sort((a, b) => text(b.updated_at).localeCompare(text(a.updated_at)));
+  const body = text(reports[0]?.body);
+  const scores = [
+    ...body.matchAll(/<!-- greptile_confidence_score:([0-5]) -->/g),
+  ];
+  const commits = [
+    ...body.matchAll(
+      /Last reviewed commit: [^\n]*?\]\((https:\/\/github\.com\/[^)]+)\)/g,
+    ),
+  ];
+  if (
+    scores.length !== 1 ||
+    commits.length !== 1 ||
+    commits[0]![1]?.toLowerCase() !==
+      ("https://github.com/" + ref.repository + "/commit/" + sha).toLowerCase()
+  )
+    throw new HttpError(
+      409,
+      "No verified Greptile score for " + sha.slice(0, 12) + ".",
+    );
+  return Number(scores[0]![1]);
+}
+
+async function repositoryMethods(cwd: string, repository: string) {
+  return ghRunner(cwd, [
+    "repo",
+    "view",
+    repository,
+    "--json",
+    "viewerDefaultMergeMethod,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed",
+  ]);
+}
+
+export async function preferredMergeMethod(cwd: string, repository: string) {
+  try {
+    const method = mergeMethodOf(
+      parseGhRows(await repositoryMethods(cwd, repository), "repo view")[0],
+    );
+    if (method) return method;
+  } catch {
+    // No default is safe to guess.
+  }
+  throw new HttpError(
+    502,
+    "Could not verify the merge method for " + repository + ".",
+  );
+}
+
+// A definite API refusal leaves the operator free to correct it. A timeout,
+// lost reply or server error may have applied the write and needs inspection.
+export function pullWriteRefusal(error: unknown) {
+  if (
+    error instanceof GhError &&
+    /\(HTTP (?:400|401|403|404|405|409|422|429)\)/.test(error.stderr)
+  )
+    return clean(ghRefusal(error), 350);
+}
+
+export async function approveHead(cwd: string, api: string, sha: string) {
+  await ghRunner(cwd, [
+    "api",
+    api + "/reviews",
+    "--hostname",
+    "github.com",
+    "-f",
+    "event=APPROVE",
+    "-f",
+    "commit_id=" + sha,
+  ]);
+}
+
+export async function mergeHead(
+  cwd: string,
+  api: string,
+  sha: string,
+  method: MergeMethod,
+) {
+  const result = await ghRunner(cwd, [
+    "api",
+    api + "/merge",
+    "--hostname",
+    "github.com",
+    "--method",
+    "PUT",
+    "-f",
+    "sha=" + sha,
+    "-f",
+    "merge_method=" + method,
+  ]);
+  if (JSON.parse(result)?.merged !== true)
+    throw Error("Merge was not confirmed");
+}
+
+export type ReviewEvent = "REQUEST_CHANGES" | "COMMENT" | "APPROVE";
+export type InlineReview = {
+  event: ReviewEvent;
+  body: string;
+  comments: {
+    path: string;
+    line: number;
+    side: "LEFT" | "RIGHT";
+    body: string;
+  }[];
+};
+
+export async function pullFilePatches(cwd: string, url: string) {
+  const ref = parsePullRequestUrl(url);
+  if (!ref) throw new HttpError(400, "Invalid PR");
+  try {
+    const raw = await ghRunner(cwd, [
+      "api",
+      "--hostname",
+      "github.com",
+      "--paginate",
+      "--slurp",
+      "repos/" +
+        ref.repository +
+        "/pulls/" +
+        ref.url.split("/").at(-1) +
+        "/files?per_page=100",
+    ]);
+    const pages: unknown = JSON.parse(raw);
+    if (!Array.isArray(pages) || !pages.every(Array.isArray)) throw Error();
+    return pages.flat().map((row: unknown) => {
+      if (!isRecord(row) || !text(row.filename)) throw Error();
+      return { path: text(row.filename), patch: text(row.patch) };
+    });
+  } catch {
+    throw new HttpError(
+      502,
+      "Could not read the PR files from GitHub. No review submitted.",
+    );
+  }
+}
+
+// A review is one GitHub operation. Never post individual threads first
+// or submit a second verdict after the comments.
+export async function postPullReview(
+  cwd: string,
+  url: string,
+  head: string,
+  review: InlineReview,
+) {
+  const ref = parsePullRequestUrl(url);
+  if (!ref) throw new HttpError(400, "Invalid PR");
+  const raw = await ghRunner(
+    cwd,
+    [
+      "api",
+      "--hostname",
+      "github.com",
+      "--method",
+      "POST",
+      "repos/" +
+        ref.repository +
+        "/pulls/" +
+        ref.url.split("/").at(-1) +
+        "/reviews",
+      "--input",
+      "-",
+    ],
+    JSON.stringify({
+      commit_id: head,
+      event: review.event,
+      body: review.body,
+      comments: review.comments,
+    }),
+  );
+  const result: unknown = JSON.parse(raw);
+  const state = {
+    REQUEST_CHANGES: "CHANGES_REQUESTED",
+    COMMENT: "COMMENTED",
+    APPROVE: "APPROVED",
+  }[review.event];
+  if (
+    !isRecord(result) ||
+    result.state !== state ||
+    result.commit_id !== head ||
+    !Number.isSafeInteger(result.id) ||
+    result.html_url !== ref.url + "#pullrequestreview-" + result.id
+  )
+    throw new Error("GitHub did not confirm this review.");
+  return text(result.html_url);
 }
 
 // Post one comment on a PR in the name of the operator. The body is the text
@@ -983,13 +1234,7 @@ export async function mergeGithubPullRequest(
               ? "state,isDraft,reviewDecision,headRefOid"
               : "state,isDraft,reviewDecision",
           ]).then((raw) => parseGhRows(raw, "pr view")[0]),
-      ghRunner(cwd, [
-        "repo",
-        "view",
-        ref.repository,
-        "--json",
-        "viewerDefaultMergeMethod,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed",
-      ]),
+      repositoryMethods(cwd, ref.repository),
     ]);
     pr = pull;
     repo = parseGhRows(repoOut, "repo view")[0];
@@ -1026,21 +1271,8 @@ export async function mergeGithubPullRequest(
   if (pr?.reviewDecision !== "APPROVED") {
     hooks?.beforeWrite();
     try {
-      await ghRunner(
-        cwd,
-        expectedHead
-          ? [
-              "api",
-              api + "/reviews",
-              "--hostname",
-              "github.com",
-              "-f",
-              "event=APPROVE",
-              "-f",
-              "commit_id=" + expectedHead,
-            ]
-          : ["pr", "review", ref.url, "--approve"],
-      );
+      if (expectedHead) await approveHead(cwd, api, expectedHead);
+      else await ghRunner(cwd, ["pr", "review", ref.url, "--approve"]);
       approved = true;
     } catch (e) {
       if (!OWN_PULL_REQUEST.test(detailOf(e)))
@@ -1056,20 +1288,7 @@ export async function mergeGithubPullRequest(
   hooks?.beforeWrite();
   try {
     if (squash) {
-      const result = await ghRunner(cwd, [
-        "api",
-        api + "/merge",
-        "--hostname",
-        "github.com",
-        "--method",
-        "PUT",
-        "-f",
-        "sha=" + expectedHead,
-        "-f",
-        "merge_method=squash",
-      ]);
-      if (JSON.parse(result)?.merged !== true)
-        throw Error("Merge was not confirmed");
+      await mergeHead(cwd, api, expectedHead!, method);
     } else
       await ghRunner(cwd, [
         "pr",

@@ -6,7 +6,7 @@ local function forHost(binary, profile, host, rehearsal)
     local planning = args[1]=="rex" and args[2]=="edit-preview"
     local resolving = args[1]=="run" and args[2]=="--preview"
     local answering = args[1]=="submit" and input and input.action and input.action.replyOnly
-    local opts = {timeout = resolving and 450 or (planning or answering) and 270 or 40}
+    local opts = {timeout = planning and 510 or resolving and 450 or answering and 270 or 40}
     if input then opts.stdin = type(input)=="string" and input or assert(rex.json.encode(input)) end
     local result, err = rex.exec(argv, opts)
     if not result then error(err) end
@@ -109,6 +109,23 @@ local function forHost(binary, profile, host, rehearsal)
     if not matches(plan.target) then return skip("Card changed. Preview again.") end
     if not explicit and plan.intent=="deliver" then return delivery(data,v) end
     local a,pr=plan.action,v.pullRequest
+    if plan.intent=="pr-actions" then
+      local proposal=a and a.proposal
+      if explicit or not proposal or a.kind~="pr-actions" or not matches(a.target) or a.instructions~=request
+         or not enabled(v.actions,"follow-up") or not pr or pr.changed or not pr.headSha
+         or proposal.headSha~=pr.headSha or proposal.url~=pr.url or not proposal.id or a.confirmed
+         or not plan.confirmation or plan.confirmation=="" or proposal.confirmation~=plan.confirmation then
+        return skip("PR preview changed. Preview again.")
+      end
+      local rows={{id="confirm",title="Confirm GitHub actions",subtitle=pr.headSha:sub(1,12)}}
+      for line in proposal.confirmation:gmatch("[^\n]+") do
+        table.insert(rows,{id="line"..#rows,title=line})
+      end
+      local choice,reason=pick(pr.url,rows)
+      if choice~="confirm" then return skip(reason) end
+      a.confirmed=true
+      return send(data,a)
+    end
     if not a or not matches(a.target) or a.instructions~=request or not enabled(v.actions,a.kind)
         or (a.kind~="review-edits" and a.kind~="follow-up" and a.kind~="review-again") then
       return skip("Follow-up changed. Preview again.")
@@ -421,7 +438,7 @@ local function forHost(binary, profile, host, rehearsal)
       local question=kind=="answer" and v.attention.summary or kind=="import" and "Import HTTPS links · a Slack link copies its full thread" or kind=="create" and "What needs doing?" or "Follow-up instructions"
       local explicit_edit=v.canSuggest==true and selected_ref~=nil
       if kind=="follow-up" and (v.reviewTask or v.canSuggest) then
-        question=explicit_edit and "What should change?" or "Ask about this review or request edits"
+        question=explicit_edit and "What should change?" or "Ask about this review, preview GitHub feedback or request edits"
       end
       -- The host can draft the answer. Show the draft for the operator to accept or edit.
       local value, why=input(question, kind=="answer" and v.attention.suggestedAnswer or nil)

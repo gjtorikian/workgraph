@@ -8,31 +8,60 @@ import (
 	"github.com/gjtorikian/workgraph/workg/client"
 )
 
-// All three clients ask the same host. A model response contains no action,
-// instructions, URL, head or confirmation. Build these from the bound card.
-type followPlan struct {
-	HostID string        `json:"hostId"`
-	Target client.Target `json:"target"`
-	Intent string        `json:"intent"`
+// The host binds a PR preview to a card and commit. Only an explicit
+// confirmation can turn it into a command.
+type pullProposal struct {
+	ID           string `json:"id"`
+	URL          string `json:"url"`
+	Head         string `json:"headSha"`
+	Confirmation string `json:"confirmation"`
 }
 
-func planFollowUp(i client.Issue, text string) (string, error) {
+func (p *pullProposal) matches(i client.Issue) bool {
+	return p != nil && p.ID != "" && strings.TrimSpace(p.Confirmation) != "" &&
+		i.PR != nil && !i.PR.Changed && p.URL == i.PR.URL &&
+		reviewHead.MatchString(p.Head) && p.Head == i.PR.Head && supports(i, "follow-up")
+}
+
+type followPlan struct {
+	HostID   string        `json:"hostId"`
+	Target   client.Target `json:"target"`
+	Intent   string        `json:"intent"`
+	Proposal *pullProposal `json:"proposal,omitempty"`
+}
+
+func planFollowUp(i client.Issue, text string) (followPlan, error) {
 	var plan followPlan
 	err := cli.Post(ctx, "/follow-up-plans", obj{"hostId": cli.Meta.HostID, "target": i.Target, "instructions": text}, &plan)
 	if err != nil {
-		return "", err
+		return followPlan{}, err
 	}
 	if plan.HostID != cli.Meta.HostID || plan.Target != i.Target {
-		return "", fail(4, "The selected card changed. Refresh before sending.")
+		return followPlan{}, fail(4, "The selected card changed. Refresh before sending.")
 	}
 	switch plan.Intent {
 	case "work", "question", "reply", "draft-comment", "review", "deliver", "push", "edit-push", "cancel-push":
-		return plan.Intent, nil
+		return plan, nil
+	case "pr-actions":
+		if !plan.Proposal.matches(i) {
+			return followPlan{}, fail(4, "The PR preview changed. Preview again.")
+		}
+		return plan, nil
 	case "merge":
-		return "", fail(4, "Open the PR review and confirm the merge there. Nothing merged.")
+		return followPlan{}, fail(4, "Update workgraphd to preview and confirm the merge here. Nothing merged.")
 	default:
-		return "", fail(4, "Unknown follow-up intent. Nothing started.")
+		return followPlan{}, fail(4, "This reply needs a newer client. Reopen workg and try again. Nothing started.")
 	}
+}
+
+func (plan followPlan) choice(i client.Issue, text string) (taskChoice, error) {
+	if plan.Intent != "pr-actions" {
+		return followChoice(i, text, plan.Intent)
+	}
+	p := plan.Proposal
+	return taskChoice{Location: p.URL, confirm: p.Confirmation, Action: obj{
+		"kind": "pr-actions", "target": i.Target, "instructions": text, "proposal": p,
+	}}, nil
 }
 
 func followChoice(i client.Issue, text, intent string) (taskChoice, error) {
@@ -112,9 +141,10 @@ func (m *model) planReply(i client.Issue, text string) tea.Cmd {
 	m.busy, m.notice = true, "Interpreting follow-up with planner…"
 	return func() tea.Msg {
 		v := plannedFollowUp{target: i.Target, text: text}
-		v.intent, v.err = planFollowUp(i, text)
+		plan, err := planFollowUp(i, text)
+		v.intent, v.err = plan.Intent, err
 		if v.err == nil && v.intent != "deliver" {
-			v.choice, v.err = followChoice(i, text, v.intent)
+			v.choice, v.err = plan.choice(i, text)
 		}
 		return v
 	}

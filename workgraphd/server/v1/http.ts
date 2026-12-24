@@ -208,7 +208,28 @@ export function api(app: Express, v: View, c: Commands) {
       req.get("X-Workgraph-Client") === "slack"
     )
       throw new HttpError(403, "Use the active operator Inbox.");
-    res.json(await c.followUps.plan(body.target, body.instructions));
+    const plan = await c.followUps.plan(body.target, body.instructions);
+    if (!plan.pullPlan) {
+      res.json(plan);
+      return;
+    }
+    // Older clients cannot display the steps or bind their confirmation.
+    // Keep the draft editable and never fall back to an unconditional merge.
+    const features = req
+      .get("X-Workgraph-Features")
+      ?.split(",")
+      .map((s) => s.trim());
+    if (!features?.includes("pr-actions"))
+      throw new HttpError(
+        409,
+        "Reopen workg to confirm GitHub actions. Nothing sent.",
+      );
+    const proposal = await c.followUps.pullActions.preview(
+      plan.target,
+      body.instructions,
+      plan.pullPlan,
+    );
+    res.json({ hostId, target: plan.target, intent: plan.intent, proposal });
   });
   r.get("/work", (req, res) => {
     const snapshot = v.snapshot(req.query.include === "all");

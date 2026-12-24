@@ -686,3 +686,74 @@ func TestInspectedPullReferencePreview(t *testing.T) {
 		t.Fatal("unexpected reference accepted")
 	}
 }
+
+func TestConfirmPullActionsFromDeliveredFollowUp(t *testing.T) {
+	m := phone(t)
+	head := strings.Repeat("a", 40)
+	url := "https://github.com/example/demo/pull/91"
+	request := `if greptile is 5/5 and ci is green cannyou merge this ? add the text "thanks!" as a comment`
+	i := client.Issue{Target: client.Target{ProjectID: "demo", IssueID: "change", Version: "v1"}, Status: "closed", State: "done", Title: "Review PR #91",
+		Actions: []string{"delete", "follow-up"}, PR: &client.PR{URL: url, Head: head, State: "OPEN"}, Attention: &client.Attention{Kind: "delivered", Summary: "GitHub · checks passing"}}
+	m.s = client.Snapshot{HostID: "local", Issues: []client.Issue{i}}
+	m.w, m.h = 75, 26
+	m.selected = i.Target.Ref()
+	proposal := pullProposal{ID: client.UUID(), URL: url, Head: head, Confirmation: "Greptile 5/5\nAll GitHub checks passing (3)\n1. Approve if still needed\n2. Merge using squash\n3. Post comment \"thanks!\""}
+	var sent atomic.Value
+	connectTestHost(t, httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		enc := json.NewEncoder(w)
+		var req obj
+		if r.Method == "POST" {
+			json.NewDecoder(r.Body).Decode(&req)
+		}
+		switch r.URL.Path {
+		case "/api/v1/meta":
+			enc.Encode(client.Meta{HostID: "local", APIMajor: 1, Commands: []string{"follow-up", "pr-actions"}})
+		case "/api/v1/follow-up-plans":
+			if req["instructions"] != request || r.Header.Get("X-Workgraph-Features") != "pr-actions" {
+				t.Error(req, "missing GitHub preview support")
+			}
+			enc.Encode(followPlan{HostID: "local", Target: i.Target, Intent: "pr-actions", Proposal: &proposal})
+		case "/api/v1/commands":
+			sent.Store(req["action"])
+			enc.Encode(obj{"hostId": "local", "commandId": req["commandId"], "state": "applied", "summary": "merged, commented", "results": []any{}, "warnings": []string{}})
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+		}
+	})))
+	press(m, "f")
+	press(m, request)
+	preview := func() {
+		cmd := press(m, "enter")
+		if cmd == nil || updateInbox(m, cmd()) != nil || m.editChoice == nil || sent.Load() != nil || m.editChoice.Action["confirmed"] != nil {
+			t.Fatal(m.notice, m.section, m.draft, m.editChoice, sent.Load())
+		}
+		view := ansi.Strip(m.View())
+		for _, part := range []string{"Greptile 5/5", "checks passing", "Approve", "Merge using squash", `Post comment "thanks!"`, head[:12]} {
+			if !strings.Contains(view, part) {
+				t.Fatal(part, view)
+			}
+		}
+		fits(t, *m)
+	}
+	preview()
+	press(m, "esc")
+	if m.draft != request || m.editChoice != nil || sent.Load() != nil {
+		t.Fatal("cancel did not preserve the request")
+	}
+	preview()
+	m.s.Issues[0].PR.Changed = true
+	if press(m, "enter") != nil || sent.Load() != nil || m.editChoice != nil {
+		t.Fatal("sent stale preview")
+	}
+	m.s.Issues[0].PR.Changed = false
+	preview()
+	cmd := press(m, "enter")
+	if cmd == nil || !m.busy || press(m, "enter") != nil {
+		t.Fatal("expected one submission")
+	}
+	updateInbox(m, cmd())
+	action := sent.Load().(obj)
+	if action["kind"] != "pr-actions" || action["confirmed"] != true || action["instructions"] != request || action["proposal"].(obj)["id"] != proposal.ID {
+		t.Fatal(action)
+	}
+}

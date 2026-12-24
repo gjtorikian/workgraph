@@ -255,6 +255,9 @@ export class Journal {
   }
   pinMerge(r: Receipt, target: NonNullable<Receipt["mergeTarget"]>) {
     r.mergeTarget = target;
+    this.checkpointReceipt(r);
+  }
+  checkpointReceipt(r: Receipt) {
     this.db
       .prepare(
         "UPDATE receipts SET body=? WHERE id=? AND json_extract(body,'$.state')='pending'",

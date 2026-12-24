@@ -737,29 +737,45 @@ func write(name string, args []string) error {
 				return e
 			}
 			request := val(a, "instructions")
-			intent, err := planFollowUp(i, request)
+			plan, err := planFollowUp(i, request)
 			if err != nil {
 				return err
 			}
-			if intent == "deliver" {
+			if plan.Intent == "deliver" {
 				return deliver(i, true)
 			}
 			// The non-interactive client cannot grant delivery from text.
 			// Send the complete request through the ordinary local edit path.
-			if intent == "edit-push" && !opt.preview {
-				intent = "work"
+			if plan.Intent == "edit-push" && !opt.preview {
+				plan.Intent = "work"
 				show("Starting local work. Use workg push on the verified result to publish it.")
 			}
-			choice, err := followChoice(i, request, intent)
+			choice, err := plan.choice(i, request)
 			if err != nil {
 				return err
 			}
 			a = choice.Action
+			if plan.Intent == "pr-actions" {
+				preview := plan.Proposal.URL + " · " + plan.Proposal.Head + "\n" + choice.confirm
+				if opt.preview {
+					return listResult(obj{"hostId": cli.Meta.HostID, "action": a, "confirmation": choice.confirm}, preview)
+				}
+				if opt.json || !tty() {
+					return fail(4, "Use --preview to inspect the GitHub actions or confirm interactively. Nothing sent.")
+				}
+				show(preview)
+				reply, err := input(nil, "Confirm these GitHub actions? [y/N]")
+				if err != nil || !slices.Contains([]string{"y", "yes"}, strings.ToLower(reply)) {
+					return fail(4, "Cancelled. Nothing sent.")
+				}
+				a["confirmed"] = true
+				return send(envelope(a))
+			}
 			if opt.preview {
 				return listResult(obj{"hostId": cli.Meta.HostID, "action": a, "location": choice.Location, "confirmation": choice.confirm}, "Follow-up for "+ref+"\n"+request+"\n"+strings.TrimSpace(editReferences(a)+"\n"+choice.confirm))
 			}
 			if choice.confirm != "" {
-				if intent == "push" {
+				if plan.Intent == "push" {
 					return fail(4, "Confirm the push in the Inbox or run workg push "+ref+". Nothing pushed.")
 				}
 				return fail(4, "Confirm this action in the Inbox. Nothing started.")

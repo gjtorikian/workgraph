@@ -65,6 +65,11 @@ case " $* " in
     cat >> '${tmp.root}/route-input'
     if test -f '${tmp.root}/review-route'; then cat '${tmp.root}/review-route'; else echo '{"intent":"task"}'; fi
     exit 0 ;;
+ *"Compose a GitHub review for private preview."*)
+    printf '%s' "$*" > '${tmp.root}/review-draft-flags'
+    cat > '${tmp.root}/draft-input'
+    cat '${tmp.root}/draft-output'
+    exit 0 ;;
  *" --system-prompt "*)
     printf '%s\\n' "$*" >> '${tmp.root}/planner-flags'
     cat >> '${tmp.root}/planner-input'
@@ -1506,6 +1511,224 @@ cat pr.json
   ).toEqual(new Set(["pr view " + url]));
   expect(fs.existsSync(file("spawned"))).toBe(false);
 });
+
+it("previews and confirms conditional PR actions from a delivered card", async () => {
+  const url = "https://github.com/example/demo/pull/91";
+  const head = "b".repeat(40);
+  const issue = seed(dir, {
+    status: "closed",
+    metadata: {
+      workgraph_phase: "accepted",
+      workgraph_lifecycle_version: 1,
+      pwui_source_url: url,
+      pwui_review_queue: "1",
+      pwui_review_state: "done",
+      workgraphd_review_head: "a".repeat(40),
+      workgraph_followup_at: "2026-01-01",
+      workgraph_delivery: "published",
+      workgraphd_delivery_url: url,
+      workgraphd_delivery_commit: head,
+    },
+  });
+  const file = (name: string) => path.join(tmp.root, name);
+  const write = (name: string, value: unknown) =>
+    fs.writeFileSync(file(name), JSON.stringify(value));
+  const passing = [
+    {
+      __typename: "CheckRun",
+      name: "CI",
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+    },
+  ];
+  const pr = {
+    url,
+    state: "OPEN",
+    isDraft: false,
+    headRefOid: head,
+    reviewDecision: "REVIEW_REQUIRED",
+    mergeStateStatus: "BLOCKED",
+    statusCheckRollup: passing,
+  };
+  const approved = {
+    ...pr,
+    reviewDecision: "APPROVED",
+    mergeStateStatus: "CLEAN",
+  };
+  write("pr.json", pr);
+  write("approved.json", approved);
+  write("merged.json", {
+    ...approved,
+    state: "MERGED",
+    mergedAt: new Date().toISOString(),
+  });
+  const score = (n: number, sha = head, login = "greptile-apps[bot]") =>
+    write("reports.json", [
+      [
+        {
+          user: { login, type: "Bot" },
+          performed_via_github_app: { slug: "greptile-apps" },
+          body:
+            "<!-- greptile_confidence_score:" +
+            n +
+            " -->\n\n<sub>Reviews (2) · Last reviewed commit: [fix](https://github.com/example/demo/commit/" +
+            sha +
+            ") · [Reviewed by Greptile v6](https://www.greptile.com/)</sub>",
+        },
+      ],
+    ]);
+  score(5);
+  fs.writeFileSync(
+    file("gh"),
+    `#!/bin/sh
+cd "${tmp.root}"
+case "$1 $2" in
+ "pr view") cat pr.json ;;
+ "repo view") echo '{"viewerDefaultMergeMethod":"SQUASH"}' ;;
+ "api repos/example/demo/pulls/91/reviews")
+   echo "$*" >> writes; cp approved.json pr.json; echo '{}' ;;
+ "api repos/example/demo/pulls/91/merge")
+   echo "$*" >> writes; cp merged.json pr.json; echo '{"merged":true}' ;;
+ "api --hostname")
+   case "$*" in
+     *--paginate*) cat reports.json ;;
+     *--method*POST*) echo "$*" >> writes; echo '{"html_url":"${url}#issuecomment-42"}' ;;
+     *) exit 1 ;;
+   esac ;;
+ *) exit 1 ;;
+esac
+`,
+  );
+  await up(true, { PWUI_GH_POLL_MS: "0" });
+  const card = (await get("/projects/demo/issues/" + issue)).issue;
+  expect(card.actions).toContain("follow-up");
+  expect(card.actions).not.toContain("merge");
+  const target = card.target;
+  const instructions =
+    'if greptile is 5/5 and ci is green cannyou merge this ? add the text "thanks!" as a comment';
+  write("planner-reply", {
+    intent: "pr-actions",
+    plan: {
+      when: { checks: true, greptile: 5 },
+      steps: ["merge", { comment: "thanks!" }],
+    },
+  });
+  const preview = async (features = "pr-actions") => {
+    const res = await fetch(base + "/follow-up-plans", {
+      method: "POST",
+      headers: features
+        ? { ...headers, "X-Workgraph-Features": features }
+        : headers,
+      body: JSON.stringify({ hostId, target, instructions }),
+    });
+    return { status: res.status, body: (await res.json()) as any };
+  };
+  const send = (a: object) =>
+    post({ hostId, commandId: randomUUID(), action: a });
+  const action = async () => {
+    const { status, body } = await preview();
+    expect(status, JSON.stringify(body)).toBe(200);
+    check("FollowUpPlan", body);
+    expect(body.proposal).toMatchObject({ url, headSha: head });
+    expect(body.proposal.confirmation).toMatch(
+      /Greptile 5\/5.*checks passing.*Approve.*Merge using squash.*"thanks!"/s,
+    );
+    return {
+      kind: "pr-actions",
+      target,
+      instructions,
+      proposal: body.proposal,
+      confirmed: true,
+    };
+  };
+  const legacy = await preview("");
+  expect(legacy.status).toBe(409);
+  expect(legacy.body.message).toContain("Reopen workg");
+  expect(legacy.body.proposal).toBeUndefined();
+  score(4);
+  expect((await preview()).body.message).toContain("4/5");
+  score(5, "a".repeat(40));
+  expect((await preview()).status).toBe(409);
+  score(5, head, "somebody");
+  expect((await preview()).status).toBe(409);
+  score(5);
+  const first = await action();
+  expect((await send({ kind: "follow-up", target, instructions })).status).toBe(
+    409,
+  );
+  expect((await send({ ...first, confirmed: false })).status).toBe(400);
+  expect((await send({ ...first, instructions: "merge" })).status).toBe(409);
+  expect(
+    (
+      await send({
+        ...first,
+        proposal: { ...first.proposal, confirmation: "only comment" },
+      })
+    ).status,
+  ).toBe(409);
+  expect(
+    (
+      await fetch(base + "/commands", {
+        method: "POST",
+        headers: { ...headers, "X-Workgraph-Client": "slack" },
+        body: JSON.stringify({
+          hostId,
+          commandId: randomUUID(),
+          action: first,
+        }),
+      })
+    ).status,
+  ).toBe(403);
+  score(3);
+  expect((await send(first)).body.message).toContain("3/5");
+  score(5);
+  const changed = await action();
+  write("pr.json", { ...pr, headRefOid: "c".repeat(40) });
+  expect((await send(changed)).status).toBe(409);
+  write("pr.json", pr);
+  const failing = await action();
+  write("pr.json", { ...pr, statusCheckRollup: [] });
+  expect((await send(failing)).body.message).toContain("No GitHub checks");
+  expect(fs.existsSync(file("writes"))).toBe(false);
+  write("pr.json", pr);
+  write("approved.json", {
+    ...approved,
+    statusCheckRollup: [{ ...passing[0], conclusion: "FAILURE" }],
+  });
+  const partial = await send(await action());
+  expect(partial.body.receipt).toMatchObject({
+    state: "partial",
+    results: [{ outcome: "approved" }],
+  });
+  expect(partial.body.message).toMatch(/approved.*CI/);
+  const writes = () =>
+    fs.readFileSync(file("writes"), "utf8").trim().split("\n");
+  expect(writes()).toHaveLength(1);
+  expect(writes()[0]).toContain("commit_id=" + head);
+  write("pr.json", pr);
+  write("approved.json", approved);
+  const next = (await get("/projects/demo/issues/" + issue)).issue.target;
+  Object.assign(target, next);
+  const confirmed = await action();
+  const command = { hostId, commandId: randomUUID(), action: confirmed };
+  const applied = await post(command);
+  expect(applied.body.state, JSON.stringify(applied.body)).toBe("applied");
+  expect(applied.body.results.map((r: any) => r.outcome)).toEqual([
+    "approved",
+    "merged",
+    "commented",
+  ]);
+  expect((await post(command)).body).toEqual(applied.body);
+  expect((await send(confirmed)).status).toBe(409);
+  expect(writes()).toHaveLength(4);
+  expect(writes()[2]).toContain("sha=" + head + " -f merge_method=squash");
+  expect(writes()[3]).toContain(
+    "repos/example/demo/issues/91/comments -f body=thanks!",
+  );
+  expect(fs.readFileSync(file("planner-input"), "utf8")).toContain(
+    "cannyou merge this",
+  );
+}, 15000);
 
 it("limits Rex approval and squash merge to a confirmed, current review with passing checks", async () => {
   const url = "https://github.com/example/demo/pull/91";
@@ -5816,6 +6039,153 @@ case "$1 $2" in`,
     fs.unlinkSync(file("voice.md"));
     expect((await classify()).status).toBe(409);
     expect((await waitFor(id, "delivered")).executions).toHaveLength(1);
+  }, 15000);
+
+  it("submits one confirmed change request with all inline threads from a patch-only review", async () => {
+    const { file } = batchFixture();
+    const report =
+      "First finding. " + "x".repeat(8900) + " Last unabridged finding.";
+    fs.writeFileSync(
+      file("pi"),
+      "#!/bin/sh\ncat >/dev/null\necho '" +
+        JSON.stringify({
+          type: "message_end",
+          message: {
+            role: "assistant",
+            content: [{ type: "text", text: report }],
+          },
+        }) +
+        "'\n",
+    );
+    await up(true, { PWUI_GH_POLL_MS: "0" });
+    const plan = await preview({ description: reviewUrl });
+    const id = (await submit(plan.choices[0].action)).body.results[0].issueId;
+    const { issue } = await waitFor(id, "delivered");
+    const { target } = issue;
+    expect(issue.task.paths).toHaveLength(0);
+    const sha = "b".repeat(40);
+    const write = (name: string, obj: unknown) =>
+      fs.writeFileSync(file(name), JSON.stringify(obj));
+    const pr = {
+      url: reviewUrl,
+      headRefOid: sha,
+      state: "OPEN",
+      isDraft: false,
+    };
+    write("pr.json", pr);
+    const patches = [
+      [
+        { filename: "one.ts", patch: "@@ -1 +1 @@\n-before\n+after" },
+        { filename: "two.ts", patch: "@@ -0,0 +5,1 @@\n+other" },
+      ],
+    ];
+    write("files.json", patches);
+    fs.writeFileSync(
+      file("gh"),
+      `#!/bin/sh
+cd "${tmp.root}"
+case "$1 $2" in
+  "pr view") cat pr.json ;;
+  "api --hostname")
+    case "$*" in
+      *--paginate*repos/example/platform/pulls/17/files*) cat files.json ;;
+      *--method*POST*repos/example/platform/pulls/17/reviews*--input*)
+        echo "$*" >> posts
+        cat > payload
+        if test -f refuse; then echo 'gh: Invalid comment (HTTP 422)' >&2; exit 1; fi
+        echo '{"state":"CHANGES_REQUESTED","id":8,"commit_id":"${sha}","html_url":"${reviewUrl}#pullrequestreview-8"}' ;;
+      *) exit 1 ;;
+    esac ;;
+  *) exit 1 ;;
+esac
+`,
+    );
+    const instructions =
+      "make comments on every medium and low finding. request changes";
+    write("planner-reply", {
+      intent: "pr-actions",
+      plan: { when: {}, steps: [{ review: "REQUEST_CHANGES", inline: true }] },
+    });
+    const comments = [
+      { anchor: 2, body: "Fix this." },
+      { anchor: 3, body: "Explain the new behavior." },
+    ];
+    write("draft-output", { body: "Please address these.", comments });
+    const previewReview = async () => {
+      const response = await fetch(base + "/follow-up-plans", {
+        method: "POST",
+        headers: { ...headers, "X-Workgraph-Features": "pr-actions" },
+        body: JSON.stringify({ hostId, target, instructions }),
+      });
+      const result: any = await response.json();
+      expect(response.status, JSON.stringify(result)).toBe(200);
+      check("FollowUpPlan", result);
+      expect(result.proposal.confirmation).toMatch(
+        /Request changes.*2 inline comments.*Please address these.*one.ts:1.*Fix this.*two.ts:5.*Explain the new behavior/s,
+      );
+      return {
+        kind: "pr-actions",
+        target,
+        instructions,
+        proposal: result.proposal,
+        confirmed: true,
+      };
+    };
+    const action = await previewReview();
+    expect(fs.readFileSync(file("review-draft-flags"), "utf8")).toContain(
+      "--thinking minimal",
+    );
+    expect(fs.readFileSync(file("draft-input"), "utf8")).toContain(report);
+    expect(fs.readFileSync(file("draft-input"), "utf8")).toContain(
+      instructions,
+    );
+    expect(
+      (
+        await submit({
+          ...action,
+          proposal: { ...action.proposal, confirmation: "Approve" },
+        })
+      ).status,
+    ).toBe(409);
+    write("files.json", [
+      [{ filename: "other.ts", patch: "@@ -0,0 +1 @@\n+changed" }],
+    ]);
+    expect((await submit(action)).body.message).toContain("diff changed");
+    write("files.json", patches);
+    const stale = await previewReview();
+    write("pr.json", { ...pr, headRefOid: "c".repeat(40) });
+    expect((await submit(stale)).status).toBe(409);
+    expect(fs.existsSync(file("posts"))).toBe(false);
+    write("pr.json", pr);
+    const refused = await previewReview();
+    fs.writeFileSync(file("refuse"), "");
+    expect((await submit(refused)).body.receipt.state).toBe("rejected");
+    fs.unlinkSync(file("refuse"));
+    const confirmed = await previewReview();
+    write("draft-output", { body: "Unapproved edit", comments: [] });
+    const commandId = randomUUID();
+    const result = await submit(confirmed, commandId);
+    expect(result.body.state, JSON.stringify(result.body)).toBe("applied");
+    expect(result.body.results).toMatchObject([
+      {
+        outcome: "changes-requested",
+        sourceRef: reviewUrl + "#pullrequestreview-8",
+      },
+    ]);
+    expect((await submit(confirmed, commandId)).body).toEqual(result.body);
+    expect((await submit(confirmed)).status).toBe(409);
+    expect(
+      fs.readFileSync(file("posts"), "utf8").trim().split("\n"),
+    ).toHaveLength(2);
+    expect(JSON.parse(fs.readFileSync(file("payload"), "utf8"))).toEqual({
+      event: "REQUEST_CHANGES",
+      commit_id: sha,
+      body: "Please address these.",
+      comments: [
+        { path: "one.ts", line: 1, side: "RIGHT", body: comments[0]!.body },
+        { path: "two.ts", line: 5, side: "RIGHT", body: comments[1]!.body },
+      ],
+    });
   }, 15000);
 
   it("drafts a private PR comment from saved findings after a stopped follow-up, without repeating the review", async () => {

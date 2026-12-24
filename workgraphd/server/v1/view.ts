@@ -60,6 +60,7 @@ export const allCommands = [
   "reconcile",
   "answer",
   "follow-up",
+  "pr-actions",
   "halt",
   "resume",
   "approve-plan",

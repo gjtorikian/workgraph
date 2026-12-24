@@ -131,7 +131,12 @@ paths:
   /follow-up-plans:
     post:
       operationId: planFollowUp
-      summary: Classify a follow-up with the selected card's planner without starting work
+      summary: Plan a follow-up with the selected card's planner without starting work
+      parameters:
+        - in: header
+          name: X-Workgraph-Features
+          description: Comma-separated client features. Include pr-actions to receive a GitHub confirmation preview.
+          schema: { type: string }
       requestBody:
         required: true
         content:
@@ -139,7 +144,7 @@ paths:
             schema: { $ref: '#/components/schemas/FollowUpRequest' }
       responses:
         '200':
-          description: Suggested intent only. Publication always requires an explicit operator action.
+          description: Suggested intent and optional preview. Publication always requires an explicit operator action.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/FollowUpPlan' }
@@ -973,6 +978,7 @@ components:
             - { $ref: '#/components/schemas/ReviewEdits' }
             - { $ref: '#/components/schemas/Answer' }
             - { $ref: '#/components/schemas/FollowUp' }
+            - { $ref: '#/components/schemas/PullActions' }
             - { $ref: '#/components/schemas/Comment' }
             - { $ref: '#/components/schemas/PullEdits' }
             - { $ref: '#/components/schemas/IssueControl' }
@@ -1231,7 +1237,29 @@ components:
         hostId: { type: string }
         target: { $ref: '#/components/schemas/Target' }
         answer: { type: string, maxLength: 4000 }
-        intent: { enum: [work, question, reply, draft-comment, review, deliver, push, edit-push, cancel-push, merge] }
+        intent: { enum: [work, question, reply, draft-comment, review, deliver, push, edit-push, cancel-push, pr-actions] }
+        proposal: { $ref: '#/components/schemas/PullProposal' }
+    PullProposal:
+      description: One-use preview of ordered operations and conditions. Expires in ten minutes or on daemon restart.
+      type: object
+      additionalProperties: false
+      required: [id, url, headSha, confirmation]
+      properties:
+        id: { type: string, format: uuid }
+        url: { $ref: '#/components/schemas/PullUrl' }
+        headSha: { $ref: '#/components/schemas/Sha' }
+        confirmation: { type: string, minLength: 1, maxLength: 100000, description: All proposed actions including the complete review verdict, summary and inline comments. }
+    PullActions:
+      description: Confirm exactly the displayed proposal. The host verifies the current card, commit and live conditions before writing.
+      type: object
+      additionalProperties: false
+      required: [kind, target, instructions, proposal, confirmed]
+      properties:
+        kind: { const: pr-actions }
+        target: { $ref: '#/components/schemas/Target' }
+        instructions: { $ref: '#/components/schemas/Text' }
+        proposal: { $ref: '#/components/schemas/PullProposal' }
+        confirmed: { const: true }
     FollowUp:
       type: object
       additionalProperties: false
