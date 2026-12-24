@@ -448,25 +448,23 @@ export function failureQuestion(plan: RunAction) {
     return ref.url;
 }
 
-// A request to change one PR, in a one-off checkout of the PR's repository.
-// Such a task starts from the PR head, not from the commit that the checkout
-// has now. No network access here: the host reads the head on submission.
-export function pullFix(plan: RunAction) {
-  // A task that waits for another task keeps the usual base.
-  if (
-    plan.mode !== "workflow" ||
-    plan.projectId ||
-    plan.paths.length !== 1 ||
-    plan.after?.length
-  )
-    return;
-  const ref = directPull(plan.description);
+// Both registered and one-off workflows resolve the same direct PR request.
+// No network access here: the host reads the head on submission.
+export function pullFixUrl(root: string, description: string) {
+  const ref = directPull(description);
   if (
     ref &&
     !ref.readOnly &&
-    repository(plan.paths[0]!)?.toLowerCase() === ref.repository.toLowerCase()
+    repository(root)?.toLowerCase() === ref.repository.toLowerCase()
   )
     return ref.url;
+}
+
+export function pullFix(plan: RunAction) {
+  // A task that waits for another task keeps the usual base.
+  if (plan.mode !== "workflow" || plan.paths.length !== 1 || plan.after?.length)
+    return;
+  return pullFixUrl(plan.paths[0]!, plan.description);
 }
 
 function knownCheckouts(
@@ -616,12 +614,13 @@ function proposal(registry: Registry, req: PlanRequest) {
   const pull = pullFix(action);
   const label =
     action.mode === "workflow"
-      ? action.projectId
-        ? "Project workflow · review locally · PR by request"
-        : pull
-          ? "One-off workflow · head of PR #" +
-            pull.split("/").at(-1) +
-            " · review locally · push to the PR by request"
+      ? pull
+        ? (action.projectId ? "Project" : "One-off") +
+          " workflow · head of PR #" +
+          pull.split("/").at(-1) +
+          " · review locally · push to the PR by request"
+        : action.projectId
+          ? "Project workflow · review locally · PR by request"
           : "One-off workflow · " +
             (action.baseBranch ?? "detached HEAD") +
             " @ " +

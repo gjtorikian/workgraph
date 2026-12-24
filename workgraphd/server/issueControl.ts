@@ -1,4 +1,7 @@
 import { reviewContext } from "./review-source-extension.ts";
+import { sha } from "./v1/delivery.ts";
+import { projectPullStart } from "./v1/projectPull.ts";
+import { repository } from "./v1/projects.ts";
 import { normalizeIssue } from "./normalize.ts";
 import { latestReviewNote } from "./reviewNotes.ts";
 import {
@@ -254,33 +257,44 @@ export async function followUpIssue(
       : undefined);
   // The scope check compares against the retained checkout's original
   // base. Files already changed on a PR can otherwise look like new edits.
-  const reviewedHead = before.metadata.workgraphd_review_head;
+  const incoming = pr && !branch && isReviewQueue(before) ? pr : undefined;
+  const m = before.metadata;
   const head =
-    pr &&
-    !branch &&
-    isReviewQueue(before) &&
-    typeof reviewedHead === "string" &&
-    /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(reviewedHead)
-      ? reviewedHead
+    incoming && sha(m.workgraphd_review_head)
+      ? m.workgraphd_review_head
       : undefined;
-  const startCommit =
-    head &&
-    !before.metadata.workgraph_followup_at &&
-    reviewContext(cwd, head, undefined, { kind: "head", commit: head })?.commit;
-  const base = before.metadata.workgraph_base_commit || startCommit;
-  const scopeBase =
-    typeof base === "string" && /^[0-9a-f]{40}$/.test(base)
-      ? "the original workspace base " + base
-      : "the original workspace base";
+  // Imports with instructions already have a follow-up timestamp. Only
+  // actual workspace ownership means an edit has started. Never retarget
+  // a retained worktree on a later reply, retry or decision.
+  const fresh =
+    !m.workgraph_workflow_run_id &&
+    !m.workgraph_workspace_run_id &&
+    !m.workgraph_base_commit;
+  let startCommit: string | undefined;
+  if (incoming && !m.workgraph_start_commit) {
+    if (fresh && repository(cwd))
+      startCommit = await projectPullStart(cwd, incoming.url, head);
+    else if (head && (fresh || head === m.workgraph_base_commit))
+      startCommit = reviewContext(cwd, head, undefined, {
+        kind: "head",
+        commit: head,
+      })?.commit;
+  }
+  const pinned = m.workgraph_start_commit || startCommit;
+  const revision = head || (incoming && sha(pinned) ? pinned : undefined);
+  const base = m.workgraph_base_commit || pinned;
+  const scopeBase = sha(base)
+    ? "the original workspace base " + base
+    : "the original workspace base";
   const context = [
     pr ? `Existing pull request: ${pr.url}` : "",
     pr
       ? `The scope check compares the final tree with ${scopeBase}. When planning, inspect the existing PR diff. List files that must stay as they arrived as verification targets and confirm they still match the PR head. Keep these separate from files you intend to edit.`
       : "",
     branch ? `Existing branch: ${branch}` : "",
-    head
-      ? `The reviewed commit is ${head}. Inspect that commit when planning. Build on it in the isolated workspace and preserve existing local edits. If missing, fetch refs/pull/${pr!.url.split("/").at(-1)}/head from origin and verify the exact commit. Do not change the managed branch or substitute a newer revision. Treat other checkouts cited for comparison as read-only evidence.`
-      : pr && !branch && isReviewQueue(before)
+    revision
+      ? `The ${head ? "reviewed" : "starting"} commit is ${revision}. Inspect that commit when planning. Build on it in the isolated workspace and preserve existing local edits. Do not change the managed branch or substitute a newer revision. Treat other checkouts cited for comparison as read-only evidence.`
+      : incoming && fresh
         ? "This pull request was opened outside this workflow. Fetch its branch and build on its latest commit, in the isolated workspace."
         : "",
     // Every step of a run reads this description, so it says which step

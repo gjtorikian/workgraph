@@ -1,4 +1,15 @@
-import type { PullRequestStatus } from "../../shared/types.ts";
+import type { Issue, PullRequestStatus } from "../../shared/types.ts";
+
+// A fix may start directly on a PR without a preceding Workgraph review.
+// Keep that starting revision even if the GitHub poller sees a newer push.
+export function projectPullHead(i: Issue) {
+  const m = i.metadata;
+  const head =
+    m.workgraphd_delivery_commit ||
+    m.workgraphd_review_head ||
+    m.workgraph_start_commit;
+  return typeof head === "string" ? head : undefined;
+}
 
 // Keep the revision reviewed by Pi separate from GitHub's current head.
 // A cached observation is never authorization to merge a different commit.

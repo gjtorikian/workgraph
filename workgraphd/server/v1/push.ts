@@ -20,6 +20,7 @@ import {
   type DeliverySource,
 } from "./delivery.ts";
 import { draftCommit } from "./deliveryDraft.ts";
+import { projectPullHead } from "./pulls.ts";
 import { hash, type Receipt } from "./journal.ts";
 import type { View } from "./view.ts";
 
@@ -71,11 +72,7 @@ export function projectPushTarget(
   reviewed?: string,
 ) {
   const link = issuePullRequest(i);
-  const head =
-    reviewed ||
-    i.metadata.workgraphd_delivery_commit ||
-    i.metadata.workgraphd_review_head ||
-    i.pullRequest?.githubHead;
+  const head = reviewed || projectPullHead(i) || i.pullRequest?.githubHead;
   if (link && sha(head))
     return pushTarget(projectId, i.id, link.url, head, i.pullRequest);
 }

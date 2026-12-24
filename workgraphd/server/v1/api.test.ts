@@ -3791,6 +3791,158 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"th
     expect(item.title).toBe("Fix the flaky test");
     expect(item.task).toBeUndefined();
   });
+  it("pins direct project fixes and first review edits before Pi creates a worktree", async () => {
+    const git = committed(dir);
+    const origin = "https://github.com/example/demo.git";
+    git("remote", "add", "origin", origin);
+    const baseCommit = git("rev-parse", "HEAD");
+    const remote = path.join(tmp.root, "upstream");
+    git("clone", "-q", dir, remote);
+    const upstream = (...args: string[]) => git("-C", remote, ...args);
+    upstream("config", "user.name", "Example");
+    upstream("config", "user.email", "dev@example.com");
+    const revision = (n: number) => {
+      upstream("commit", "-qm", "PR " + n, "--allow-empty");
+      upstream("update-ref", "refs/pull/" + n + "/head", "HEAD");
+      return upstream("rev-parse", "HEAD");
+    };
+    const head = revision(259);
+    const reviewed = revision(260);
+    revision(262);
+    const link = "https://github.com/example/demo/pull/";
+    const calls = path.join(tmp.root, "pull-calls");
+    const binary = execFileSync("sh", ["-c", "command -v git"], {
+      encoding: "utf8",
+    }).trim();
+    fs.writeFileSync(
+      path.join(tmp.root, "git"),
+      `#!/usr/bin/env node
+const cp = require("child_process");
+let args = process.argv.slice(2);
+if (args.includes("fetch")) {
+  require("fs").appendFileSync(${JSON.stringify(calls)}, args.at(-1)+"\\n");
+  args = args.map(a=>a===${JSON.stringify(origin)}?${JSON.stringify(remote)}:a);
+}
+process.exit(cp.spawnSync(${JSON.stringify(binary)},args,{stdio:"inherit"}).status??1);
+`,
+      { mode: 0o700 },
+    );
+    fs.writeFileSync(
+      path.join(tmp.root, "gh"),
+      `#!/bin/sh
+echo "$3" >> '${calls}'
+case "$3" in
+  ${link}259) echo '{"url":"${link}259","state":"OPEN","headRefOid":"${head}"}' ;;
+  ${link}261) echo '{"url":"${link}261","state":"OPEN","headRefOid":"${"d".repeat(40)}"}' ;;
+  *) exit 1 ;;
+esac
+`,
+    );
+    const card = seed(dir, {
+      metadata: {
+        pwui_source_url: link + 260,
+        pwui_review_queue: "1",
+        pwui_review_state: "done",
+        workgraphd_review_head: reviewed,
+      },
+    });
+    const staleCard = seed(dir, {
+      metadata: {
+        pwui_source_url: link + 262,
+        pwui_review_queue: "1",
+        pwui_review_state: "done",
+        workgraphd_review_head: "f".repeat(40),
+      },
+    });
+    const file = path.join(dir, "notes.txt");
+    fs.writeFileSync(file, "staged");
+    git("add", "notes.txt");
+    fs.writeFileSync(file, "private work");
+    const refs = git("show-ref");
+    const fetchHead = path.join(dir, ".git", "FETCH_HEAD");
+    fs.writeFileSync(fetchHead, "previous fetch");
+    await up(true, {
+      PWUI_TRIAGE: "0",
+      PWUI_GH_POLL_MS: "0",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_NOSYSTEM: "1",
+    });
+    const project = (await get("/work")).projects[0];
+    await submit({
+      kind: "stop-coordinator",
+      projectId: "demo",
+      version: project.version,
+    });
+    const choice = (await preview({ description: "fix " + link + 259 }))
+      .choices[0];
+    expect(choice.label).toContain("Project workflow · head of PR #259");
+    const reference = (
+      await preview({
+        paths: [dir],
+        description: "Compare this checkout with " + link + 259,
+      })
+    ).choices[0];
+    expect(reference.label).not.toContain("head of PR");
+    expect(fs.existsSync(calls)).toBe(false);
+    const receipt = await submit(choice.action);
+    expect(receipt.status, JSON.stringify(receipt.body)).toBe(200);
+    const issueId = receipt.body.results[0].issueId;
+    const row = stored(dir, issueId);
+    expect(row.metadata).toMatchObject({
+      workgraph_phase: "ready",
+      workgraph_delivery: "manual",
+      workgraph_start_commit: head,
+      workgraph_followup_pr_url: link + 259,
+    });
+    expect(row.description).toContain(head);
+    expect(row.metadata.workgraphd_review_head).toBeUndefined();
+    const detail = async (id: string) =>
+      (await get("/projects/demo/issues/" + id)).issue;
+    expect((await detail(issueId)).pullRequest).toMatchObject({
+      url: link + 259,
+      headSha: head,
+    });
+    expect(git("cat-file", "-t", head)).toBe("commit");
+    expect(() => git("cat-file", "-t", reviewed)).toThrow();
+    const fix = await submit({
+      kind: "follow-up",
+      target: (await detail(card)).target,
+      instructions: "Fix the findings",
+    });
+    expect(fix.status, JSON.stringify(fix.body)).toBe(200);
+    expect(stored(dir, card).metadata.workgraph_start_commit).toBe(reviewed);
+    expect(git("cat-file", "-t", reviewed)).toBe("commit");
+    expect(fs.readFileSync(calls, "utf8").trim().split("\n")).toEqual([
+      link + 259,
+      "refs/pull/259/head",
+      "refs/pull/260/head",
+    ]);
+    // The current PR ref cannot replace a missing reviewed commit.
+    const changed = await submit({
+      kind: "follow-up",
+      target: (await detail(staleCard)).target,
+      instructions: "Fix the findings",
+    });
+    expect(changed.status).toBe(409);
+    expect(changed.body.message).toContain("commit is no longer available");
+    expect(
+      stored(dir, staleCard).metadata.workgraph_followup_at,
+    ).toBeUndefined();
+    // A vanished PR ref must not fall back to the project checkout.
+    const before = listIssues(dir)!.length;
+    const gone = await submit({
+      kind: "create",
+      projectId: "demo",
+      description: "fix " + link + 261,
+    });
+    expect(gone.status).toBe(409);
+    expect(listIssues(dir)).toHaveLength(before);
+    expect(git("rev-parse", "HEAD")).toBe(baseCommit);
+    expect(git("show-ref")).toBe(refs);
+    expect(git("show", ":notes.txt")).toBe("staged");
+    expect(fs.readFileSync(file, "utf8")).toBe("private work");
+    expect(fs.readFileSync(fetchHead, "utf8")).toBe("previous fetch");
+  });
   function mockIssueLookup() {
     const calls = path.join(tmp.root, "issue-calls");
     fs.writeFileSync(

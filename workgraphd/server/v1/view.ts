@@ -10,7 +10,7 @@ import {
 import { TASKS, reviewPlan } from "./taskPlan.ts";
 import { namedReviewWorkspace } from "./workspaces.ts";
 import { mergeBinding } from "./reconcile.ts";
-import { linkedPull, pullSummary } from "./pulls.ts";
+import { linkedPull, projectPullHead, pullSummary } from "./pulls.ts";
 import type { Tasks } from "./tasks.ts";
 import type { Briefs } from "./brief.ts";
 import type { Worktrees } from "./worktrees.ts";
@@ -265,15 +265,7 @@ export class View {
         : undefined;
     const ref = issuePullRequest(i);
     const pullRequest = ref
-      ? linkedPull(
-          ref.url,
-          typeof m.workgraphd_delivery_commit === "string"
-            ? m.workgraphd_delivery_commit
-            : typeof m.workgraphd_review_head === "string"
-              ? m.workgraphd_review_head
-              : undefined,
-          i.pullRequest,
-        )
+      ? linkedPull(ref.url, projectPullHead(i), i.pullRequest)
       : undefined;
     const version = hash(
       p,

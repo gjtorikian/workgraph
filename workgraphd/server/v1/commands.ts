@@ -33,7 +33,14 @@ import type { RunManager } from "../runs.ts";
 import type { Reviewer } from "../reviewer.ts";
 import { latestReviewNote } from "../reviewNotes.ts";
 import type { PrReviewStep } from "../../shared/steps.ts";
-import { bind, pullFix, TASKS, type RunAction } from "./taskPlan.ts";
+import {
+  bind,
+  pullFix,
+  pullFixUrl,
+  TASKS,
+  type RunAction,
+} from "./taskPlan.ts";
+import { projectPullStart } from "./projectPull.ts";
 import { projectIdFor } from "../registry.ts";
 import { checkoutPath, register, unregister } from "./projects.ts";
 import { changeWorkspace } from "./workspaces.ts";
@@ -640,9 +647,16 @@ export class Commands {
         "create",
       );
       const issueContext = await githubIssueContext(request, cwd);
-      const description = issueContext
-        ? request + "\n\n" + issueContext
-        : request;
+      const pull = pullFixUrl(cwd, request);
+      const start = pull && (await projectPullStart(cwd, pull));
+      const description = [
+        request,
+        issueContext,
+        start &&
+          `The host has prepared PR commit ${start} as the base for the isolated worktree. Inspect that commit when planning. Implement and verify the fix there without moving any branches or requesting permission to fetch the PR.`,
+      ]
+        .filter(Boolean)
+        .join("\n\n");
       const chance = (
         await triage.chances([
           { key: "new", repo: entry.name, title, description },
@@ -658,12 +672,23 @@ export class Commands {
           metadata: {
             ...triageMarks(chance),
             ...check,
+            ...(start && {
+              workgraph_start_commit: start,
+              workgraph_followup_pr_url: pull!,
+            }),
             workgraphd_command: r.commandId,
           },
         },
         !skipsPlan(chance),
       );
       result("ready", issue.id);
+      if (start)
+        r.summary =
+          "Project workflow queued from the head of " +
+          pull +
+          " at " +
+          start.slice(0, 8) +
+          ".";
       return;
     }
     if (k === "import") {
